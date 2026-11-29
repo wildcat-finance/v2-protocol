@@ -1,5 +1,32 @@
 # Sepolia v2.5.10 activation
 
+## Live ceremony evidence
+
+On November 29, 2026, the executor deployed 16 contracts and made 12 registration
+and approval calls on Sepolia (chain `11155111`). The transactions span blocks
+`12236590` through `12236644`.
+
+| KYC contract | Sepolia address | Deployment block |
+| --- | --- | ---: |
+| `KYCRegistry` | `0x14CF89a3AB6D624236fc10B6c8148e5a845861D2` | `12236617` |
+| `KYCRoleProviderFactory` | `0xA658f9c41a93BE2B2e75C0C759c6ee42777515E8` | `12236619` |
+
+- The live archive preserves the original wallet export, locked packet, preflight
+  and post-activation reports, reconciled inventory and release handoff.
+  [Live ceremony ZIP](../../deployments/sepolia/ceremony-evidence/wildcat-v2.5.10-sepolia-live-ceremony-evidence-2026-11-29.zip) · [SHA-256](../../deployments/sepolia/ceremony-evidence/wildcat-v2.5.10-sepolia-live-ceremony-evidence-2026-11-29.zip.sha256)
+- Sepolia finalized all 28 transactions by block `12236645`. The receipts
+  include block hashes and event logs in plan order.
+  [Transaction receipts](../../deployments/sepolia/receipts-v2.5.10.json)
+- The wallet rehearsal archive contains the wallet export for all 28 Anvil
+  transactions, the rehearsal packet and its acceptance record. The fork was
+  pinned at Sepolia block `12236555`. [Wallet rehearsal ZIP](../../deployments/sepolia/ceremony-evidence/wildcat-v2.5.10-sepolia-fork-wallet-rehearsal-2026-11-29.zip) · [SHA-256](../../deployments/sepolia/ceremony-evidence/wildcat-v2.5.10-sepolia-fork-wallet-rehearsal-2026-11-29.zip.sha256)
+
+The handoff records the canonical factory and lens addresses, their start
+blocks and both hooks factories approved by the KYC factory at deployment.
+[Release handoff](../../deployments/sepolia/handoff-v2.5.10.md) · [Handoff JSON](../../deployments/sepolia/handoff-v2.5.10.json)
+
+## Start the rehearsal
+
 From the v2.5.10 protocol checkout, select the release config in the terminal
 you'll use for the ceremony.
 

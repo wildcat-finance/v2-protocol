@@ -15,7 +15,7 @@ contracts, authority path, and transaction order.
 Use the [operator checklist](../../script/deploy/CEREMONY_CHECKLIST.md) with the
 runbook and frozen plan for the release being executed. Sepolia runbooks cover:
 
-- Sepolia v2.5.10 rotates the remediated market factories, templates and lenses and deploys KYC v2. [Activation and wallet rehearsal](./sepolia-v2.5.10.md)
+- Sepolia v2.5.10 deployed the remediated market and hooks code, lenses and KYC v2. [Live ceremony evidence, receipts and handoff](./sepolia-v2.5.10.md#live-ceremony-evidence)
 - Sepolia v2.5.9 deployed the shared KYC provider and the v2.5 audit remediations. [Live ceremony evidence, receipts and handoff](./sepolia-v2.5.9.md#live-ceremony-evidence)
 - [v2.5.7](./sepolia-v2.5.7.md): delegated-transfer sanctions patch and
   replacement factories.

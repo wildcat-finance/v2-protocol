@@ -6,7 +6,7 @@
     "legacy",
     "revolving"
   ],
-  "recordCount": 28,
+  "recordCount": 31,
   "hooksFactories": [
     {
       "label": "legacy-v2",
@@ -295,8 +295,8 @@
       "marketType": "legacy",
       "address": "0xE967A79399C3C4dE66F0d66B3B2656e1C63C8B47",
       "startBlock": 12170120,
-      "canonical": true,
-      "lifecycle": "canonical",
+      "canonical": false,
+      "lifecycle": "live",
       "indexed": true,
       "registered": true,
       "deploymentKey": "HooksFactory_v2.5.9",
@@ -311,8 +311,8 @@
       "marketType": "revolving",
       "address": "0x9d3E40508f9c9148e8529fbd81fCA75Ed4dCf13e",
       "startBlock": 12170126,
-      "canonical": true,
-      "lifecycle": "canonical",
+      "canonical": false,
+      "lifecycle": "live",
       "indexed": true,
       "registered": true,
       "deploymentKey": "HooksFactoryRevolving_v2.5.9",
@@ -321,6 +321,38 @@
       "wrapperFactory": "0xF45bf6d89A34003226EbE388B0291798F534dE9F",
       "initCodeStorage": "0x75896DcC9Fe71be6b3a2784e5eDD0202d72b58C2",
       "initCodeHash": "0xe735ad9c0eb650bbdd8584e545e9c98481bf6679b8a4eea0d9fc2d2ff4ff1fc3"
+    },
+    {
+      "label": "HooksFactory_v2.5.10",
+      "marketType": "legacy",
+      "address": "0xdE957747C5B2a6831C947ec0fB33031b09f9c1EA",
+      "startBlock": 12236595,
+      "canonical": true,
+      "lifecycle": "canonical",
+      "indexed": true,
+      "registered": true,
+      "deploymentKey": "HooksFactory_v2.5.10",
+      "deployTxHash": "0xb279c0b249233f2348231f77cca2f71ff96770a2a75c5b94efa123a0f161c366",
+      "registerTxHash": "0x079496f9e41868e36110ef9ec9794123b81eecbc2aa34efd9f51b1497e695739",
+      "wrapperFactory": "0x21017078c8f135b897D952d332FA4F29884dCccA",
+      "initCodeStorage": "0xB61c9bE4Eab8566b66E1dE551917Cd61Aa63DF62",
+      "initCodeHash": "0x5adac3c30ca2fe31aebde18fac9a681c90bfb75e3e6a15fd977ba2492466330d"
+    },
+    {
+      "label": "HooksFactoryRevolving_v2.5.10",
+      "marketType": "revolving",
+      "address": "0xbb18598f0dF5b1f039b236A6203aF640ca807893",
+      "startBlock": 12236601,
+      "canonical": true,
+      "lifecycle": "canonical",
+      "indexed": true,
+      "registered": true,
+      "deploymentKey": "HooksFactoryRevolving_v2.5.10",
+      "deployTxHash": "0xa7bc35da6f244718947a5cd2a328c17f2396980200bec9f1f5cb6868aa89c21c",
+      "registerTxHash": "0x8ecd926a6c57fc304db2bf832c03532d8df939573a948acd1102827cdfe5e51a",
+      "wrapperFactory": "0x21017078c8f135b897D952d332FA4F29884dCccA",
+      "initCodeStorage": "0xe0537Ce91d2d5200904c0D5383a587a0c8669DD4",
+      "initCodeHash": "0x86454f7110f7df800749384d404c25fa1765ac74dba11454a303a4880e26269f"
     }
   ],
   "wrapperFactories": [
@@ -383,9 +415,18 @@
       "label": "Wildcat4626WrapperFactory_v2.5.9",
       "address": "0xF45bf6d89A34003226EbE388B0291798F534dE9F",
       "startBlock": 12170117,
-      "lifecycle": "canonical",
+      "lifecycle": "live",
       "indexed": true,
       "deployTxHash": "0x30fcc89e21089d871581ea45a2242b361d51ee7c7f8a81730570a6d3cd23729a",
+      "v1Factory": "0x0566Fe57682164af689f1440cb3BCEedEe3bf843"
+    },
+    {
+      "label": "Wildcat4626WrapperFactory_v2.5.10",
+      "address": "0x21017078c8f135b897D952d332FA4F29884dCccA",
+      "startBlock": 12236590,
+      "lifecycle": "canonical",
+      "indexed": true,
+      "deployTxHash": "0xc8048de544e478285eadc9e49686f9bd2e59690054517fc8e79dd958ddd2a783",
       "v1Factory": "0x0566Fe57682164af689f1440cb3BCEedEe3bf843"
     }
   ]
