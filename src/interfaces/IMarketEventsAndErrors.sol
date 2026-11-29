@@ -135,6 +135,9 @@ interface IMarketEventsAndErrors {
   /// @notice the caller isn't the pending operational borrower.
   error NotPendingBorrower();
 
+  /// @notice the market exceeds an APR or debt limit set by the pending borrower.
+  error BorrowerTransferLimitsExceeded();
+
   /// @notice the pending account changed principals after the transfer was requested.
   ///
   /// @param expectedPrincipal principal pinned when the request was made.

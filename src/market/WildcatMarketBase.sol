@@ -25,6 +25,9 @@ pragma solidity 0.8.25;
 //  borrowerPrincipal()
 //  requestBorrowerTransfer(...)
 //  acceptBorrowerTransfer()
+//  acceptBorrowerTransferWithLimits(...)
+//  _validatePendingBorrower()
+//  _completeBorrowerTransfer(...)
 //  cancelBorrowerTransfer()
 //  _validateBorrowerTransferTarget(...)
 //  _checkBorrowerNotSanctioned(...)
@@ -468,20 +471,59 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   /// @dev only the pending borrower can call. the target is resolved and sanctions are checked
   ///      again; a principal change since request makes the caller request a fresh transfer.
   function acceptBorrowerTransfer() external nonReentrant sphereXGuardExternal {
-    address newBorrower = pendingBorrower();
-    if (msg.sender != newBorrower) revertWithSelector(NotPendingBorrower_ErrorSelector);
+    _completeBorrowerTransfer(_validatePendingBorrower());
+  }
 
-    address expectedPrincipal = pendingBorrowerPrincipal();
-    address newBorrowerPrincipal = _validateBorrowerTransferTarget(newBorrower, expectedPrincipal);
+  // ┌─ acceptBorrowerTransferWithLimits ─────
+  /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
+  ///
+  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in basis points.
+  /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
+  /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
+  function acceptBorrowerTransferWithLimits(
+    uint16 maxAnnualInterestBips,
+    uint256 maxNetDebt,
+    uint256 maxTotalDebts
+  )
+    external
+    nonReentrant
+    sphereXGuardExternal
+  {
+    address newBorrowerPrincipal = _validatePendingBorrower();
+
+    // direct token transfers can change the balance between market writes.
+    // use one live balance for the lifecycle preview and the shortfall.
+    uint256 assets = totalAssets();
+    LifecycleTransition memory next = _allocateTransition.asTransitionAllocator()();
+    _calculateTransition(next, assets, _runtimeConstant(1) != 0);
+    uint256 debts = next.state.totalDebts();
+    if (
+      next.state.annualInterestBips > maxAnnualInterestBips || debts > maxTotalDebts
+        || debts.satSub(assets) > maxNetDebt
+    ) {
+      revertWithSelector(BorrowerTransferLimitsExceeded_ErrorSelector);
+    }
+
+    _completeBorrowerTransfer(newBorrowerPrincipal);
+  }
+
+  // ┌─ _validatePendingBorrower ─────
+  function _validatePendingBorrower() private view returns (address) {
+    if (msg.sender != pendingBorrower()) revertWithSelector(NotPendingBorrower_ErrorSelector);
+    return _validateBorrowerTransferTarget(msg.sender, pendingBorrowerPrincipal());
+  }
+
+  // ┌─ _completeBorrowerTransfer ─────
+  function _completeBorrowerTransfer(address newBorrowerPrincipal) private {
     address previousBorrower = borrower();
     address previousBorrowerPrincipal = borrowerPrincipal();
 
     _setAddress(PENDING_BORROWER_STORAGE_SLOT, address(0));
     _setAddress(PENDING_BORROWER_PRINCIPAL_STORAGE_SLOT, address(0));
-    _setAddress(BORROWER_STORAGE_SLOT, newBorrower);
+    _setAddress(BORROWER_STORAGE_SLOT, msg.sender);
     _setAddress(BORROWER_PRINCIPAL_STORAGE_SLOT, newBorrowerPrincipal);
 
-    emit_BorrowerTransferred(previousBorrower, newBorrower, previousBorrowerPrincipal, newBorrowerPrincipal);
+    emit_BorrowerTransferred(previousBorrower, msg.sender, previousBorrowerPrincipal, newBorrowerPrincipal);
   }
 
   // ┌─ cancelBorrowerTransfer ─────
