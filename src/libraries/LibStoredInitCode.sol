@@ -233,6 +233,7 @@ library LibStoredInitCode {
 
   // ┌─ create2WithInitCode ─────
   /// @dev accept already-read creation bytes so callers can verify their hash before CREATE2.
+  ///      forward constructor revert data. if CREATE2 fails without it, revert with `DeploymentFailed`.
   function create2WithInitCode(
     bytes memory initCode,
     bytes32 salt,
@@ -246,6 +247,12 @@ library LibStoredInitCode {
       let initCodeSize := mload(initCode)
       deployment := create2(value, initCodePointer, initCodeSize, salt)
       if iszero(deployment) {
+        let size := returndatasize()
+        if size {
+          let pointer := mload(0x40)
+          returndatacopy(pointer, 0, size)
+          revert(pointer, size)
+        }
         mstore(0x00, 0x30116425) // DeploymentFailed()
         revert(0x1c, 0x04)
       }

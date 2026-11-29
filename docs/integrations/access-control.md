@@ -66,7 +66,7 @@ The administrator can:
 - deploy and attach one through a compatible factory with
   `createRoleProvider`.
 
-On first attachment, the hook probes `isPullProvider()` with `staticcall`. Only
+On each new attachment, the hook probes `isPullProvider()` with `staticcall`. Only
 a successful full-word response equal to `true` creates a pull provider. A
 revert, short response, `false`, or malformed boolean creates a non-pull
 provider. Later updates can change the TTL, but do not classify the provider
@@ -79,8 +79,9 @@ providers do not. Any approved provider can:
 - be selected for an explicit `validateCredential` call through `hooksData`.
 
 Removal uses swap-and-pop, so provider order and indices are unstable. Removing
-a provider does not rewrite lender records immediately. Its cached credentials
-become unsupported on the next validation.
+a provider voids the approvals cached from that attachment on this hooks instance.
+After re-attachment, the provider must grant the credential again or confirm it
+through a fresh pull or proof validation. It can confirm the original grant timestamp.
 
 ## Credential state and expiry
 
@@ -95,16 +96,16 @@ struct LenderStatus {
 }
 ```
 
-Only the latest credential is retained. Its expiry uses the provider's current
-TTL:
+The hook keeps the lender's latest credential. While the issuing attachment is
+current, the provider's TTL determines its expiry.
 
 ```text
 expiry = min(lastApprovalTimestamp + timeToLive, type(uint32).max)
-valid  = lastApprovalTimestamp != 0 && expiry >= block.timestamp
+unexpired = lastApprovalTimestamp != 0 && expiry >= block.timestamp
 ```
 
-- Changing a TTL immediately changes the effective expiry of every credential
-  that provider issued.
+- Changing a TTL immediately changes the effective expiry of credentials from
+  the current attachment.
 - A zero-TTL pull credential is never accepted from cache. The provider is
   called on every gated interaction, including another interaction at the same
   timestamp.
@@ -125,7 +126,7 @@ than `block.timestamp`. The result must still be valid.
 A new grant can replace the current credential only if:
 
 - the caller is the recorded provider;
-- the recorded provider is no longer approved; or
+- the attachment that issued the recorded credential has ended; or
 - the new expiry is strictly later.
 
 Only `lastProvider` can revoke the credential through `revokeRole` or
@@ -259,7 +260,8 @@ stops new deposits when the market calls `onDeposit`.
 
 ## Read-only interface
 
-- `getPreviousLenderStatus(account)` returns stored status without refreshing.
+- `getPreviousLenderStatus(account)` returns the stored record, which can
+  still contain a grant from a removed provider.
 - `getLenderStatus(account)` checks the cache and pull providers in memory. It
   cannot consume validation data or persist a refresh.
 - `getRoleProvider`, `getPullProviders`, and `getPushProviders` return current

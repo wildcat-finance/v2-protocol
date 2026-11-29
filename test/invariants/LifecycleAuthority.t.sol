@@ -8,6 +8,7 @@ pragma solidity 0.8.25;
 //
 //  AUTHORITY HANDOFF
 //  test_termsAndDefaultSurviveBorrowerPrincipalAndHookAdminTransfers()
+//  test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes()
 //
 //  COLLECTION CONFIGURATION
 //  test_queueVetoEndsAtRepaymentAndCollectionCannotBeVetoed()
@@ -75,6 +76,29 @@ contract LifecycleAuthorityTest is ProductionMatrixFixture {
       _repay(cell, due);
       assertTrue(cell.market.isClosed(), 'new borrower finishes repayment');
       assertEq(cell.market.defaultedAt(), options.repaymentDate, 'marker survives closure');
+    }
+  }
+
+  // ┌─ test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes ─────
+  function test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes() external {
+    vm.warp(1_800_000_000);
+    ProductionStack memory stack = _deployProductionStack();
+    address nextBorrower = address(0xB02202);
+    stack.archController.registerBorrower(nextBorrower);
+    for (uint256 model; model < 2; ++model) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
+      options.repaymentDate = uint32(vm.getBlockTimestamp() + 90 days);
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(810 + model));
+      vm.prank(MatrixBorrower);
+      cell.market.requestBorrowerTransfer(nextBorrower);
+
+      vm.warp(options.repaymentDate);
+      assertEq(cell.market.annualInterestBips(), options.annualInterestBips, 'stored APR before closure');
+      assertTrue(cell.market.currentState().isClosed, 'projected closure');
+      vm.prank(nextBorrower);
+      cell.market.acceptBorrowerTransferWithLimits(0, 0, 0);
+      assertEq(cell.market.borrower(), nextBorrower, 'borrower at projected zero APR');
+      assertTrue(!cell.market.previousState().isClosed, 'acceptance committed projected closure');
     }
   }
 }

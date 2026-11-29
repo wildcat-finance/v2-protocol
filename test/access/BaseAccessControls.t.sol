@@ -83,12 +83,15 @@ pragma solidity 0.8.25;
 //  test_refreshRole_PreservesDepositBlock()
 //  test_getLenderStatus_loop()
 //  test_getLenderStatus_refresh()
+//  test_reattachedPullProviderRequiresFreshApproval(...)
 //  test_getLenderStatus_RefreshesExpiredPullProviderCredential()
 //  test_getLenderStatus_ZeroTtlPullProviderRefreshesInSameBlock()
 //  test_fuzz_getOrValidateCredential(...)
 //  test_tryValidateAccess_existingCredential(...)
-//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull()
-//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation()
+//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull(...)
+//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation(...)
+//  test_validationFallsBackWhenProviderDetaches()
+//  validateCredential(...)
 //  test_tryValidateAccess_HooksDataValidCredentialUpdatesStatus()
 //  test_tryValidateAccess_RefreshesExpiredCredentialFromLastProvider()
 //  test_tryValidateAccess_ZeroTtlPullProviderRefreshesInSameBlock()
@@ -915,12 +918,13 @@ contract BaseAccessControlsTest is TestKernel {
   }
 
   // ┌─ test_grantRole_oldProviderRemoved ─────
-  /// @dev a removed provider's credential can be replaced without extending expiry.
+  /// @dev ending the issuing attachment allows a shorter replacement, even after re-attachment.
   function test_grantRole_oldProviderRemoved(
     address account,
     uint32 timeToLive1,
     uint32 timeToLive2,
-    uint32 timestamp
+    uint32 timestamp,
+    bool reattach
   )
     external
   {
@@ -942,6 +946,7 @@ contract BaseAccessControlsTest is TestKernel {
     _expectRoleProviderRemoved(address(mockProvider1), NullProviderIndex, 0);
     _expectRoleProviderUpdated(address(mockProvider2), timeToLive2, NullProviderIndex, 0);
     baseHooks.removeRoleProvider(address(mockProvider1));
+    if (reattach) baseHooks.addRoleProvider(address(mockProvider1), timeToLive1);
 
     _expectAccountAccessGranted(address(mockProvider2), account, timestamp);
     vm.prank(address(mockProvider2));
@@ -1135,6 +1140,38 @@ contract BaseAccessControlsTest is TestKernel {
     assertEq(status.isBlockedFromDeposits, false, 'isBlockedFromDeposits');
   }
 
+  // ┌─ test_reattachedPullProviderRequiresFreshApproval ─────
+  function test_reattachedPullProviderRequiresFreshApproval(bool useValidationData) external {
+    address account = address(0xb0b);
+    uint32 timestamp = uint32(block.timestamp - 1);
+    mockProvider1.setIsPullProvider(true);
+    baseHooks.addRoleProvider(address(mockProvider1), 1 days);
+    vm.prank(address(mockProvider1));
+    baseHooks.grantRole(account, timestamp);
+    baseHooks.removeRoleProvider(address(mockProvider1));
+    baseHooks.addRoleProvider(address(mockProvider1), 1 days);
+    assertFalse(baseHooks.getLenderStatus(account).hasCredential(), 'old grant');
+
+    bytes memory hooksData;
+    if (useValidationData) {
+      bytes memory proof = hex'aabb';
+      mockProvider1.approveCredentialData(keccak256(proof), timestamp);
+      hooksData = abi.encodePacked(address(mockProvider1), proof);
+    } else {
+      mockProvider1.setCredential(account, timestamp);
+      assertTrue(baseHooks.getLenderStatus(account).hasCredential(), 'live pull approval');
+    }
+    vm.expectEmit(address(baseHooks));
+    emit BaseAccessControls.AccountAccessGranted(address(mockProvider1), account, address(this), timestamp);
+    (bool valid,) = baseHooks.tryValidateAccess(account, hooksData);
+    assertTrue(valid, 'fresh approval');
+    mockProvider1.setCredential(account, 0);
+    assertTrue(baseHooks.getLenderStatus(account).hasCredential(), 'fresh approval cached');
+    baseHooks.removeRoleProvider(address(mockProvider1));
+    baseHooks.addRoleProvider(address(mockProvider1), 1 days);
+    assertFalse(baseHooks.getLenderStatus(account).hasCredential(), 'second removal');
+  }
+
   // ┌─ test_getLenderStatus_RefreshesExpiredPullProviderCredential ─────
   function test_getLenderStatus_RefreshesExpiredPullProviderCredential() external {
     address bob = address(0xb0b);
@@ -1321,10 +1358,10 @@ contract BaseAccessControlsTest is TestKernel {
   }
 
   // ┌─ test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull ─────
-  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull() external {
-    address account = address(0xb0b);
-    mockProvider1.setIsPullProvider(true);
-    baseHooks.addRoleProvider(address(mockProvider1), type(uint32).max);
+  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull(bool hasExpiredCredential) external {
+    address returningLender = address(0xb0b);
+    _grantExpiredCredential(mockProvider1, returningLender);
+    address account = hasExpiredCredential ? returningLender : address(0xa11ce);
 
     bytes memory hooksData = abi.encodePacked(address(mockProvider1));
 
@@ -1333,14 +1370,16 @@ contract BaseAccessControlsTest is TestKernel {
     (bool hasValidCredential, bool wasUpdated) = baseHooks.tryValidateAccess(account, hooksData);
 
     assertFalse(hasValidCredential, 'hasValidCredential');
-    assertFalse(wasUpdated, 'wasUpdated');
+    assertEq(wasUpdated, hasExpiredCredential, 'expired credential cleared');
   }
 
   // ┌─ test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation ─────
-  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation() external {
-    address account = address(0xb0b);
-    mockProvider1.setIsPullProvider(true);
-    baseHooks.addRoleProvider(address(mockProvider1), type(uint32).max);
+  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation(bool hasExpiredCredential) external {
+    address returningLender = address(0xb0b);
+    _grantExpiredCredential(mockProvider1, returningLender);
+    address account = hasExpiredCredential ? returningLender : address(0xa11ce);
+    // a failed proof must not fall back to this provider's live approval.
+    mockProvider1.setCredential(account, uint32(getTimestamp()));
 
     bytes memory credentialData = hex'aabbcc';
     bytes memory hooksData = abi.encodePacked(address(mockProvider1), credentialData);
@@ -1358,7 +1397,32 @@ contract BaseAccessControlsTest is TestKernel {
     (bool hasValidCredential, bool wasUpdated) = baseHooks.tryValidateAccess(account, hooksData);
 
     assertFalse(hasValidCredential, 'hasValidCredential');
-    assertFalse(wasUpdated, 'wasUpdated');
+    assertEq(wasUpdated, hasExpiredCredential, 'expired credential cleared');
+  }
+
+  // ┌─ test_validationFallsBackWhenProviderDetaches ─────
+  /// @dev removing pull provider zero moves the fallback provider into its index.
+  function test_validationFallsBackWhenProviderDetaches() external {
+    address account = address(0xb0b);
+    uint32 timestamp = uint32(block.timestamp);
+    vm.mockCall(address(this), abi.encodeWithSelector(IRoleProvider.isPullProvider.selector), abi.encode(true));
+    baseHooks.addRoleProvider(address(this), 0);
+    baseHooks.grantRole(account, timestamp);
+    mockProvider2.setIsPullProvider(true);
+    mockProvider2.setCredential(account, timestamp);
+    baseHooks.addRoleProvider(address(mockProvider2), 1 days);
+
+    (bool valid,) = baseHooks.tryValidateAccess(account, abi.encodePacked(address(this), hex'01'));
+    assertTrue(valid, 'fallback approval');
+    assertTrue(baseHooks.getRoleProvider(address(this)).isNull(), 'provider detached');
+    assertEq(baseHooks.getPreviousLenderStatus(account).lastProvider, address(mockProvider2), 'fallback issuer');
+  }
+
+  // ┌─ validateCredential ─────
+  /// @dev this fixture holds both roles so the provider can detach itself during its final response.
+  function validateCredential(address, bytes calldata) external returns (uint32) {
+    baseHooks.removeRoleProvider(address(this));
+    return uint32(block.timestamp);
   }
 
   // ┌─ test_tryValidateAccess_HooksDataValidCredentialUpdatesStatus ─────

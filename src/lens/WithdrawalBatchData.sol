@@ -117,6 +117,8 @@ library WithdrawalBatchDataLib {
 
   // ┌─ fill ─────
   /// @notice fill the lender's pro-rata paid and unpaid amounts for `batch`.
+  ///
+  /// @dev reopening a v2.0 or v2.1 batch can round a lender's share below what they already collected.
   function fill(
     WithdrawalBatchLenderStatus memory data,
     WildcatMarket market,
@@ -132,18 +134,19 @@ library WithdrawalBatchDataLib {
     AccountWithdrawalStatus memory status = market.getAccountWithdrawalStatus(lender, batch.expiry);
     data.scaledAmount = status.scaledAmount;
     data.normalizedAmountWithdrawn = status.normalizedAmountWithdrawn;
+
     // paid volume is uint128, but interest on the remaining live shares can push
     // the quoted total above uint128. preserve its full-width product
     // with cumulative ownership before dividing; the final claim still fits.
-    data.normalizedAmountOwed = FixedPointMathLib.fullMulDiv(
-      batch.normalizedTotalAmount, data.scaledAmount, batch.scaledTotalAmount
-    ) - data.normalizedAmountWithdrawn;
+    uint256 totalShare =
+      FixedPointMathLib.fullMulDiv(batch.normalizedTotalAmount, data.scaledAmount, batch.scaledTotalAmount);
+    data.normalizedAmountOwed = MathUtils.satSub(totalShare, data.normalizedAmountWithdrawn);
+
     // reserved assets in a pending batch aren't collectible yet. normalizedAmountOwed still
     // includes them, so callers can distinguish their queued claim from an executable withdrawal.
     if (batch.status != BatchStatus.Pending) {
-      data.availableWithdrawalAmount = MathUtils.mulDiv(
-        batch.normalizedAmountPaid, data.scaledAmount, batch.scaledTotalAmount
-      ) - data.normalizedAmountWithdrawn;
+      uint256 paidShare = MathUtils.mulDiv(batch.normalizedAmountPaid, data.scaledAmount, batch.scaledTotalAmount);
+      data.availableWithdrawalAmount = MathUtils.satSub(paidShare, data.normalizedAmountWithdrawn);
     }
   }
 }

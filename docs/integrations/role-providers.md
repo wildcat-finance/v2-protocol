@@ -71,7 +71,8 @@ A provider returns the timestamp when it granted a credential:
 A zero-TTL pull credential is checked on every gated interaction, including
 another interaction in the same block. A positive TTL lets a cached credential
 survive membership, balance, ownership, or root changes until expiry. Removing
-a provider makes its cached credential unusable on the next check.
+a provider voids its cached approvals on that hooks instance. Lenders need a
+fresh grant or check from that provider to use its credential after re-attachment.
 
 The `type(uint32).max` cap is also the v2.x generation's absolute timestamp
 horizon, not an indefinite-expiry encoding after that date. Once

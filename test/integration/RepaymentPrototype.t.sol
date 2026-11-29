@@ -31,6 +31,8 @@ pragma solidity 0.8.25;
 //  _lateCure(...)
 //  testFuzz_InclusiveDeadline(...)
 //  test_LateDonationCannotRewriteDeadlineOrEmitRepayment()
+//  test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer()
+//  test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate()
 //
 //  PENALTY AND OBSERVED CURE
 //  test_NoDatePenaltyCutoffAllowsLaterSameBlockCure()
@@ -395,6 +397,60 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     cell.market.rescueTokens(address(stack.asset));
     assertEq(stack.asset.balanceOf(MatrixBorrower) - borrowerBefore, excess, 'surplus recovered');
     assertEq(IWildcatMarketRevolving(address(cell.market)).drawnAmount(), 0, 'closure clears drawn principal');
+  }
+
+  // ┌─ test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer ─────
+  function test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer() public {
+    uint256 amount = 1e18;
+    stack.asset.mint(MatrixCaller, amount);
+    for (uint256 i; i < 2; ++i) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _cell(MatrixMarketKind(i), date, 0);
+      _fundAndDraw(cell);
+      vm.warp(date);
+      uint256 debts = cell.market.totalDebts();
+      stack.asset.mint(address(cell.market), debts - cell.market.totalAssets());
+      assertTrue(cell.market.isClosed(), 'funding projects closure');
+      assertFalse(cell.market.previousState().isClosed, 'closure still unwritten');
+
+      // the payer has funds but no allowance. the market must reject before it calls the token.
+      vm.expectCall(
+        address(stack.asset),
+        abi.encodeWithSelector(stack.asset.transferFrom.selector, MatrixCaller, address(cell.market), amount),
+        0
+      );
+      vm.startPrank(MatrixCaller);
+      vm.expectRevert(IMarketEventsAndErrors.RepayToClosedMarket.selector);
+      cell.market.repay(amount);
+      vm.expectRevert(IMarketEventsAndErrors.RepayToClosedMarket.selector);
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(amount, 1);
+      vm.expectRevert(IMarketEventsAndErrors.NullRepayAmount.selector);
+      cell.market.repay(0);
+      vm.stopPrank();
+      assertEq(stack.asset.balanceOf(MatrixCaller), amount, 'payer keeps funds');
+      assertEq(cell.market.totalAssets(), debts, 'market retains original funding');
+
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(0, 1);
+      assertTrue(cell.market.previousState().isClosed, 'zero repayment commits closure');
+    }
+  }
+
+  // ┌─ test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate ─────
+  function test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate() public {
+    for (uint256 i; i < 2; ++i) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _cell(MatrixMarketKind(i), date, 0);
+      _fundAndDraw(cell);
+      vm.warp(date);
+      uint256 debts = cell.market.totalDebts();
+      uint256 shortfall = debts - cell.market.totalAssets();
+      assertFalse(cell.market.isClosed(), 'shortfall keeps market open');
+
+      vm.prank(MatrixBorrower);
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(shortfall + 1, 1);
+      assertTrue(cell.market.previousState().isClosed, 'repayment commits closure');
+      assertEq(cell.market.totalAssets(), debts + 1, 'one unit of surplus');
+    }
   }
 
   // ░░▒▒▓▓██ [ PENALTY AND OBSERVED CURE ] ────────────────────────────────────
