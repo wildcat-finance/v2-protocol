@@ -40,6 +40,7 @@ network, address, and release.
   reusable term policies, feature composition, and explicit override decisions
 - [Role providers](./integrations/role-providers.md): credential-provider
   capabilities and construction paths
+- [KYC role provider](./integrations/kyc-role-provider.md) covers registry flags, policy deployment, and borrower allowances.
 - [ERC-4626 wrapper](./integrations/erc-4626-wrapper.md): wrapping, redemption,
   rounding, sanctions, and integration constraints
 - [Nuke protection](./integrations/nuke-protection.md): permanent protection for
@@ -66,3 +67,4 @@ network, address, and release.
   inventories, review scope, and dated verification results
 - [Deployment](./operations/deployment.md): inventory, plans, ceremonies,
   verification, and release-specific runbooks
+- [Sepolia KYC v2](./operations/sepolia-kyc-v2.md) covers the wallet packet and demo market setup.

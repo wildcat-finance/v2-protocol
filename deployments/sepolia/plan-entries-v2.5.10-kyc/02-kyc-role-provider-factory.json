@@ -1,0 +1,44 @@
+{
+  "id": "deploy-kyc-role-provider-factory",
+  "kind": "deploy",
+  "artifactName": "src/providers/KYCRoleProviderFactory.sol:KYCRoleProviderFactory",
+  "constructorArgs": {
+    "decoded": [
+      "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+      {
+        "$ref": "kyc-registry"
+      },
+      [
+        "0xE967A79399C3C4dE66F0d66B3B2656e1C63C8B47",
+        "0x9d3E40508f9c9148e8529fbd81fCA75Ed4dCf13e"
+      ]
+    ]
+  },
+  "output": "kyc-role-provider-factory",
+  "description": "Deploy the KYC policy factory for the standard and revolving hooks factories in the Sepolia v2.5.9 handoff.",
+  "envelope": {
+    "chainId": 11155111,
+    "expectedExecutor": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+    "to": null,
+    "value": "0",
+    "data": "initCode+constructorArgs",
+    "gasLimitPolicy": "estimate*1.3",
+    "nonceCheck": "display-and-confirm"
+  },
+  "predicate": {
+    "type": "callEq",
+    "target": {
+      "$ref": "kyc-role-provider-factory"
+    },
+    "call": {
+      "sig": "registry() view returns (address)",
+      "args": []
+    },
+    "expect": {
+      "$ref": "kyc-registry"
+    }
+  },
+  "after": [
+    "deploy-kyc-registry"
+  ]
+}

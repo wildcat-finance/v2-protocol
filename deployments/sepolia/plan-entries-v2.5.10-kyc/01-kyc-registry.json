@@ -1,0 +1,34 @@
+{
+  "id": "deploy-kyc-registry",
+  "kind": "deploy",
+  "artifactName": "src/providers/KYCRegistry.sol:KYCRegistry",
+  "constructorArgs": {
+    "decoded": [
+      "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+      []
+    ]
+  },
+  "output": "kyc-registry",
+  "description": "Deploy the KYC v2 lender registry. The administrator appoints the demo keeper after deployment.",
+  "envelope": {
+    "chainId": 11155111,
+    "expectedExecutor": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+    "to": null,
+    "value": "0",
+    "data": "initCode+constructorArgs",
+    "gasLimitPolicy": "estimate*1.3",
+    "nonceCheck": "display-and-confirm"
+  },
+  "predicate": {
+    "type": "callEq",
+    "target": {
+      "$ref": "kyc-registry"
+    },
+    "call": {
+      "sig": "administrator() view returns (address)",
+      "args": []
+    },
+    "expect": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7"
+  },
+  "after": []
+}

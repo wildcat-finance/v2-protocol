@@ -3,18 +3,28 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // KYCRoleProviderHooks.t
-//  \ ^ /   Shared KYC enrollment and credential expiry across hooks instances.
+//  \ ^ /   Shared KYC policies, entitlement gating, and OR-composition on hooks.
 //    V
+//
+//  MOCKS
+//  MockHooksFactoryForHooksTest.registerHooks(...)
+//  MockHooksFactoryForHooksTest.addMarket(...)
+//  MockHooksFactoryForHooksTest.getMarketsForHooksInstanceCount(...)
+//  MockHooksFactoryForHooksTest.getMarketsForHooksInstance(...)
 //
 //  HOOK FIXTURE
 //  setUp()
 //  _createHooks(...)
-//  _attach(...)
+//  _attachViaFactory(...)
 //  _deposit(...)
+//  _setFlags(...)
 //
 //  HOOK ACCESS
-//  test_sharedProvider_EachBorrowerOptsIn()
-//  test_removeMember_EachHookKeepsItsOwnCache()
+//  test_unapprovedHooks_FailsClosedUntilAuthorized()
+//  test_sharedPolicies_OrCompositionZeroExtraSlots()
+//  test_restrictionFlag_EachHookKeepsItsOwnCache()
+//  test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage()
+//  test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning()
 // ═════
 
 import { Test } from 'forge-std/Test.sol';
@@ -23,20 +33,79 @@ import { IHooks } from 'src/access/IHooks.sol';
 import { IRoleProvider } from 'src/access/IRoleProvider.sol';
 import { DeployMarketInputs } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
-import { KYCRoleProvider } from 'src/providers/KYCRoleProvider.sol';
+import { BankPolicy, BankReplacement, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
+import {
+  ClosedMarketClaim,
+  IKYCRoleProviderFactory,
+  KYCRoleProviderAttachInputs
+} from 'src/providers/IKYCRoleProviderFactory.sol';
+import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { EmptyHooksConfig, Bit_Enabled_Deposit } from 'src/types/HooksConfig.sol';
 import { LenderStatus } from 'src/types/LenderStatus.sol';
+import { KYCArtifacts, KYCMarketLifecycle } from 'test/providers/KYCMarketLifecycle.sol';
+
+// ┌─ MockHooksFactoryForHooksTest ─────────────────────────────────────────────
+contract MockHooksFactoryForHooksTest {
+  mapping(address => bool) public isHooksInstance;
+  mapping(address => address[]) internal _markets;
+
+  // ┌─ registerHooks ─────
+  function registerHooks(address hooks, address initialMarket) external {
+    isHooksInstance[hooks] = true;
+    if (initialMarket != address(0)) _markets[hooks].push(initialMarket);
+  }
+
+  // ┌─ addMarket ─────
+  function addMarket(address hooks, address market) external {
+    _markets[hooks].push(market);
+  }
+
+  // ┌─ getMarketsForHooksInstanceCount ─────
+  function getMarketsForHooksInstanceCount(address hooks) external view returns (uint256) {
+    return _markets[hooks].length;
+  }
+
+  // ┌─ getMarketsForHooksInstance ─────
+  function getMarketsForHooksInstance(
+    address hooks,
+    uint256 start,
+    uint256 end
+  )
+    external
+    view
+    returns (address[] memory arr)
+  {
+    address[] storage list = _markets[hooks];
+    if (end > list.length) end = list.length;
+    arr = new address[](end - start);
+    for (uint256 i; i < arr.length; ++i) {
+      arr[i] = list[start + i];
+    }
+  }
+}
 
 // ┌─ KYCRoleProviderHooksTest ─────────────────────────────────────────────────
 contract KYCRoleProviderHooksTest is Test {
-  uint32 internal constant Start = 1_760_000_000;
-  address internal constant Lender = address(0xA11CE);
+  uint40 internal constant Start = 1_760_000_000;
+  address internal constant NonUSLender = address(0xA11CE);
+  address internal constant USAccreditedLender = address(0xB0B);
+  address internal constant USRetailLender = address(0xCA201);
+  address internal constant SecondNonUSLender = address(0xD00D);
   address internal constant OpenBorrower = address(0xB01);
   address internal constant FixedBorrower = address(0xB02);
   address internal constant OpenMarket = address(0xC01);
   address internal constant FixedMarket = address(0xC02);
 
-  KYCRoleProvider internal provider;
+  uint256 internal constant NonUSReq = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS;
+  uint256 internal constant NonUSForb = KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS;
+  uint256 internal constant USAccReq = KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS;
+
+  IKYCRegistry internal registry;
+  IKYCRoleProviderFactory internal factory;
+  MockHooksFactoryForHooksTest internal hooksFactory;
+  IKYCRoleProvider internal nonUSProvider;
+  IKYCRoleProvider internal usAccreditedProvider;
   IHooks internal openHooks;
   IHooks internal fixedHooks;
 
@@ -45,15 +114,35 @@ contract KYCRoleProviderHooksTest is Test {
   // ┌─ setUp ─────
   function setUp() external {
     vm.warp(Start);
+    address[] memory keepers = new address[](1);
+    keepers[0] = address(this);
 
-    string memory artifact =
-      vm.envOr('KYC_V25_TEST_PROVIDER_ARTIFACT', string('src/providers/KYCRoleProvider.sol:KYCRoleProvider'));
-    provider = KYCRoleProvider(deployCode(artifact, abi.encode(address(this))));
-    assertEq(address(provider).codehash, keccak256(vm.getDeployedCode(artifact)));
+    hooksFactory = new MockHooksFactoryForHooksTest();
+    address[] memory factories = new address[](1);
+    factories[0] = address(hooksFactory);
+
+    BankPolicy[] memory nonUSPolicy = new BankPolicy[](1);
+    nonUSPolicy[0] = BankPolicy(KYCFlags.BankCore, NonUSReq, NonUSForb);
+
+    KYCArtifacts memory build = KYCMarketLifecycle.artifacts(vm);
+    registry = IKYCRegistry(deployCode(build.registry, abi.encode(address(this), keepers)));
+    factory = IKYCRoleProviderFactory(deployCode(build.factory, abi.encode(address(this), registry, factories)));
+    nonUSProvider = IKYCRoleProvider(factory.deployRoleProvider('Non-US', nonUSPolicy));
+    KYCMarketLifecycle.checkStack(vm, build, registry, factory, nonUSProvider, nonUSPolicy[0]);
+
+    BankPolicy[] memory usAccPolicy = new BankPolicy[](1);
+    usAccPolicy[0] = BankPolicy(KYCFlags.BankCore, USAccReq, KYCFlags.MaskAllRestrictions);
+    usAccreditedProvider = IKYCRoleProvider(factory.deployRoleProvider('US Accredited', usAccPolicy));
+
+    factory.setBorrowerAllowance(OpenBorrower, 2);
+    factory.setBorrowerAllowance(FixedBorrower, 2);
+
     openHooks = _createHooks('src/access/OpenTermHooks.sol:OpenTermHooks', OpenBorrower, OpenMarket, '');
     fixedHooks = _createHooks(
       'src/access/FixedTermHooks.sol:FixedTermHooks', FixedBorrower, FixedMarket, abi.encode(Start + 7 days)
     );
+    hooksFactory.registerHooks(address(openHooks), OpenMarket);
+    hooksFactory.registerHooks(address(fixedHooks), FixedMarket);
   }
 
   // ┌─ _createHooks ─────
@@ -72,86 +161,171 @@ contract KYCRoleProviderHooksTest is Test {
     hooks.onCreateMarket(borrower, market, inputs, terms);
   }
 
-  // ┌─ _attach ─────
-  function _attach(IHooks hooks, address borrower, uint32 ttl) internal {
+  // ┌─ _attachViaFactory ─────
+  function _attachViaFactory(
+    IHooks hooks,
+    address borrower,
+    address provider,
+    uint32 ttl,
+    uint32 targetCount
+  )
+    internal
+  {
+    KYCRoleProviderAttachInputs memory inputs = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactory),
+      provider: provider,
+      targetApprovedMarketCount: targetCount,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
     vm.prank(borrower);
-    BaseAccessControls(address(hooks)).addRoleProvider(address(provider), ttl);
+    BaseAccessControls(address(hooks)).createRoleProvider(address(factory), ttl, abi.encode(inputs));
   }
 
   // ┌─ _deposit ─────
-  function _deposit(IHooks hooks, address market, bytes memory data) internal {
+  function _deposit(IHooks hooks, address market, address lender, bytes memory data) internal {
     MarketState memory state;
     vm.prank(market);
-    hooks.onDeposit(Lender, 1, state, data);
+    hooks.onDeposit(lender, 1, state, data);
+  }
+
+  // ┌─ _setFlags ─────
+  function _setFlags(address lender, uint256 flags) internal {
+    registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, flags, KYCFlags.SourceSoma));
   }
 
   // ░░▒▒▓▓██ [ HOOK ACCESS ] ──────────────────────────────────────────────────
 
-  // ┌─ test_sharedProvider_EachBorrowerOptsIn ─────
-  function test_sharedProvider_EachBorrowerOptsIn() external {
-    provider.addMember(Lender);
-    uint32 lookupTime = Start + 2 days;
-    vm.warp(lookupTime);
-    _attach(openHooks, OpenBorrower, 0);
-    vm.expectCall(address(provider), abi.encodeCall(IRoleProvider.getCredential, (Lender)));
-    _deposit(openHooks, OpenMarket, '');
+  // ┌─ test_unapprovedHooks_FailsClosedUntilAuthorized ─────
+  function test_unapprovedHooks_FailsClosedUntilAuthorized() external {
+    _setFlags(NonUSLender, NonUSReq);
+
+    // borrower attaches shared provider directly without authorizing hooks -> still blocked.
+    vm.prank(OpenBorrower);
+    BaseAccessControls(address(openHooks)).addRoleProvider(address(nonUSProvider), 1 hours);
+
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(fixedHooks, FixedMarket, '');
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
 
-    _attach(fixedHooks, FixedBorrower, 1 days);
-    bytes memory data = abi.encode(uint256(7));
-    vm.expectCall(address(provider), abi.encodeCall(IRoleProvider.validateCredential, (Lender, data)));
-    _deposit(fixedHooks, FixedMarket, abi.encodePacked(address(provider), data));
+    // once authorized, the already-attached provider immediately starts returning credentials.
+    vm.prank(OpenBorrower);
+    factory.authorizeHooks(address(hooksFactory), address(openHooks), 1);
 
-    LenderStatus memory openStatus = BaseAccessControls(address(openHooks)).getPreviousLenderStatus(Lender);
-    LenderStatus memory fixedStatus = BaseAccessControls(address(fixedHooks)).getPreviousLenderStatus(Lender);
-    assertEq(openStatus.lastProvider, address(provider));
-    assertEq(fixedStatus.lastProvider, address(provider));
-    assertEq(openStatus.lastApprovalTimestamp, lookupTime);
-    assertEq(fixedStatus.lastApprovalTimestamp, lookupTime);
-    assertEq(provider.addedAt(Lender), Start);
-
-    vm.prank(FixedBorrower);
-    BaseAccessControls(address(fixedHooks)).removeRoleProvider(address(provider));
-    vm.warp(lookupTime + 1);
-    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(fixedHooks, FixedMarket, '');
-    _deposit(openHooks, OpenMarket, '');
-
-    address periodicMarket = address(0xC03);
-    IHooks periodicHooks = _createHooks(
-      'src/access/PeriodicTermHooks.sol:PeriodicTermHooks',
-      OpenBorrower,
-      periodicMarket,
-      abi.encode(lookupTime + 1 days, 7 days, 1 days)
-    );
-    _attach(periodicHooks, OpenBorrower, 0);
-    _deposit(periodicHooks, periodicMarket, '');
-    provider.removeMember(Lender);
-    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(periodicHooks, periodicMarket, '');
+    vm.expectCall(address(nonUSProvider), abi.encodeCall(IRoleProvider.getCredential, (NonUSLender)));
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
   }
 
-  // ┌─ test_removeMember_EachHookKeepsItsOwnCache ─────
-  function test_removeMember_EachHookKeepsItsOwnCache() external {
-    _attach(openHooks, OpenBorrower, 0);
-    _attach(fixedHooks, FixedBorrower, 1 days);
-    provider.addMember(Lender);
-    _deposit(openHooks, OpenMarket, '');
-    _deposit(fixedHooks, FixedMarket, '');
-    provider.removeMember(Lender);
-    assertEq(provider.getCredential(Lender), 0);
+  // ┌─ test_sharedPolicies_OrCompositionZeroExtraSlots ─────
+  function test_sharedPolicies_OrCompositionZeroExtraSlots() external {
+    _setFlags(NonUSLender, NonUSReq | KYCFlags.MaskSourceSoma);
+    _setFlags(USAccreditedLender, USAccReq | KYCFlags.MaskSourceSoma);
+    _setFlags(USRetailLender, KYCFlags.MaskVerified | KYCFlags.MaskRetail | KYCFlags.MaskCountryUS);
 
-    // zero TTL makes the hook check the provider again, even at the same timestamp.
+    // attach both Reg S (Non-US) and Reg D (US Accredited) to one hooks instance -> 1 slot total.
+    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
+    _attachViaFactory(openHooks, OpenBorrower, address(usAccreditedProvider), 0, 1);
+    assertEq(factory.usedSlots(OpenBorrower), 1);
+
+    // Non-US and US Accredited both pass via BaseAccessControls' pull-provider loop; US Retail fails.
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+    _deposit(openHooks, OpenMarket, USAccreditedLender, '');
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(openHooks, OpenMarket, '');
+    _deposit(openHooks, OpenMarket, USRetailLender, '');
+
+    // fixedHooks hasn't opted in yet, so Non-US cannot deposit there.
+    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    _deposit(fixedHooks, FixedMarket, NonUSLender, '');
+
+    // explicit validateCredential calldata path on fixedHooks.
+    _attachViaFactory(fixedHooks, FixedBorrower, address(nonUSProvider), 1 days, 1);
+    bytes memory payload = abi.encode(uint256(7));
+    vm.expectCall(address(nonUSProvider), abi.encodeCall(IRoleProvider.validateCredential, (NonUSLender, payload)));
+    _deposit(fixedHooks, FixedMarket, NonUSLender, abi.encodePacked(address(nonUSProvider), payload));
+
+    LenderStatus memory status = BaseAccessControls(address(fixedHooks)).getPreviousLenderStatus(NonUSLender);
+    assertEq(status.lastProvider, address(nonUSProvider));
+    assertEq(status.lastApprovalTimestamp, Start);
+  }
+
+  // ┌─ test_restrictionFlag_EachHookKeepsItsOwnCache ─────
+  function test_restrictionFlag_EachHookKeepsItsOwnCache() external {
+    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
+    _attachViaFactory(fixedHooks, FixedBorrower, address(nonUSProvider), 1 days, 1);
+    _setFlags(NonUSLender, NonUSReq);
+
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+    _deposit(fixedHooks, FixedMarket, NonUSLender, '');
+
+    // setting Soma's Paused restriction revokes eligibility even though permission bits remain set.
+    _setFlags(NonUSLender, NonUSReq | KYCFlags.MaskPaused);
+    assertFalse(nonUSProvider.meetsPolicy(NonUSLender));
+
+    // zero TTL checks the provider again at the same timestamp.
+    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+
     vm.warp(Start + 1);
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(openHooks, OpenMarket, '');
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+
     vm.warp(Start + 1 days);
-    _deposit(fixedHooks, FixedMarket, '');
+    _deposit(fixedHooks, FixedMarket, NonUSLender, '');
+
     vm.warp(Start + 1 days + 1);
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(fixedHooks, FixedMarket, '');
+    _deposit(fixedHooks, FixedMarket, NonUSLender, '');
+  }
+
+  // ┌─ test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage ─────
+  function test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage() external {
+    _setFlags(NonUSLender, NonUSReq);
+    _setFlags(SecondNonUSLender, NonUSReq);
+    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+    assertEq(factory.getHooksOverage(address(openHooks)), 0);
+
+    // adding a 2nd market onto openHooks never freezes existing live markets, but reports overage = 1.
+    hooksFactory.addMarket(address(openHooks), address(0xC99));
+    assertEq(factory.getHooksOverage(address(openHooks)), 1);
+    vm.warp(Start + 1);
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+    _deposit(openHooks, OpenMarket, SecondNonUSLender, '');
+
+    // topping up openHooks clears overage back to zero.
+    vm.prank(OpenBorrower);
+    factory.authorizeHooks(address(hooksFactory), address(openHooks), 2);
+    assertEq(factory.getHooksOverage(address(openHooks)), 0);
+    assertEq(factory.usedSlots(OpenBorrower), 2);
+  }
+
+  // ┌─ test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning ─────
+  function test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning() external {
+    _setFlags(NonUSLender, NonUSReq);
+    factory.setBorrowerAllowance(OpenBorrower, 1);
+    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
+
+    // deploying a 2nd hooks instance over cap blocks only the new hook; openHooks stays live.
+    address secondMarket = address(0xC99);
+    IHooks secondHooks = _createHooks('src/access/OpenTermHooks.sol:OpenTermHooks', OpenBorrower, secondMarket, '');
+    hooksFactory.registerHooks(address(secondHooks), secondMarket);
+
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactory),
+      provider: address(nonUSProvider),
+      targetApprovedMarketCount: 1,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    vm.prank(OpenBorrower);
+    vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
+    BaseAccessControls(address(secondHooks)).createRoleProvider(address(factory), 0, abi.encode(attach));
+
+    // direct attachment on unauthorized secondHooks still fails closed; openHooks keeps accepting deposits.
+    vm.prank(OpenBorrower);
+    BaseAccessControls(address(secondHooks)).addRoleProvider(address(nonUSProvider), 0);
+    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    _deposit(secondHooks, secondMarket, NonUSLender, '');
+
+    vm.warp(Start + 1);
+    _deposit(openHooks, OpenMarket, NonUSLender, '');
   }
 }

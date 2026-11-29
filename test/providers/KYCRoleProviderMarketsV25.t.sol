@@ -3,21 +3,33 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // KYCRoleProviderMarketsV25.t
-//  \ ^ /   KYC enrollment on standard and revolving v2.5 markets.
+//  \ ^ /   KYC deposits, transfers, withdrawals, and slot reclaim on v2.5.
 //    V
 //
 //  MARKET MATRIX
 //  test_standardMarkets_KYCLifecycle()
 //  test_revolvingMarkets_KYCLifecycle()
+//  test_scheduledClosure_ReclaimCommitsClosedState()
+//  _deployKYCStack(...)
 //  _checkFactory(...)
 // ═════
 
-import { KYCRoleProvider } from 'src/providers/KYCRoleProvider.sol';
+import { BankPolicy, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
+import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
+import {
+  ClosedMarketClaim,
+  IKYCRoleProviderFactory,
+  KYCRoleProviderAttachInputs
+} from 'src/providers/IKYCRoleProviderFactory.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { ProductionMatrixFixture } from 'test/shared/ProductionMatrixFixture.sol';
-import { KYCMarketLifecycle } from 'test/providers/KYCMarketLifecycle.sol';
+import { KYCArtifacts, KYCLifecycleContext, KYCMarketLifecycle } from 'test/providers/KYCMarketLifecycle.sol';
 
 // ┌─ KYCRoleProviderMarketsV25Test ────────────────────────────────────────────
 contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
+  uint256 internal constant NonUSReq = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS;
+  uint256 internal constant NonUSForb = KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS;
+
   // ░░▒▒▓▓██ [ MARKET MATRIX ] ────────────────────────────────────────────────
 
   // ┌─ test_standardMarkets_KYCLifecycle ─────
@@ -30,13 +42,76 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     _checkFactory(MatrixMarketKind.Revolving);
   }
 
+  // ┌─ test_scheduledClosure_ReclaimCommitsClosedState ─────
+  function test_scheduledClosure_ReclaimCommitsClosedState() external {
+    ProductionStack memory stack = _deployProductionStack();
+    address activeHooksFactory = address(stack.standardFactory);
+    (, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) = _deployKYCStack(activeHooksFactory);
+
+    MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Standard);
+    options.annualInterestBips = 1_000;
+    options.repaymentDate = uint32(vm.getBlockTimestamp() + 10 days);
+    MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, 99);
+
+    // fund market and cover scheduled interest so it projects closed at `repaymentDate`.
+    _authorize(stack, cell, MatrixAlice);
+    _deposit(stack, cell, MatrixAlice, 10e18);
+    _approveBorrower(stack, cell, 1e18);
+    _repay(cell, 1e18);
+
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
+      hooksFactory: activeHooksFactory,
+      provider: address(provider),
+      targetApprovedMarketCount: 1,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    vm.prank(MatrixBorrower);
+    cell.hooks.createRoleProvider(address(kycFactory), 0, abi.encode(attach));
+    assertEq(kycFactory.usedSlots(MatrixBorrower), 1, 'slot charged');
+
+    vm.warp(options.repaymentDate);
+    assertFalse(cell.market.previousState().isClosed, 'not committed yet');
+    assertTrue(cell.market.isClosed(), 'projected closed');
+
+    // reclaiming calls `updateState()`, permanently committing closure and returning the slot.
+    kycFactory.reclaimClosedMarket(address(cell.hooks), 0);
+    assertTrue(cell.market.previousState().isClosed, 'closure committed');
+    assertEq(kycFactory.usedSlots(MatrixBorrower), 0, 'slot returned');
+
+    // closure persists even after 30 days of elapsed time.
+    vm.warp(uint256(options.repaymentDate) + 30 days);
+    assertTrue(cell.market.isClosed(), 'stays closed');
+  }
+
+  // ┌─ _deployKYCStack ─────
+  function _deployKYCStack(address activeHooksFactory)
+    internal
+    returns (IKYCRegistry registry, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider)
+  {
+    KYCArtifacts memory build = KYCMarketLifecycle.artifacts(vm);
+    address[] memory keepers = new address[](1);
+    keepers[0] = address(this);
+    registry = IKYCRegistry(_deployCode(build.registry, abi.encode(address(this), keepers)));
+
+    address[] memory factories = new address[](1);
+    factories[0] = activeHooksFactory;
+    kycFactory = IKYCRoleProviderFactory(_deployCode(build.factory, abi.encode(address(this), registry, factories)));
+    kycFactory.setBorrowerAllowance(MatrixBorrower, 10);
+
+    BankPolicy[] memory policies = new BankPolicy[](1);
+    policies[0] = BankPolicy(KYCFlags.BankCore, NonUSReq, NonUSForb);
+    provider = IKYCRoleProvider(kycFactory.deployRoleProvider('Non-US KYC', policies));
+    KYCMarketLifecycle.checkStack(vm, build, registry, kycFactory, provider, policies[0]);
+  }
+
   // ┌─ _checkFactory ─────
   function _checkFactory(MatrixMarketKind kind) internal {
     ProductionStack memory stack = _deployProductionStack();
-    string memory artifact =
-      vm.envOr('KYC_V25_TEST_PROVIDER_ARTIFACT', string('src/providers/KYCRoleProvider.sol:KYCRoleProvider'));
-    KYCRoleProvider provider = KYCRoleProvider(_deployCode(artifact, abi.encode(address(this))));
-    assertEq(address(provider).codehash, keccak256(vm.getDeployedCode(artifact)), 'provider runtime');
+    address activeHooksFactory =
+      kind == MatrixMarketKind.Standard ? address(stack.standardFactory) : address(stack.revolvingFactory);
+
+    (IKYCRegistry registry, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) =
+      _deployKYCStack(activeHooksFactory);
 
     uint32[2] memory ttls = [uint32(0), uint32(1 hours)];
     for (uint256 i; i <= uint256(MatrixHooksKind.PeriodicTerm); ++i) {
@@ -46,7 +121,20 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
       for (uint256 j; j < ttls.length; ++j) {
         MatrixCell memory cell =
           _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(i * ttls.length + j));
-        KYCMarketLifecycle.checkAccess(vm, provider, cell.market, MatrixBorrower, ttls[j]);
+        KYCMarketLifecycle.checkAccess(
+          vm,
+          KYCLifecycleContext({
+            registry: registry,
+            kycFactory: kycFactory,
+            provider: provider,
+            hooksFactory: activeHooksFactory,
+            market: cell.market,
+            hookAdmin: MatrixBorrower,
+            verifiedBank: KYCFlags.BankCore,
+            verifiedMask: NonUSReq,
+            ttl: ttls[j]
+          })
+        );
         _warpToWithdrawalAccess(cell);
         KYCMarketLifecycle.claimAfterRemoval(vm, cell.market);
       }

@@ -1,18 +1,13 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { buildEntries, buildInventoryPendingRecords, loadArtifacts } = require("../sepolia-v2-5-fix-rotation");
 const { assertActivationPlan } = require("../factory-inventory");
-const { authorizedHelperTransactions } = require("../plan");
 const { loadReusedDeployments } = require("../reused-deployments");
 const { validateKycRoleProvider } = require("../role-provider-factories");
-const draft = require("../../deployments/sepolia/v2.5.9.json");
-const { ownership } = require("../../deployments/sepolia/ceremony-config.json");
+const rotation = require("../../deployments/sepolia/v2.5.9.json");
+// v2.5.9 signed the membership pilot. rebuilding by name now selects the v2 policy provider.
+const frozenPlan = require("../../deployments/sepolia/plan-v2.5.9.json");
+const kycRecord = require("../../deployments/sepolia/inventory-pending-v2.5.9/17-kyc-role-provider.json");
 
-const rotation = {
-  ...draft,
-  kycRoleProvider: { ...draft.kycRoleProvider, administrator: "0x0000000000000000000000000000000000000001" },
-};
-const artifacts = loadArtifacts(rotation);
 const options = {
   rotation,
   reuseIdentityRegistry: true,
@@ -20,44 +15,34 @@ const options = {
   reusedDeployments: loadReusedDeployments(rotation),
 };
 
-function activationPlan() {
-  return {
-    release: rotation.release,
-    network: rotation.network,
-    expectedExecutor: rotation.expectedExecutor,
-    transactions: authorizedHelperTransactions(buildEntries(rotation, artifacts),
-      rotation.authority.helper, ownership.forwardedFunctionSignatures),
-  };
-}
-
 test("v2.5.9 deploys one shared KYC provider and approves both wrapper paths", () => {
-  const plan = activationPlan();
+  const plan = frozenPlan;
   assertActivationPlan(plan, rotation.network, options);
   assert.equal(plan.transactions.length, 27);
   assert.ok(plan.transactions.slice(0, 15).every((tx) => tx.kind === "deploy"));
   assert.ok(plan.transactions.slice(15).every((tx) => tx.kind === "call"));
   assert.deepEqual(rotation.retirementTargets, []);
   assert.deepEqual(Array.from(options.reusedDeployments.keys()), ["access-list-role-provider-factory"]);
-  const records = buildInventoryPendingRecords(rotation, artifacts).map(({ value }) => value);
-  assert.deepEqual(records.filter((record) => record.role === "kycRoleProvider").map((record) => record.address),
-    [{ $ref: "kyc-role-provider" }]);
+  assert.equal(kycRecord.role, "kycRoleProvider");
+  assert.deepEqual(kycRecord.address, { $ref: "kyc-role-provider" });
 });
 
 test("v2.5.9 binds the KYC administrator and exact runtime", () => {
   for (const administrator of [null, "0x0000000000000000000000000000000000000000"]) {
     assert.throws(() => validateKycRoleProvider({ ...rotation.kycRoleProvider, administrator }), /administrator/);
   }
-  const plan = activationPlan();
+  const plan = structuredClone(frozenPlan);
   const provider = plan.transactions.find((tx) => tx.output === "kyc-role-provider");
-  provider.constructorArgs.decoded = [rotation.expectedExecutor];
+  provider.constructorArgs.decoded = ["0x0000000000000000000000000000000000000001"];
   assert.throws(() => assertActivationPlan(plan, rotation.network, options), /deploy-kyc-role-provider/);
   const changed = { ...rotation, kycRoleProvider: { ...rotation.kycRoleProvider, runtimeCodeHash: "0x" + "11".repeat(32) } };
-  assert.throws(() => buildEntries(changed, artifacts), /Pinned KYC runtime/);
+  assert.throws(() => assertActivationPlan(frozenPlan, rotation.network, { ...options, rotation: changed }),
+    /deploy-kyc-role-provider/);
 });
 
 test("v2.5.9 rejects missing, misdirected or revoked wrapper approvals", () => {
   for (const marketType of ["standard", "revolving"]) {
-    const plan = activationPlan();
+    const plan = structuredClone(frozenPlan);
     const approval = plan.transactions.find((tx) => tx.id === `approve-${marketType}-wrapper-factory`);
     assert.equal(approval.to, rotation.authority.helper);
     approval.forwardedCall.args[0] = rotation.superseded.wrapperFactory;
@@ -67,4 +52,20 @@ test("v2.5.9 rejects missing, misdirected or revoked wrapper approvals", () => {
     plan.transactions = plan.transactions.filter((tx) => tx !== approval);
     assert.throws(() => assertActivationPlan(plan, rotation.network, options), /exactly 27/);
   }
+});
+
+test("KYC v2 deploys a registry and policy factory against both recorded Sepolia hooks factories", () => {
+  const plan = require("../../deployments/sepolia/plan-v2.5.10-kyc.json");
+  const { canonicalAddresses } = require("../../deployments/sepolia/handoff-v2.5.9.json");
+  const [registry, factory] = plan.transactions;
+  assert.equal(plan.chainId, 11155111);
+  assert.equal(plan.expectedExecutor, rotation.expectedExecutor);
+  assert.deepEqual(plan.transactions.map((tx) => tx.artifactName), [
+    "src/providers/KYCRegistry.sol:KYCRegistry", "src/providers/KYCRoleProviderFactory.sol:KYCRoleProviderFactory",
+  ]);
+  assert.deepEqual(registry.constructorArgs.decoded, [plan.expectedExecutor, []]);
+  assert.deepEqual(factory.constructorArgs.decoded, [plan.expectedExecutor, { $ref: registry.output }, [
+    canonicalAddresses.standardHooksFactory, canonicalAddresses.revolvingHooksFactory,
+  ]]);
+  assert.deepEqual(factory.predicate.expect, { $ref: registry.output });
 });
