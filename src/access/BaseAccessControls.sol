@@ -59,6 +59,7 @@ pragma solidity 0.8.25;
 //  getPreviousLenderStatus(...)
 //  _tryValidateAccess(...)
 //  _tryValidateAccessInner(...)
+//  _getCredentialProvider(...)
 //  _canUseCachedCredential(...)
 //  _handleHooksData(...)
 //  _readAddress(...)
@@ -227,6 +228,10 @@ contract BaseAccessControls is IHooksAdministrator {
   RoleProvider[] internal _pushProviders;
   mapping(address => RoleProvider) internal _roleProviders;
 
+  // each removal ends one attachment. keep its generation outside the public lender tuple.
+  mapping(address provider => uint256 generation) private _providerGeneration;
+  mapping(address lender => uint256 generation) private _credentialGeneration;
+
   // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
   // ┌─ constructor ─────
@@ -369,10 +374,9 @@ contract BaseAccessControls is IHooksAdministrator {
   /// @notice attach a provider or update its hook-local credential TTL.
   ///
   /// @dev a new provider is classified once. only an exact true response from `isPullProvider`
-  ///      makes it pull-based; everything else is treated as push-based. updating the TTL does not
-  ///      classify it again, and immediately changes the effective expiry of its stored
-  ///      credentials. a zero-TTL pull credential is refreshed on every credential check, including
-  ///      another one in the same block.
+  ///      makes it pull-based. any other response makes it push-based. updating the TTL keeps
+  ///      that classification and changes the expiry of grants from this attachment. a zero-TTL
+  ///      pull credential needs a fresh check even in the same block.
   function addRoleProvider(address providerAddress, uint32 timeToLive) external onlyAdministrator {
     _addRoleProvider(providerAddress, timeToLive);
   }
@@ -444,13 +448,14 @@ contract BaseAccessControls is IHooksAdministrator {
   // ░░▒▒▓▓██ [ PROVIDER REMOVAL ] ─────────────────────────────────────────────
 
   // ┌─ removeRoleProvider ─────
-  /// @notice stop accepting new or cached credentials from `providerAddress`.
+  /// @notice detach `providerAddress` and void its cached credentials on this hooks instance.
   ///
-  /// @dev lender records are not rewritten immediately. they become unsupported on the next check.
-  ///      the removed provider may still revoke a credential that remains recorded as its grant.
+  /// @dev after re-attachment, lenders need a fresh grant or check from this provider to use its
+  ///      credential. while detached, the provider may still revoke a grant recorded under its address.
   function removeRoleProvider(address providerAddress) external onlyAdministrator {
     RoleProvider provider = _roleProviders[providerAddress];
     if (provider.isNull()) revert ProviderNotFound();
+    ++_providerGeneration[providerAddress];
     _roleProviders[providerAddress] = EmptyRoleProvider;
     emit RoleProviderRemoved(
       administrator,
@@ -523,9 +528,8 @@ contract BaseAccessControls is IHooksAdministrator {
   /// @notice let an attached provider push a timestamped credential for `account`.
   ///
   /// @dev the timestamp must be nonzero, no later than now, and unexpired under the provider's
-  ///      current TTL. an existing credential can be replaced by its own provider, when its
-  ///      recorded provider was removed, or when the new expiry is strictly later. this never
-  ///      clears a local deposit block.
+  ///      current TTL. the issuing provider can replace its grant. another provider needs a
+  ///      strictly later expiry unless the issuing attachment has ended. a local deposit block persists.
   function grantRole(address account, uint32 roleGrantedTimestamp) external {
     RoleProvider callingProvider = _roleProviders[msg.sender];
 
@@ -562,7 +566,7 @@ contract BaseAccessControls is IHooksAdministrator {
     if (newExpiry < block.timestamp) revert GrantedCredentialExpired();
 
     if (status.hasCredential()) {
-      RoleProvider lastProvider = _roleProviders[status.lastProvider];
+      RoleProvider lastProvider = _getCredentialProvider(account, status.lastProvider);
 
       if (!lastProvider.isNull()) {
         uint256 oldExpiry = lastProvider.calculateExpiry(status.lastApprovalTimestamp);
@@ -587,8 +591,7 @@ contract BaseAccessControls is IHooksAdministrator {
     internal
   {
     status.setCredential(provider, credentialTimestamp);
-    _lenderStatus[accountAddress] = status;
-    emit AccountAccessGranted(provider.providerAddress(), accountAddress, msg.sender, credentialTimestamp);
+    _writeLenderStatus(status, accountAddress, true, true, false);
   }
 
   // ░░▒▒▓▓██ [ CREDENTIAL REVOCATION ] ────────────────────────────────────────
@@ -677,7 +680,7 @@ contract BaseAccessControls is IHooksAdministrator {
     uint256 previousPullProviderIndexToSkip = type(uint256).max;
 
     if (status.lastApprovalTimestamp > 0) {
-      RoleProvider provider = _roleProviders[status.lastProvider];
+      RoleProvider provider = _getCredentialProvider(accountAddress, status.lastProvider);
       if (!provider.isNull()) {
         if (_canUseCachedCredential(status, provider)) return status;
 
@@ -730,7 +733,8 @@ contract BaseAccessControls is IHooksAdministrator {
     internal
     returns (bool hasValidCredential, bool wasUpdated)
   {
-    RoleProvider lastProvider = status.hasCredential() ? _roleProviders[status.lastProvider] : EmptyRoleProvider;
+    RoleProvider lastProvider =
+      status.hasCredential() ? _getCredentialProvider(accountAddress, status.lastProvider) : EmptyRoleProvider;
 
     // only supported, cacheable credentials bypass provider calls.
     if (!lastProvider.isNull() && _canUseCachedCredential(status, lastProvider)) {
@@ -746,8 +750,11 @@ contract BaseAccessControls is IHooksAdministrator {
 
     uint256 previousPullProviderIndexToSkip = type(uint256).max;
 
-    // try the recorded pull provider before the fallback search.
-    if (!lastProvider.isNull() && status.canRefresh) {
+    // explicit validation can change provider attachments before the pull fallback.
+    if (hooksData.length > 20 && status.canRefresh) {
+      lastProvider = _getCredentialProvider(accountAddress, status.lastProvider);
+    }
+    if (!lastProvider.isNull() && status.canRefresh && lastProvider.isPullProvider()) {
       if (_tryGetCredential(status, lastProvider, accountAddress)) {
         return (true, true);
       }
@@ -767,6 +774,14 @@ contract BaseAccessControls is IHooksAdministrator {
     }
   }
 
+  // ┌─ _getCredentialProvider ─────
+  /// @dev generation zero means the provider has never been removed. later attachments need a matching grant.
+  function _getCredentialProvider(address account, address providerAddress) private view returns (RoleProvider) {
+    uint256 generation = _providerGeneration[providerAddress];
+    if (generation != 0 && _credentialGeneration[account] != generation) return EmptyRoleProvider;
+    return _roleProviders[providerAddress];
+  }
+
   // ┌─ _canUseCachedCredential ─────
   /// @dev a zero-TTL pull credential never satisfies a check from cache, including another check
   ///      in the same block. push providers keep timestamp-based behavior because they can't be
@@ -782,7 +797,7 @@ contract BaseAccessControls is IHooksAdministrator {
   ///      when the selected provider returns a usable credential.
   ///
   /// @return validCredential whether hook data produced a valid credential.
-  /// @return pullProviderIndexToSkip selected pull-provider index, so later search won't retry it.
+  /// @return pullProviderIndexToSkip current index of the pull attachment already tried, or uint256.max.
   function _handleHooksData(
     LenderStatus memory status,
     address accountAddress,
@@ -804,10 +819,7 @@ contract BaseAccessControls is IHooksAdministrator {
       // additional bytes select stateful validation, including push providers.
       address providerAddress = _readAddress(hooksData);
       RoleProvider provider = _roleProviders[providerAddress];
-      if (!provider.isNull() && provider.isPullProvider()) {
-        pullProviderIndexToSkip = provider.pullProviderIndex();
-      }
-      validCredential = _tryValidateCredential(status, accountAddress, hooksData, provider);
+      return _tryValidateCredential(status, accountAddress, hooksData, provider);
     }
   }
 
@@ -833,11 +845,13 @@ contract BaseAccessControls is IHooksAdministrator {
     RoleProvider provider
   )
     internal
-    returns (bool)
+    returns (bool validCredential, uint256 pullProviderIndexToSkip)
   {
+    pullProviderIndexToSkip = type(uint256).max;
     uint validateSelector = uint32(IRoleProvider.validateCredential.selector);
-    if (provider.isNull()) return false;
+    if (provider.isNull()) return (false, pullProviderIndexToSkip);
     address providerAddress = provider.providerAddress();
+    uint256 generation = _providerGeneration[providerAddress];
     uint credentialTimestamp;
     uint invalidCredentialReturnedSelector = uint32(InvalidCredentialReturned.selector);
     assembly {
@@ -863,12 +877,18 @@ contract BaseAccessControls is IHooksAdministrator {
         }
       }
     }
-    if (credentialTimestamp == 0 || credentialTimestamp > block.timestamp) {
-      return false;
-    }
-    if (provider.calculateExpiry(credentialTimestamp) >= block.timestamp) {
+
+    // discard a response from an attachment that ended during the call. a surviving attachment
+    // can have a new TTL or pull index by the time the provider returns.
+    if (_providerGeneration[providerAddress] != generation) return (false, pullProviderIndexToSkip);
+    provider = _roleProviders[providerAddress];
+    if (provider.isPullProvider()) pullProviderIndexToSkip = provider.pullProviderIndex();
+    if (
+      credentialTimestamp != 0 && credentialTimestamp <= block.timestamp
+        && provider.calculateExpiry(credentialTimestamp) >= block.timestamp
+    ) {
       status.setCredential(provider, credentialTimestamp);
-      return true;
+      validCredential = true;
     }
   }
 
@@ -941,6 +961,7 @@ contract BaseAccessControls is IHooksAdministrator {
   {
     if (wasUpdated) {
       if (hasValidCredential) {
+        _credentialGeneration[accountAddress] = _providerGeneration[status.lastProvider];
         emit AccountAccessGranted(status.lastProvider, accountAddress, msg.sender, status.lastApprovalTimestamp);
       } else {
         emit AccountAccessRevoked(_lenderStatus[accountAddress].lastProvider, accountAddress, msg.sender);
