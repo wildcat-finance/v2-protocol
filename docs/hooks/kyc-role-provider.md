@@ -314,28 +314,35 @@ struct HooksAuthorization {
 ```
 
 - **`isHooksAuthorized(hooksInstance)`:** returns true iff
-  `approvedMarketCount != 0` and
-  `HooksFactory.getMarketsForHooksInstanceCount(hooksInstance) <= approvedMarketCount`.
-  `HooksFactory.deployMarket` doesn't call role providers or factories, so
-  deploying an unapproved market onto a shared KYC hook pushes the count past
-  `approvedMarketCount` and halts fresh credentials on that hook until the
-  borrower expands.
+  `approvedMarketCount != 0`. Authorizing a new hooks instance over cap reverts
+  `InsufficientAllowance` (blocking only the new hook), while live authorized
+  hooks never break retroactively from an allowance cut or an extra market
+  deployed onto a shared hooks instance. There is no admin kill-switch to revoke
+  an authorized hook.
+- **`getHooksOverage(hooksInstance)`:** returns `deployedMarkets - approvedMarketCount`
+  when an authorized shared hooks instance has more deployed markets than paid
+  slots, and `0` otherwise. Because `HooksFactory.deployMarket` doesn't call
+  role providers or factories, the Wildcat frontend should default KYC markets
+  to their own hooks instance (or check allowance before deploying onto a shared
+  KYC hook), and offchain ops/billing watches `getHooksOverage` and
+  `HooksFactory` market events for any shared-hook overage.
 - **`authorizeHooks` / `createRoleProvider`:**
   - `hooks.createRoleProvider(kycFactory, ttl, abi.encode(KYCRoleProviderAttachInputs))`
     authorizes `msg.sender` and returns an existing canonical policy so
     `BaseAccessControls` attaches it in one transaction without deploying
     anything.
   - When `targetApprovedMarketCount == approvedMarketCount` (`delta == 0`),
-    attaching another KYC policy takes 0 slots and works even at cap.
+    attaching another KYC policy takes 0 slots and works even at cap (as long
+    as `approvedMarketCount >= deployedMarkets`, so over-cap hooks can't attach
+    new policies through `createRoleProvider` without trueing up first).
   - On first authorization or ceiling expansion of a shared hook with closed
-    markets inside the newly covered range (`[approvedMarketCount, deployedMarkets)`),
-    pass those indices in `closedMarketsToReclaim` (while
-    `slotReclamationEnabled` is true) to pay only for net open or pre-allocated
-    slots. A zero-net expansion (`netDelta == 0`) bypasses `borrowerAllowance`
-    so a borrower can still unfreeze a live hook after closing an accidental
-    over-cap market even if the admin cut their allowance below `usedSlots`
-    (first authorization still checks `borrowerAllowance`, and a removed
-    `HooksFactory` still blocks `delta > 0`).
+    markets on `hooksInstance`, pass those indices in `closedMarketsToReclaim`
+    (while `slotReclamationEnabled` is true) to offset the charge and pay only
+    for net open or pre-allocated slots. A zero-net or net-refund expansion
+    (`closedOnHooks >= delta`) bypasses `borrowerAllowance` so a borrower can
+    still true up a shared hook after closing markets even if the admin cut
+    their allowance below `usedSlots` (first authorization still checks
+    `borrowerAllowance`, and a removed `HooksFactory` still blocks `delta > 0`).
   - Already-reclaimed markets in inline claim lists are skipped so
     permissionless reclaims don't break borrower attaches; standalone
     `reclaimClosedMarket(s)` still reverts `MarketAlreadyReclaimed`.
@@ -350,9 +357,13 @@ struct HooksAuthorization {
   `marketIndex < currentMarkets`, reads the market address from `HooksFactory`,
   marks `closedMarketReclaimed[market] = true`, calls `market.updateState()` so
   any v2.5 projected scheduled closure commits permanently before checking
-  `market.isClosed()`, increments `reclaimedMarketCount`, and decrements
-  `usedSlots[auth.borrower]`. `approvedMarketCount` stays unchanged so other
-  open markets on that hooks instance keep running.
+  `market.isClosed()`, and increments `reclaimedMarketCount`. When
+  `currentMarkets <= approvedMarketCount`, it decrements `usedSlots[auth.borrower]`
+  while keeping `approvedMarketCount` unchanged so other open markets on that
+  hook keep running. When the hook is over-cap (`currentMarkets > approvedMarketCount`),
+  it absorbs the freed slot into `approvedMarketCount` (`approvedMarketCount += 1`,
+  `usedSlots` unchanged, emitting `HooksAuthorized` before `ClosedMarketSlotReclaimed`)
+  so active over-cap markets can't mint spare slots for new hooks.
 - **`migrateHooksBorrower(hooksInstance)`:** after a hooks-admin rotation
   changes `hooks.borrower()` from `oldBorrower` to `newBorrower`, either
   `newBorrower` or the factory administrator can rebind `auth.borrower`, moving
@@ -367,7 +378,7 @@ struct HooksAuthorization {
 | Existing market, 2nd KYC provider (e.g. Reg D + Reg S) | 1 tx: `hooks.addRoleProvider(provider2, ttl)` or `createRoleProvider` | `delta == 0`; takes 0 extra slots |
 | New market via `deployMarketAndHooks` | Tx 1: `deployMarketAndHooks` with `existingProviders: [provider]`<br/>Tx 2: `kycFactory.authorizeHooks(hooksFactory, hooks, 1)` | Fail-closed until Tx 2 because the hooks constructor runs before `HooksFactory` marks `isHooksInstance` |
 | Hooks-first pre-allocation | Tx 1: `deployHooksInstance`<br/>Tx 2: `hooks.createRoleProvider(...)` (`target = 1`)<br/>Tx 3: `deployMarket` | Fails fast if out of allowance; KYC is live at block 0 of the market |
-| Authorized shared hook, additional market | Tx 1: `kycFactory.authorizeHooks(hooksFactory, hooks, current + 1)`<br/>Tx 2: `deployMarket` | Expand before deploying so existing markets on the shared hook don't freeze |
+| Authorized shared hook, additional market | Tx 1: `kycFactory.authorizeHooks(hooksFactory, hooks, current + 1)`<br/>Tx 2: `deployMarket` | Expand before deploying to keep `getHooksOverage == 0`; deploying first keeps live markets running and flags overage for reconciliation |
 | Post-rotation v2.5 hooks admin | Tx 1: `kycFactory.migrateHooksBorrower(hooks)` (by new hooks admin or Wildcat admin) | Unblocks future slot expansions on the rotated hooks instance |
 
 ## Hook compatibility and TTL
@@ -375,12 +386,11 @@ struct HooksAuthorization {
 - **TTL is enforcement and revocation latency:** `BaseAccessControls` caches a
   lender's approval per hooks instance until `credentialTimestamp + ttl`. A
   positive TTL lets an already-cached lender keep depositing across that hooks
-  instance after flag removal, expiry, or an over-cap freeze until cache
-  expiry. **Default the Wildcat frontend to `TTL = 0`** for KYC policies. At
-  `TTL = 0`, v2.0/v2.1 hooks still reuse an approval within the same block
-  timestamp after revocation (`block.timestamp <= lastApprovalTimestamp`),
-  whereas v2.5 hooks re-query the pull provider immediately even in the same
-  block.
+  instance after flag removal or expiry until cache expiry. **Default the
+  Wildcat frontend to `TTL = 0`** for KYC policies. At `TTL = 0`, v2.0/v2.1
+  hooks still reuse an approval within the same block timestamp after revocation
+  (`block.timestamp <= lastApprovalTimestamp`), whereas v2.5 hooks re-query the
+  pull provider immediately even in the same block.
 - **Known lenders:** under both v2.0/v2.1 and v2.5 hooks, a wallet that's
   already a known lender on a market can still receive market tokens, queue
   withdrawals, and claim under the market's rules after its flags expire or get
@@ -416,9 +426,9 @@ FOUNDRY_PROFILE=ir forge build --sizes \
 | --- | ---: | ---: |
 | `KYCRegistry` | 8,609 B | +15,967 B |
 | `KYCRoleProvider` | 2,989 B | +21,587 B |
-| `KYCRoleProviderFactory` | 22,599 B | +1,977 B |
+| `KYCRoleProviderFactory` | 23,485 B | +1,091 B |
 
-Run the KYC suites (53 tests across 5 suites, including 3,000 fuzz runs):
+Run the KYC suites (54 tests across 5 suites, including 3,000 fuzz runs):
 
 ```sh
 FOUNDRY_PROFILE=default forge test --match-path 'test/providers/*.t.sol' --summary

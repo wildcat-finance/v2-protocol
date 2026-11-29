@@ -31,6 +31,7 @@ pragma solidity 0.8.25;
 //  reclaimClosedMarket(...)
 //  reclaimClosedMarkets(...)
 //  isHooksAuthorized(...)
+//  getHooksOverage(...)
 //
 //  QUERIES
 //  isApprovedHooksFactory(...)
@@ -277,8 +278,8 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @notice reclaim optional closed markets, then authorize `hooksInstance` or raise its ceiling.
   ///
   /// @dev already-reclaimed inline claims are skipped so permissionless reclaims don't break
-  ///      borrower attaches. claims on `hooksInstance` in the newly covered band offset the charge;
-  ///      a zero-net expansion bypasses `borrowerAllowance`.
+  ///      borrower attaches. closed-market claims on `hooksInstance` offset the expansion charge;
+  ///      a zero-net or net-refund true-up bypasses `borrowerAllowance`.
   function authorizeHooks(
     address hooksFactory,
     address hooksInstance,
@@ -299,7 +300,11 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function migrateHooksBorrower(address hooksInstance) external;
 
   // ┌─ reclaimClosedMarket ─────
-  /// @notice return one slot to the borrower after the market at `marketIndex` permanently closes.
+  /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
+  ///
+  /// @dev refunds `usedSlots` when `hooksInstance` is within its approved market count. if the
+  ///      hook has uncovered over-cap markets, absorbs the freed slot into `approvedMarketCount`
+  ///      instead so active over-cap markets can't mint spare slots.
   function reclaimClosedMarket(address hooksInstance, uint256 marketIndex) external;
 
   // ┌─ reclaimClosedMarkets ─────
@@ -307,8 +312,16 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function reclaimClosedMarkets(ClosedMarketClaim[] calldata claims) external;
 
   // ┌─ isHooksAuthorized ─────
-  /// @notice report whether `hooksInstance` is authorized and within its approved market count.
+  /// @notice report whether `hooksInstance` is authorized to issue KYC credentials.
+  ///
+  /// @dev never flips false on extra market deploys or allowance cuts; live markets keep running.
   function isHooksAuthorized(address hooksInstance) external view returns (bool);
+
+  // ┌─ getHooksOverage ─────
+  /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
+  ///
+  /// @dev returns zero for unauthorized hooks and hooks within their approved count.
+  function getHooksOverage(address hooksInstance) external view returns (uint256);
 
   // ░░▒▒▓▓██ [ QUERIES ] ──────────────────────────────────────────────────────
 

@@ -31,7 +31,7 @@ pragma solidity 0.8.25;
 //  test_setHooksFactory_RemovalIsNotRetroactive()
 //
 //  ALLOWANCES AND HOOKS AUTHORIZATION
-//  test_authorizeHooks_ForwardAllowanceAndLiveOverflowFreeze()
+//  test_authorizeHooks_ForwardAllowanceAndSoftSharedOverage()
 //  test_createRoleProvider_OneTxAttachAndZeroSlotSecondPolicy()
 //  test_reduceUnusedSlots_RefundsAndClearsEmptyHooks()
 //  test_hooksTransfer_CannotSpendPreviousBorrowersAllowance()
@@ -41,6 +41,7 @@ pragma solidity 0.8.25;
 //  test_firstAuthorization_ReclaimsPreClosedMarkets()
 //  test_expandAuthorization_ReclaimsOverCapClosedMarket()
 //  test_expandAuthorization_PartialNetStillChecksAllowance()
+//  test_reclaimClosedMarket_AbsorbsOverageOnOverCapHook()
 //  test_inlineReclaim_SkipsAlreadyReclaimedMarket()
 //  test_reclaimClosedMarket_BlocksReentrantMarket()
 //  test_reclaimClosedMarket_PerMarketWithoutHookRetirement()
@@ -386,11 +387,16 @@ contract KYCRoleProviderFactoryTest is Test {
 
   // ░░▒▒▓▓██ [ ALLOWANCES AND HOOKS AUTHORIZATION ] ───────────────────────────
 
-  // ┌─ test_authorizeHooks_ForwardAllowanceAndLiveOverflowFreeze ─────
-  function test_authorizeHooks_ForwardAllowanceAndLiveOverflowFreeze() external {
+  // ┌─ test_authorizeHooks_ForwardAllowanceAndSoftSharedOverage ─────
+  function test_authorizeHooks_ForwardAllowanceAndSoftSharedOverage() external {
     MockHooksForFactory hooks1 = hooksFactory.createHooks(BorrowerA);
     MockHooksForFactory hooks2 = hooksFactory.createHooks(BorrowerA);
     MockHooksForFactory fakeHooks = new MockHooksForFactory(BorrowerA);
+
+    // unauthorized hooks report zero overage even with deployed markets.
+    hooksFactory.createMarket(address(hooks2));
+    assertFalse(factory.isHooksAuthorized(address(hooks2)));
+    assertEq(factory.getHooksOverage(address(hooks2)), 0);
 
     vm.prank(Admin);
     factory.setBorrowerAllowance(BorrowerA, 2);
@@ -405,30 +411,47 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
     factory.authorizeHooks(address(hooksFactory), address(hooks1), 3);
 
-    // pre-allocate 1 slot on hooks1, deploy 1 market -> authorized.
+    // pre-allocate 1 slot on hooks1 (0 deployed -> overage 0), deploy 1 market -> authorized, overage 0.
     factory.authorizeHooks(address(hooksFactory), address(hooks1), 1);
     vm.stopPrank();
+    assertEq(factory.getHooksOverage(address(hooks1)), 0);
 
     hooksFactory.createMarket(address(hooks1));
     assertTrue(factory.isHooksAuthorized(address(hooks1)));
+    assertEq(factory.getHooksOverage(address(hooks1)), 0);
     assertEq(factory.usedSlots(BorrowerA), 1);
 
-    // sneaking a 2nd unapproved market onto hooks1 immediately freezes authorization.
+    // adding extra markets onto an authorized shared hook keeps live markets running and reports exact overage.
     hooksFactory.createMarket(address(hooks1));
-    assertFalse(factory.isHooksAuthorized(address(hooks1)));
+    hooksFactory.createMarket(address(hooks1));
+    assertTrue(factory.isHooksAuthorized(address(hooks1)));
+    assertEq(factory.getHooksOverage(address(hooks1)), 2);
 
-    vm.startPrank(BorrowerA);
+    // cannot attach another policy via createRoleProvider or expand below deployed count until trued up.
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactory),
+      provider: providerB,
+      targetApprovedMarketCount: 1,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    vm.expectRevert(IKYCRoleProviderFactory.TargetBelowCurrentMarkets.selector);
+    hooks1.callCreateRoleProvider(factory, abi.encode(attach));
+
+    vm.prank(BorrowerA);
     vm.expectRevert(IKYCRoleProviderFactory.TargetBelowCurrentMarkets.selector);
     factory.authorizeHooks(address(hooksFactory), address(hooks1), 1);
 
-    // paying for the 2nd market restores authorization immediately.
-    factory.authorizeHooks(address(hooksFactory), address(hooks1), 2);
-    vm.stopPrank();
+    // raising allowance to 3 and topping up hooks1 clears overage back to zero.
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 3);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks1), 3);
 
     assertTrue(factory.isHooksAuthorized(address(hooks1)));
-    assertEq(factory.usedSlots(BorrowerA), 2);
+    assertEq(factory.getHooksOverage(address(hooks1)), 0);
+    assertEq(factory.usedSlots(BorrowerA), 3);
 
-    // lowering borrowerAllowance below usedSlots never breaks live hooks, only blocks new slots.
+    // lowering borrowerAllowance below usedSlots never breaks live hooks, only blocks new hooks.
     vm.prank(Admin);
     factory.setBorrowerAllowance(BorrowerA, 1);
     assertTrue(factory.isHooksAuthorized(address(hooks1)));
@@ -436,6 +459,7 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.prank(BorrowerA);
     vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
     factory.authorizeHooks(address(hooksFactory), address(hooks2), 1);
+    assertFalse(factory.isHooksAuthorized(address(hooks2)));
   }
 
   // ┌─ test_createRoleProvider_OneTxAttachAndZeroSlotSecondPolicy ─────
@@ -554,6 +578,7 @@ contract KYCRoleProviderFactoryTest is Test {
 
     // BorrowerB cannot expand approvedMarketCount using BorrowerA's allowance.
     hooksFactoryV25.createMarket(address(hooks));
+    assertEq(factory.getHooksOverage(address(hooks)), 1);
     KYCRoleProviderAttachInputs memory expand = KYCRoleProviderAttachInputs({
       hooksFactory: address(hooksFactoryV25),
       provider: providerB,
@@ -563,23 +588,34 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.expectRevert(IKYCRoleProviderFactory.HooksBorrowerMismatch.selector);
     hooks.callCreateRoleProvider(factory, abi.encode(expand));
 
-    // closing m1 before migration credits BorrowerA (the pinned allowance payer), never BorrowerB.
+    // closing m1 while m2 is open absorbs the freed slot into m2 (approved 1->2, BorrowerA still holds 1 active slot).
     m1.close();
     factory.reclaimClosedMarket(address(hooks), 0);
-    assertEq(factory.usedSlots(BorrowerA), 0);
+    assertEq(factory.usedSlots(BorrowerA), 1);
     assertEq(factory.usedSlots(BorrowerB), 0);
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
 
-    // BorrowerB self-migrates hooks borrower (0 active slots moved), unblocking expansion on BorrowerB's allowance.
+    // BorrowerB self-migrates hooks borrower (moves m2's 1 active slot from A -> B), unblocking future expansions.
     vm.prank(BorrowerB);
     factory.migrateHooksBorrower(address(hooks));
     assertEq(factory.getHooksAuthorization(address(hooks)).borrower, BorrowerB);
     assertEq(factory.getBorrowerAuthorizedHooksCount(BorrowerA), 0);
     assertEq(factory.getBorrowerAuthorizedHooksCount(BorrowerB), 1);
-
-    assertEq(hooks.callCreateRoleProvider(factory, abi.encode(expand)), providerB);
     assertEq(factory.usedSlots(BorrowerA), 0);
     assertEq(factory.usedSlots(BorrowerB), 1);
+
+    hooksFactoryV25.createMarket(address(hooks));
+    KYCRoleProviderAttachInputs memory expandThree = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactoryV25),
+      provider: providerB,
+      targetApprovedMarketCount: 3,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    assertEq(hooks.callCreateRoleProvider(factory, abi.encode(expandThree)), providerB);
+    assertEq(factory.usedSlots(BorrowerA), 0);
+    assertEq(factory.usedSlots(BorrowerB), 2);
     assertTrue(factory.isHooksAuthorized(address(hooks)));
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
   }
 
   // ┌─ test_migrateHooksBorrower_SelfServiceAndAdminWithActiveSlots ─────
@@ -704,7 +740,7 @@ contract KYCRoleProviderFactoryTest is Test {
   // ┌─ test_expandAuthorization_ReclaimsOverCapClosedMarket ─────
   function test_expandAuthorization_ReclaimsOverCapClosedMarket() external {
     MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
-    hooksFactory.createMarket(address(hooks)); // m0 stays open
+    MockMarketForFactory m0 = hooksFactory.createMarket(address(hooks));
 
     vm.prank(Admin);
     factory.setBorrowerAllowance(BorrowerA, 1);
@@ -714,9 +750,10 @@ contract KYCRoleProviderFactoryTest is Test {
     assertTrue(factory.isHooksAuthorized(address(hooks)));
     assertEq(factory.usedSlots(BorrowerA), 1);
 
-    // borrower accidentally deploys m1 over cap (freezing hooks), then closes m1.
+    // deploying m1 over cap keeps live m0 authorized while flagging overage = 1; close m1.
     MockMarketForFactory m1 = hooksFactory.createMarket(address(hooks));
-    assertFalse(factory.isHooksAuthorized(address(hooks)));
+    assertTrue(factory.isHooksAuthorized(address(hooks)));
+    assertEq(factory.getHooksOverage(address(hooks)), 1);
     m1.close();
 
     // standalone reclaim above ceiling still reverts; plain expand still lacks allowance.
@@ -726,11 +763,10 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
     factory.authorizeHooks(address(hooksFactory), address(hooks), 2);
 
-    // even if admin lowers allowance below live usedSlots (1 -> 0), zero-net recovery still unfreezes m0.
+    // even if admin lowers allowance below live usedSlots (1 -> 0), zero-net true-up clears overage.
     vm.prank(Admin);
     factory.setBorrowerAllowance(BorrowerA, 0);
 
-    // expanding with inline claim on m1 nets the newly covered closure and unfreezes m0.
     ClosedMarketClaim[] memory claims = new ClosedMarketClaim[](1);
     claims[0] = ClosedMarketClaim({ hooksInstance: address(hooks), marketIndex: 1 });
     vm.recordLogs();
@@ -741,6 +777,7 @@ contract KYCRoleProviderFactoryTest is Test {
     assertEq(logs[1].topics[0], IKYCRoleProviderFactory.ClosedMarketSlotReclaimed.selector);
 
     assertTrue(factory.isHooksAuthorized(address(hooks)));
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
     assertTrue(factory.closedMarketReclaimed(address(m1)));
     assertEq(factory.usedSlots(BorrowerA), 1);
     HooksAuthorization memory auth = factory.getHooksAuthorization(address(hooks));
@@ -750,6 +787,30 @@ contract KYCRoleProviderFactoryTest is Test {
     // m1 cannot be reclaimed again standalone.
     vm.expectRevert(IKYCRoleProviderFactory.MarketAlreadyReclaimed.selector);
     factory.reclaimClosedMarket(address(hooks), 1);
+
+    // net-refund true-up (closedOnHooks > delta): deploy m2, close both m0 (old band) and m2 (new band) at allowance 0.
+    MockMarketForFactory m2 = hooksFactory.createMarket(address(hooks));
+    assertEq(factory.getHooksOverage(address(hooks)), 1);
+    m0.close();
+    m2.close();
+
+    ClosedMarketClaim[] memory both = new ClosedMarketClaim[](2);
+    both[0] = ClosedMarketClaim({ hooksInstance: address(hooks), marketIndex: 0 });
+    both[1] = ClosedMarketClaim({ hooksInstance: address(hooks), marketIndex: 2 });
+    vm.recordLogs();
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 3, both);
+    Vm.Log[] memory refundLogs = vm.getRecordedLogs();
+    assertEq(refundLogs.length, 3);
+    assertEq(refundLogs[0].topics[0], IKYCRoleProviderFactory.HooksAuthorized.selector);
+    assertEq(refundLogs[1].topics[0], IKYCRoleProviderFactory.ClosedMarketSlotReclaimed.selector);
+    assertEq(refundLogs[2].topics[0], IKYCRoleProviderFactory.ClosedMarketSlotReclaimed.selector);
+
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
+    assertEq(factory.usedSlots(BorrowerA), 0);
+    auth = factory.getHooksAuthorization(address(hooks));
+    assertEq(auth.approvedMarketCount, 3);
+    assertEq(auth.reclaimedMarketCount, 3);
   }
 
   // ┌─ test_expandAuthorization_PartialNetStillChecksAllowance ─────
@@ -781,7 +842,73 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.prank(BorrowerA);
     factory.authorizeHooks(address(hooksFactory), address(hooks), 3, claims);
     assertEq(factory.usedSlots(BorrowerA), 2);
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
     assertTrue(factory.isHooksAuthorized(address(hooks)));
+  }
+
+  // ┌─ test_reclaimClosedMarket_AbsorbsOverageOnOverCapHook ─────
+  function test_reclaimClosedMarket_AbsorbsOverageOnOverCapHook() external {
+    MockHooksForFactory hooks1 = hooksFactory.createHooks(BorrowerA);
+    MockMarketForFactory m0 = hooksFactory.createMarket(address(hooks1));
+    MockMarketForFactory m1 = hooksFactory.createMarket(address(hooks1));
+    MockHooksForFactory hooks2 = hooksFactory.createHooks(BorrowerA);
+    hooksFactory.createMarket(address(hooks2));
+
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 2);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks1), 2);
+
+    // deploy m2 over cap on hooks1 (approved 2, deployed 3, overage 1); close m0.
+    MockMarketForFactory m2 = hooksFactory.createMarket(address(hooks1));
+    assertEq(factory.getHooksOverage(address(hooks1)), 1);
+    m0.close();
+
+    // inline reclaim on over-cap hooks1 absorbs m0 into m2 instead of freeing a slot for hooks2.
+    ClosedMarketClaim[] memory launder = new ClosedMarketClaim[](1);
+    launder[0] = ClosedMarketClaim({ hooksInstance: address(hooks1), marketIndex: 0 });
+    vm.prank(BorrowerA);
+    vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
+    factory.authorizeHooks(address(hooksFactory), address(hooks2), 1, launder);
+
+    // standalone reclaim absorbs m0 into approvedMarketCount (2->3), keeps usedSlots == 2, clears overage.
+    vm.recordLogs();
+    factory.reclaimClosedMarket(address(hooks1), 0);
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    assertEq(logs.length, 2);
+    assertEq(logs[0].topics[0], IKYCRoleProviderFactory.HooksAuthorized.selector);
+    assertEq(logs[1].topics[0], IKYCRoleProviderFactory.ClosedMarketSlotReclaimed.selector);
+
+    assertEq(factory.usedSlots(BorrowerA), 2);
+    assertEq(factory.getHooksOverage(address(hooks1)), 0);
+    HooksAuthorization memory auth = factory.getHooksAuthorization(address(hooks1));
+    assertEq(auth.approvedMarketCount, 3);
+    assertEq(auth.reclaimedMarketCount, 1);
+
+    // once overage is 0, closing m1 refunds usedSlots (2 -> 1) and lets hooks2 authorize.
+    m1.close();
+    factory.reclaimClosedMarket(address(hooks1), 1);
+    assertEq(factory.usedSlots(BorrowerA), 1);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks2), 1);
+    assertEq(factory.usedSlots(BorrowerA), 2);
+
+    // batch reclaim with overage: deploy m3 (overage 1), close m2 & m3 -> claim 1 absorbs, claim 2 refunds.
+    MockMarketForFactory m3 = hooksFactory.createMarket(address(hooks1));
+    assertEq(factory.getHooksOverage(address(hooks1)), 1);
+    m2.close();
+    m3.close();
+
+    ClosedMarketClaim[] memory batch = new ClosedMarketClaim[](2);
+    batch[0] = ClosedMarketClaim({ hooksInstance: address(hooks1), marketIndex: 2 });
+    batch[1] = ClosedMarketClaim({ hooksInstance: address(hooks1), marketIndex: 3 });
+    factory.reclaimClosedMarkets(batch);
+
+    assertEq(factory.getHooksOverage(address(hooks1)), 0);
+    assertEq(factory.usedSlots(BorrowerA), 1); // only hooks2 remains active
+    auth = factory.getHooksAuthorization(address(hooks1));
+    assertEq(auth.approvedMarketCount, 4);
+    assertEq(auth.reclaimedMarketCount, 4);
   }
 
   // ┌─ test_inlineReclaim_SkipsAlreadyReclaimedMarket ─────
@@ -871,12 +998,14 @@ contract KYCRoleProviderFactoryTest is Test {
     HooksAuthorization memory auth = factory.getHooksAuthorization(address(hooks));
     assertEq(auth.approvedMarketCount, 2);
 
-    // borrower can reuse the reclaimed slot to add m3 on the SAME hooks instance.
+    // borrower can reuse the reclaimed slot to add m3 on the SAME hooks instance (m2 stays live throughout).
     hooksFactory.createMarket(address(hooks));
-    assertFalse(factory.isHooksAuthorized(address(hooks)));
+    assertTrue(factory.isHooksAuthorized(address(hooks)));
+    assertEq(factory.getHooksOverage(address(hooks)), 1);
     vm.prank(BorrowerA);
     factory.authorizeHooks(address(hooksFactory), address(hooks), 3);
     assertTrue(factory.isHooksAuthorized(address(hooks)));
+    assertEq(factory.getHooksOverage(address(hooks)), 0);
     assertEq(factory.usedSlots(BorrowerA), 2);
     assertFalse(m2.isClosed());
   }
@@ -1094,7 +1223,14 @@ contract KYCRoleProviderFactoryTest is Test {
       uint256 expectedA;
       uint256 expectedB;
       for (uint256 i; i < 4; ++i) {
-        HooksAuthorization memory a = factory.getHooksAuthorization(address(hooksList[i]));
+        address hookAddr = address(hooksList[i]);
+        HooksAuthorization memory a = factory.getHooksAuthorization(hookAddr);
+        uint256 dep = hooksFactory.getMarketsForHooksInstanceCount(hookAddr);
+        assertEq(factory.isHooksAuthorized(hookAddr), a.approvedMarketCount != 0);
+        assertEq(
+          factory.getHooksOverage(hookAddr),
+          a.approvedMarketCount != 0 && dep > a.approvedMarketCount ? dep - a.approvedMarketCount : 0
+        );
         if (a.approvedMarketCount == 0) continue;
         uint256 active = a.approvedMarketCount - a.reclaimedMarketCount;
         if (a.borrower == BorrowerA) expectedA += active;

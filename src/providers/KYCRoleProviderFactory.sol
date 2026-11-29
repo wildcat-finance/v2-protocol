@@ -46,6 +46,7 @@ pragma solidity 0.8.25;
 //  _reclaimClosedMarket(...)
 //  _verifyAndMarkClosedMarket(...)
 //  isHooksAuthorized(...)
+//  getHooksOverage(...)
 //
 //  QUERIES
 //  isApprovedHooksFactory(...)
@@ -290,8 +291,8 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   /// @notice reclaim optional closed markets, then authorize `hooksInstance` or raise its ceiling.
   ///
   /// @dev already-reclaimed inline claims are skipped so permissionless reclaims don't break
-  ///      borrower attaches. claims on `hooksInstance` in the newly covered band offset the charge;
-  ///      a zero-net expansion bypasses `borrowerAllowance`.
+  ///      borrower attaches. closed-market claims on `hooksInstance` offset the expansion charge;
+  ///      a zero-net or net-refund true-up bypasses `borrowerAllowance`.
   function authorizeHooks(
     address hooksFactory,
     address hooksInstance,
@@ -356,7 +357,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
 
     // reclaim other hooks' closed markets and net out pre-closed markets on `hooksInstance`.
     uint32 preClosedCount =
-      _reclaimInlineMarkets(hooksFactory, hooksInstance, borrower, 0, currentMarkets, closedMarketsToReclaim);
+      _reclaimInlineMarkets(hooksFactory, hooksInstance, borrower, currentMarkets, closedMarketsToReclaim);
 
     uint32 netSlots = targetApprovedMarketCount - preClosedCount;
     uint256 newUsed = uint256(usedSlots[borrower]) + netSlots;
@@ -413,25 +414,28 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
       revert CallerNotHooksBorrowerOrAdmin();
     }
 
-    // emit first so indexers see the raised ceiling before newly covered reclaims.
+    // emit first so indexers see the raised ceiling before inline reclaims.
     emit HooksAuthorized(
       hooksFactory, hooksInstance, auth.borrower, auth.approvedMarketCount, targetApprovedMarketCount
     );
 
-    // reclaim existing closed markets and net out closures in `[approvedMarketCount, deployedMarkets)`.
-    uint32 newlyClosedCount = _reclaimInlineMarkets(
-      hooksFactory, hooksInstance, auth.borrower, auth.approvedMarketCount, deployedMarkets, closedMarketsToReclaim
-    );
+    // reclaim closed markets on other hooks and net out closures on `hooksInstance` itself.
+    uint32 closedOnHooks =
+      _reclaimInlineMarkets(hooksFactory, hooksInstance, auth.borrower, deployedMarkets, closedMarketsToReclaim);
 
-    uint32 netDelta = delta - newlyClosedCount;
-    uint256 expandedUsed = uint256(usedSlots[auth.borrower]) + netDelta;
+    if (closedOnHooks >= delta) {
+      // zero-net or net-refund true-up adds no active slots, so allow it even if allowance was cut.
+      uint32 netRefund = closedOnHooks - delta;
+      if (netRefund != 0) usedSlots[auth.borrower] -= netRefund;
+    } else {
+      uint32 netDelta = delta - closedOnHooks;
+      uint256 expandedUsed = uint256(usedSlots[auth.borrower]) + netDelta;
+      if (expandedUsed > borrowerAllowance[auth.borrower]) revert InsufficientAllowance();
+      usedSlots[auth.borrower] = expandedUsed.toUint32();
+    }
 
-    // zero-net recovery only covers already-closed extras, so let it through even if allowance was cut.
-    if (netDelta != 0 && expandedUsed > borrowerAllowance[auth.borrower]) revert InsufficientAllowance();
-
-    usedSlots[auth.borrower] = expandedUsed.toUint32();
     _hooksAuthorizations[hooksInstance].approvedMarketCount = targetApprovedMarketCount;
-    if (newlyClosedCount != 0) _hooksAuthorizations[hooksInstance].reclaimedMarketCount += newlyClosedCount;
+    if (closedOnHooks != 0) _hooksAuthorizations[hooksInstance].reclaimedMarketCount += closedOnHooks;
   }
 
   // ┌─ _reclaimInlineMarkets ─────
@@ -439,16 +443,15 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     address hooksFactory,
     address hooksInstance,
     address borrower,
-    uint32 previousApprovedMarketCount,
     uint256 currentMarkets,
     ClosedMarketClaim[] memory claims
   )
     internal
-    returns (uint32 newlyClosedCount)
+    returns (uint32 closedOnHooks)
   {
     for (uint256 i; i < claims.length; ++i) {
       ClosedMarketClaim memory claim = claims[i];
-      if (claim.hooksInstance != hooksInstance || claim.marketIndex < previousApprovedMarketCount) {
+      if (claim.hooksInstance != hooksInstance) {
         _reclaimClosedMarket(claim.hooksInstance, claim.marketIndex, false);
         continue;
       }
@@ -457,7 +460,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
         _verifyAndMarkClosedMarket(hooksFactory, hooksInstance, claim.marketIndex, currentMarkets, false);
       if (market == address(0)) continue;
 
-      ++newlyClosedCount;
+      ++closedOnHooks;
       emit ClosedMarketSlotReclaimed(hooksInstance, market, borrower, claim.marketIndex);
     }
   }
@@ -517,7 +520,11 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   }
 
   // ┌─ reclaimClosedMarket ─────
-  /// @notice return one slot to the borrower once the market at `marketIndex` permanently closes.
+  /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
+  ///
+  /// @dev refunds `usedSlots` when `hooksInstance` is within its approved market count. if the
+  ///      hook has uncovered over-cap markets, absorbs the freed slot into `approvedMarketCount`
+  ///      instead so active over-cap markets can't mint spare slots.
   function reclaimClosedMarket(address hooksInstance, uint256 marketIndex) external override nonReentrant {
     _reclaimClosedMarket(hooksInstance, marketIndex, true);
   }
@@ -537,7 +544,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
     if (auth.approvedMarketCount == 0) revert HooksNotAuthorized();
 
-    // only markets inside the paid ceiling can return a slot; unapproved extras can't mint credit.
+    // only markets inside the paid ceiling can trigger a reclaim; unapproved extras can't mint credit.
     if (marketIndex >= auth.approvedMarketCount) revert MarketIndexOutOfBounds();
 
     uint256 currentMarkets = IKYCHooksFactory(auth.hooksFactory).getMarketsForHooksInstanceCount(hooksInstance);
@@ -547,7 +554,14 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     if (market == address(0)) return;
 
     ++_hooksAuthorizations[hooksInstance].reclaimedMarketCount;
-    usedSlots[auth.borrower] -= 1;
+    if (currentMarkets > auth.approvedMarketCount) {
+      // absorb the freed slot into an uncovered over-cap market instead of refunding `usedSlots`.
+      uint32 nextApproved = auth.approvedMarketCount + 1;
+      _hooksAuthorizations[hooksInstance].approvedMarketCount = nextApproved;
+      emit HooksAuthorized(auth.hooksFactory, hooksInstance, auth.borrower, auth.approvedMarketCount, nextApproved);
+    } else {
+      usedSlots[auth.borrower] -= 1;
+    }
     emit ClosedMarketSlotReclaimed(hooksInstance, market, auth.borrower, marketIndex);
   }
 
@@ -584,12 +598,22 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   }
 
   // ┌─ isHooksAuthorized ─────
-  /// @notice report whether `hooksInstance` is authorized and within its approved market count.
+  /// @notice report whether `hooksInstance` is authorized to issue KYC credentials.
+  ///
+  /// @dev never flips false on extra market deploys or allowance cuts; live markets keep running.
   function isHooksAuthorized(address hooksInstance) external view override returns (bool) {
+    return _hooksAuthorizations[hooksInstance].approvedMarketCount != 0;
+  }
+
+  // ┌─ getHooksOverage ─────
+  /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
+  ///
+  /// @dev returns zero for unauthorized hooks and hooks within their approved count.
+  function getHooksOverage(address hooksInstance) external view override returns (uint256) {
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
-    if (auth.approvedMarketCount == 0) return false;
-    return IKYCHooksFactory(auth.hooksFactory).getMarketsForHooksInstanceCount(hooksInstance)
-      <= auth.approvedMarketCount;
+    if (auth.approvedMarketCount == 0) return 0;
+    uint256 deployedMarkets = IKYCHooksFactory(auth.hooksFactory).getMarketsForHooksInstanceCount(hooksInstance);
+    return deployedMarkets > auth.approvedMarketCount ? deployedMarkets - auth.approvedMarketCount : 0;
   }
 
   // ░░▒▒▓▓██ [ QUERIES ] ──────────────────────────────────────────────────────

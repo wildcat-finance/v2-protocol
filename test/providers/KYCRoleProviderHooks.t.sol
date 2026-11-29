@@ -23,8 +23,8 @@ pragma solidity 0.8.25;
 //  test_unapprovedHooks_FailsClosedUntilAuthorized()
 //  test_sharedPolicies_OrCompositionZeroExtraSlots()
 //  test_restrictionFlag_EachHookKeepsItsOwnCache()
-//  test_extraUnapprovedMarket_FreezesFreshCredentials()
-//  test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze()
+//  test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage()
+//  test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning()
 // ═════
 
 import { Test } from 'forge-std/Test.sol';
@@ -318,45 +318,59 @@ contract KYCRoleProviderHooksTest is Test {
     _deposit(fixedHooks, FixedMarket, NonUSLender, '');
   }
 
-  // ┌─ test_extraUnapprovedMarket_FreezesFreshCredentials ─────
-  function test_extraUnapprovedMarket_FreezesFreshCredentials() external {
+  // ┌─ test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage ─────
+  function test_extraMarketOnSharedHook_KeepsLiveMarketsAndReportsOverage() external {
     _setFlags(NonUSLender, NonUSReq);
+    _setFlags(SecondNonUSLender, NonUSReq);
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
+    assertEq(factory.getHooksOverage(address(openHooks)), 0);
 
-    // borrower sneaks a 2nd market onto openHooks without spending a 2nd slot.
+    // adding a 2nd market onto openHooks never freezes existing live markets, but reports overage = 1.
     hooksFactory.addMarket(address(openHooks), address(0xC99));
+    assertEq(factory.getHooksOverage(address(openHooks)), 1);
     vm.warp(Start + 1);
-    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
+    _deposit(openHooks, OpenMarket, SecondNonUSLender, '');
 
-    // authorizing the 2nd market restores fresh credentials immediately.
+    // topping up openHooks clears overage back to zero.
     vm.prank(OpenBorrower);
     factory.authorizeHooks(address(hooksFactory), address(openHooks), 2);
-    _deposit(openHooks, OpenMarket, NonUSLender, '');
+    assertEq(factory.getHooksOverage(address(openHooks)), 0);
     assertEq(factory.usedSlots(OpenBorrower), 2);
   }
 
-  // ┌─ test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze ─────
-  function test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze() external {
+  // ┌─ test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning ─────
+  function test_newHookAtCap_BlocksOnlyNewHookWhileLiveHooksKeepRunning() external {
     _setFlags(NonUSLender, NonUSReq);
-    _setFlags(SecondNonUSLender, NonUSReq);
-
-    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 1 days, 1);
+    factory.setBorrowerAllowance(OpenBorrower, 1);
+    _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
 
-    // add an unapproved market onto the same hooks instance.
-    hooksFactory.addMarket(address(openHooks), address(0xC99));
+    // deploying a 2nd hooks instance over cap blocks only the new hook; openHooks stays live.
+    address secondMarket = address(0xC99);
+    IHooks secondHooks = _createHooks(
+      testingV25 ? 'src/access/OpenTermHooks.sol:OpenTermHooks' : LegacyOpenTemplate, OpenBorrower, secondMarket, ''
+    );
+    hooksFactory.registerHooks(address(secondHooks), secondMarket);
 
-    // uncached lender is blocked immediately; already-cached lender survives until TTL expiry.
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactory),
+      provider: address(nonUSProvider),
+      targetApprovedMarketCount: 1,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    vm.prank(OpenBorrower);
+    vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
+    BaseAccessControls(address(secondHooks)).createRoleProvider(address(factory), 0, abi.encode(attach));
+
+    // direct attachment on unauthorized secondHooks still fails closed; openHooks keeps accepting deposits.
+    vm.prank(OpenBorrower);
+    BaseAccessControls(address(secondHooks)).addRoleProvider(address(nonUSProvider), 0);
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
-    _deposit(openHooks, OpenMarket, SecondNonUSLender, '');
+    _deposit(secondHooks, secondMarket, NonUSLender, '');
 
-    vm.warp(Start + 1 days);
-    _deposit(openHooks, OpenMarket, NonUSLender, '');
-
-    vm.warp(Start + 1 days + 1);
-    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    vm.warp(Start + 1);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
   }
 }

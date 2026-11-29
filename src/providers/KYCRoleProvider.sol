@@ -118,8 +118,8 @@ contract KYCRoleProvider is IKYCRoleProvider {
   // ┌─ getCredential ─────
   /// @notice return the current block timestamp for an eligible wallet on an authorized hooks instance.
   ///
-  /// @dev unauthorized callers and over-cap hooks get zero. reverts instead of wrapping if
-  ///      `block.timestamp` passes `type(uint32).max`.
+  /// @dev unauthorized callers get zero. reverts instead of wrapping if `block.timestamp` passes
+  ///      `type(uint32).max`.
   function getCredential(address account) public view override returns (uint32) {
     if (!factory.isHooksAuthorized(msg.sender)) return 0;
     return meetsPolicy(account) ? block.timestamp.toUint32() : 0;
