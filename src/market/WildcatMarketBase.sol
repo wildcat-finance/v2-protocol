@@ -796,7 +796,13 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
           state.pendingWithdrawalExpiry = 0;
           next.batchExpired = true;
           next.expiryAfterAccrual = next.accrualCount;
-          state.isDelinquent = state.liquidityRequired() > historicalAssets;
+
+          // releasing the final fraction can clear the last unit of shortfall at expiry.
+          if ((date != 0).and(target >= date).and(!state.isClosed) && historicalAssets >= state.totalDebts()) {
+            _previewAutomaticClosure(next, historicalAssets, target);
+          } else {
+            state.isDelinquent = state.liquidityRequired() > historicalAssets;
+          }
         }
       }
       if ((next.closedAt != 0).or(target == block.timestamp)) break;

@@ -138,9 +138,12 @@ default behavior.
 
 At or after the repayment date, full funding closes the market permanently.
 If checkpointed assets were already sufficient at the date, closure is effective
-then, even when the next transaction arrives later. Otherwise closure happens
-when an update observes sufficient funding. Full funding before the date, or
-without repayment terms, does not trigger automatic closure.
+then, even when the next transaction arrives later. During repayment, a fully
+paid batch can release its final fraction at expiry and lower rounded debt by
+one underlying atomic unit. If checkpointed assets cover the remaining debt,
+the market closes at expiry. Funds first observed later can close the market at
+the later update. Full funding before the date, or without repayment terms, does
+not trigger automatic closure.
 
 Closure sets APR to zero, keeps 100% reserves, stops accrual, clears the
 delinquency timer and closes the current batch. Older unpaid batches remain

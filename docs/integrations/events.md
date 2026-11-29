@@ -362,11 +362,12 @@ before the date. Do not require a borrower reserve-update event to detect it.
 reason field and does not mean the market closed. Neither a repayment-date
 event nor a default event replaces the existing withdrawal-batch events.
 
-`MarketClosed` serves both manual and automatic closure. Automatic closure
-can be effective at an earlier repayment date when checkpointed funding was
-already sufficient. Preserve event timestamps separately from the emitting
-block time, and continue applying logs in their original order. A reverting
-action records no event, even if its state calculation reached a boundary.
+`MarketClosed` serves both manual and automatic closure. For automatic closure,
+its timestamp can be the repayment date or a batch expiry during repayment if
+checkpointed assets covered all debts at that boundary. Preserve event timestamps
+separately from the emitting block time, and continue applying logs in their
+original order. A reverting action records no event, even if its state calculation
+reached a boundary.
 
 Scheduled automatic closure does not call the hook. In particular, periodic
 hook closure/cancellation events need not accompany the market's event;
