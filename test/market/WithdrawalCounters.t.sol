@@ -35,6 +35,7 @@ pragma solidity 0.8.25;
 //  readNarrowAccount(...)
 // ═════
 
+import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
 import { WithdrawalBatch, AccountWithdrawalStatus } from 'src/libraries/Withdrawal.sol';
 import { MarketFixture } from '../shared/MarketFixture.sol';
 
@@ -209,6 +210,10 @@ contract WithdrawalCountersTest is MarketFixture {
     assertTrue(capped.normalizedAmountPaid > 0, 'available headroom used');
     assertTrue(capped.normalizedAmountPaid <= headroom, 'global headroom respected');
     assertTrue(capped.scaledAmountBurned < capped.scaledTotalAmount, 'remainder stays unpaid');
+
+    vm.prank(Borrower);
+    vm.expectRevert(IMarketEventsAndErrors.CloseMarketWithUnpaidWithdrawals.selector);
+    scenario.fixture.market.closeMarket();
 
     assertEq(
       scenario.fixture.market.executeWithdrawal(Lender, scenario.expiries[0]), scenario.amount, 'old claim exits'

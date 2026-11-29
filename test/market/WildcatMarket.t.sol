@@ -87,6 +87,7 @@ pragma solidity 0.8.25;
 //  test_processUnpaidBatchHandlesLargeAndSubScaledLiquidity_AcrossHookKinds()
 //  test_processUnpaidBatchProgressesPartialAndFullPayments_AcrossHookKinds()
 //  test_repayAndProcessHonorsLimitsAndAvailableLiquidity_AcrossHookKinds()
+//  test_repayAndProcessStopsAtPartialHead_AcrossMarketKinds()
 //  test_repayAndProcessDrainsLargeFifoQueueInBoundedChunksThenCloses()
 //  test_repayAndProcessIncludesRepayAndRejectsClosedMarket_AcrossHookKinds()
 //  test_pendingBatchUsesIncomingLiquidityBeforeExpiry_AcrossHookKinds()
@@ -178,6 +179,7 @@ import { Vm } from 'forge-std/Vm.sol';
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { MarketConfigHooks, ProtocolFeeReadOnDepositHooks } from '../mocks/MarketMocks.sol';
 import { MarketFixture } from '../shared/MarketFixture.sol';
+import { VmStateSnapshots } from './RepayExpiryDelinquency.t.sol';
 
 // ┌─ WildcatMarketTest ────────────────────────────────────────────────────────
 contract WildcatMarketTest is MarketFixture {
@@ -1813,6 +1815,38 @@ contract WildcatMarketTest is MarketFixture {
       completeFixture.asset.mint(address(completeFixture.market), 16e17);
       completeFixture.market.repayAndProcessUnpaidWithdrawalBatches(0, 10);
       assertEq(completeFixture.market.getUnpaidBatchExpiries().length, 0, 'both batches paid');
+    }
+  }
+
+  // ┌─ test_repayAndProcessStopsAtPartialHead_AcrossMarketKinds ─────
+  function test_repayAndProcessStopsAtPartialHead_AcrossMarketKinds() external {
+    for (uint256 i; i < 2; i++) {
+      Options memory options = _withdrawalOptions(HooksKind.OpenTerm);
+      options.annualInterestBips = 10_000;
+      options.revolving = i != 0;
+      Fixture memory fixture = _newMarket(options);
+      (uint32 head, uint32 next) = _makeTwoUnpaidBatches(fixture, Holder);
+
+      // at this scale factor, three asset units fund one scaled share and leave one unit unused.
+      vm.warp(vm.getBlockTimestamp() + 365 days);
+      WithdrawalBatch memory beforePayment = fixture.market.getWithdrawalBatch(head);
+      fixture.asset.mint(address(fixture.market), 3);
+
+      uint256 snapshot = VmStateSnapshots(address(vm)).snapshotState();
+      vm.record();
+      fixture.market.repayAndProcessUnpaidWithdrawalBatches(0, 1);
+      (, bytes32[] memory singleBatchWrites) = vm.accesses(address(fixture.market));
+      assertTrue(VmStateSnapshots(address(vm)).revertToState(snapshot), 'restore partial funding');
+
+      vm.record();
+      fixture.market.repayAndProcessUnpaidWithdrawalBatches(0, 2);
+      (, bytes32[] memory twoBatchWrites) = vm.accesses(address(fixture.market));
+      assertEq(twoBatchWrites.length, singleBatchWrites.length, 'head processed once');
+
+      WithdrawalBatch memory afterPayment = fixture.market.getWithdrawalBatch(head);
+      assertEq(afterPayment.scaledAmountBurned, beforePayment.scaledAmountBurned + 1, 'one share funded');
+      assertEq(afterPayment.normalizedAmountPaid, beforePayment.normalizedAmountPaid + 2, 'two asset units paid');
+      assertEq(fixture.market.getWithdrawalBatch(next).scaledAmountBurned, 0, 'next batch waits');
     }
   }
 

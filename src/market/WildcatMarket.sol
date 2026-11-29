@@ -270,8 +270,9 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
 
     uint256 numBatches = _withdrawalData.unpaidBatches.length();
     for (uint256 i; i < numBatches; i++) {
-      uint256 normalizedAmountPaid = _processUnpaidWithdrawalBatch(state, availableLiquidity);
+      (uint256 normalizedAmountPaid, bool batchRemoved) = _processUnpaidWithdrawalBatch(state, availableLiquidity);
       availableLiquidity -= normalizedAmountPaid;
+      if (!batchRemoved) break;
     }
 
     if (state.scaledPendingWithdrawals != 0) {
