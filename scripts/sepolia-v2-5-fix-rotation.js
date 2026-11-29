@@ -10,7 +10,8 @@ process.env.FOUNDRY_PROFILE = "deploy";
 
 const { validatePlan } = require("./plan");
 const { loadReusedDeployments } = require("./reused-deployments");
-const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, validateKycRoleProvider } = require("./role-provider-factories");
+const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, KYC_REGISTRY, KYC_FACTORY,
+  kycV2Deployments, validateKycRoleProvider } = require("./role-provider-factories");
 const ACCESS_LIST_FACTORY = ROLE_PROVIDER_FACTORIES.find(
   ({ providerKind }) => providerKind === "ACCESS_LIST"
 );
@@ -250,10 +251,14 @@ function config() {
     throw new Error("Set contractSourceCommit to the reviewed contract commit before preparing the ceremony");
   }
   if (value.kycRoleProvider !== undefined) validateKycRoleProvider(value.kycRoleProvider);
+  if (value.kycV2 !== undefined) {
+    if (value.kycRoleProvider !== undefined) throw new Error("Select a single KYC generation");
+    kycV2Deployments(value.kycV2);
+  }
   if (value.approveWrapperForNukeProtection !== undefined && typeof value.approveWrapperForNukeProtection !== "boolean") {
     throw new Error("approveWrapperForNukeProtection must be a boolean");
   }
-  if ((value.kycRoleProvider || value.approveWrapperForNukeProtection) &&
+  if ((value.kycRoleProvider || value.kycV2 || value.approveWrapperForNukeProtection) &&
       (!isCurrentCeremony(value) || isTemplateUpdate(value))) {
     throw new Error("KYC deployment and wrapper approval require a factory activation");
   }
@@ -555,6 +560,10 @@ function loadDeployArtifact(source, contract, rotation, changedSources) {
 function loadArtifacts(rotation, changedSources = []) {
   const definitions = { ...ARTIFACTS };
   if (rotation.kycRoleProvider) definitions.kycRoleProvider = KYC_ROLE_PROVIDER;
+  if (rotation.kycV2) {
+    definitions.kycRegistry = KYC_REGISTRY;
+    definitions.kycFactory = KYC_FACTORY;
+  }
   if (isCurrentCeremony(rotation)) {
     delete definitions.accessListFactory;
     definitions[ACCESS_LIST_FACTORY.contract] = ACCESS_LIST_FACTORY;
@@ -1104,6 +1113,11 @@ function currentEntries(rotation, artifacts, entries) {
       description: `Deploy the shared KYC role provider with administrator ${administrator}.`,
       predicate: { type: "codeHash", target: ref(KYC_ROLE_PROVIDER.output), expect: runtimeCodeHash },
     }));
+  }
+  if (rotation.kycV2) {
+    const deployments = kycV2Deployments(rotation.kycV2).map((spec) =>
+      deploy(rotation, { ...spec, id: `deploy-${spec.output}` }));
+    current.splice(current.findIndex((entry) => entry.kind === "call"), 0, ...deployments);
   }
   if (rotation.approveWrapperForNukeProtection) {
     for (const marketType of ["standard", "revolving"]) {
@@ -1658,6 +1672,14 @@ function buildInventoryPendingRecords(rotation, artifacts) {
       fileName: `${String(records.length + 1).padStart(2, "0")}-kyc-role-provider.json`,
       value: deployment(KYC_ROLE_PROVIDER.contract, KYC_ROLE_PROVIDER.output, "kycRoleProvider"),
     });
+  }
+  if (rotation.kycV2) {
+    for (const { contract, output, alias } of [KYC_REGISTRY, KYC_FACTORY]) {
+      records.push({
+        fileName: `${String(records.length + 1).padStart(2, "0")}-${output}.json`,
+        value: deployment(contract, output, alias),
+      });
+    }
   }
   return records;
 }
@@ -2555,6 +2577,28 @@ async function verifyActivation(args) {
     assertEqual(await kyc.isPullProvider(), true, "KYC pull provider");
     kycRoleProvider = { address, administrator, runtimeCodeHash, isPullProvider: true };
   }
+  let kycV2;
+  if (rotation.kycV2) {
+    const registry = outputAddress(outputs, KYC_REGISTRY.output);
+    const factory = outputAddress(outputs, KYC_FACTORY.output);
+    const administratorGetter = "function administrator() view returns (address)";
+    const registryContract = new Contract(registry, [administratorGetter], provider);
+    const factoryContract = new Contract(factory, [administratorGetter,
+      "function registry() view returns (address)", "function getApprovedHooksFactories() view returns (address[])",
+    ], provider);
+    const [registryAdmin, factoryAdmin, boundRegistry, approvedHooksFactories] = await Promise.all([
+      registryContract.administrator(), factoryContract.administrator(),
+      factoryContract.registry(), factoryContract.getApprovedHooksFactories(),
+    ]);
+    sameAddress(registryAdmin, rotation.kycV2.administrator, "KYC registry administrator");
+    sameAddress(factoryAdmin, rotation.kycV2.administrator, "KYC factory administrator");
+    sameAddress(boundRegistry, registry, "KYC factory registry");
+    assertEqual(Array.from(approvedHooksFactories, getAddress), [
+      getAddress(outputAddress(outputs, "hooks-factory-standard")),
+      getAddress(outputAddress(outputs, "hooks-factory-revolving")),
+    ], "KYC approved hooks factories");
+    kycV2 = { registry, factory, administrator: registryAdmin, approvedHooksFactories };
+  }
   const currentAuthority = await authoritySnapshot(provider, rotation);
   assertEqual(
     currentAuthority,
@@ -2692,6 +2736,7 @@ async function verifyActivation(args) {
     factories,
     lenses,
     ...(kycRoleProvider ? { kycRoleProvider } : {}),
+    ...(kycV2 ? { kycV2 } : {}),
     predecessorsRemainRegistered: true,
     retirementExecuted: false,
   };

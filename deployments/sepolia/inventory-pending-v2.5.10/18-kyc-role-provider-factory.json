@@ -1,0 +1,10 @@
+{
+  "recordType": "deployment",
+  "role": "kycRoleProviderFactory",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deploymentKey": "KYCRoleProviderFactory_v2.5.10",
+  "address": {
+    "$ref": "kyc-role-provider-factory"
+  }
+}

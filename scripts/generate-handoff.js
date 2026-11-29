@@ -2,7 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER } = require("./role-provider-factories");
+const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, KYC_REGISTRY, KYC_FACTORY } = require("./role-provider-factories");
 const { loadReleaseConfig, loadReleaseReuse } = require("./reused-deployments");
 
 const HANDOFF_SCHEMA_VERSION = "1.0.0";
@@ -516,6 +516,21 @@ function loadRunMetadata(planPath, runStatePath, network, release) {
         throw new Error("KYC deployment lacks a reviewed administrator or runtime hash");
       }
     }
+    if (transaction.output === KYC_REGISTRY.output || transaction.output === KYC_FACTORY.output) {
+      metadata.initialAdministrator = transaction.constructorArgs?.decoded?.[0];
+      if (!isAddress(metadata.initialAdministrator)) throw new Error("Invalid KYC v2 administrator");
+      if (transaction.output === KYC_FACTORY.output) {
+        const [, registry, factories] = transaction.constructorArgs.decoded;
+        metadata.registry = byOutput.get(registry?.$ref)?.address;
+        metadata.initialHooksFactories = Array.isArray(factories)
+          ? factories.map((factory) => byOutput.get(factory?.$ref)?.address)
+          : [];
+        if (!isAddress(metadata.registry) || metadata.initialHooksFactories.length !== 2 ||
+            !metadata.initialHooksFactories.every(isAddress)) {
+          throw new Error("KYC factory constructor references a missing deployment receipt");
+        }
+      }
+    }
     byOutput.set(transaction.output, metadata);
     byAddress.set(addressKey(state.resolvedAddress), metadata);
   }
@@ -547,6 +562,12 @@ function releaseDefinitions(
       forgeArtifactName: KYC_ROLE_PROVIDER.artifactName,
       abiArtifactName: KYC_ROLE_PROVIDER.artifactName,
     });
+  }
+  for (const { contract, output, kind, artifactName, abiArtifactName } of [KYC_REGISTRY, KYC_FACTORY]) {
+    if (deployments[`${contract}_${release}`] || runMetadata.byOutput.has(output)) {
+      providerDefinitions.push({ key: contract, planOutput: output, kind,
+        forgeArtifactName: artifactName, abiArtifactName });
+    }
   }
   return [...RELEASE_CONTRACTS, ...providerDefinitions].flatMap((definition) => {
     const deploymentKey = `${definition.key}_${release}`;
@@ -585,7 +606,7 @@ function releaseDeployment(definition, release, deployments, runMetadata) {
     throw new Error(`Reused deployment is also present in the new run: ${deploymentKey}`);
   }
   const fromRun = runMetadata.byOutput.get(definition.planOutput) || reused;
-  if (definition.planOutput === KYC_ROLE_PROVIDER.output && !fromRun?.txHash) {
+  if ([KYC_ROLE_PROVIDER.output, KYC_REGISTRY.output, KYC_FACTORY.output].includes(definition.planOutput) && !fromRun?.txHash) {
     throw new Error("KYC handoff requires the verified deployment receipt");
   }
   const address = fromDeployments || fromRun?.address;
@@ -623,8 +644,10 @@ function releaseDeployment(definition, release, deployments, runMetadata) {
     deployTxHash: fromRun?.txHash ?? null,
     forgeArtifactName: fromRun?.forgeArtifactName || definition.forgeArtifactName,
     abiArtifactName: definition.abiArtifactName,
-    ...(definition.planOutput === KYC_ROLE_PROVIDER.output ? {
-      initialAdministrator: fromRun.initialAdministrator, runtimeCodeHash: fromRun.runtimeCodeHash,
+    ...(fromRun?.initialAdministrator ? { initialAdministrator: fromRun.initialAdministrator } : {}),
+    ...(definition.planOutput === KYC_ROLE_PROVIDER.output ? { runtimeCodeHash: fromRun.runtimeCodeHash } : {}),
+    ...(definition.planOutput === KYC_FACTORY.output ? {
+      registry: fromRun.registry, initialHooksFactories: fromRun.initialHooksFactories,
     } : {}),
     ...(reused ? { reused: true, provenance: reused.provenance,
       ...(reused.initCodeHash ? { initCodeHash: reused.initCodeHash } : {}) } : {}),
@@ -676,6 +699,9 @@ function roleProviderAliases(deployments) {
       .map(({ contract, alias }) => [alias, deployments[contract]])
   );
   if (deployments.KYCRoleProvider) aliases.kycRoleProvider = deployments.KYCRoleProvider;
+  for (const { contract, alias } of [KYC_REGISTRY, KYC_FACTORY]) {
+    if (deployments[contract]) aliases[alias] = deployments[contract];
+  }
   return aliases;
 }
 
@@ -931,7 +957,24 @@ function validateHandoff(
       }
     }
   }
-  const kyc = loadReleaseConfig(expectedNetwork, expectedRelease)?.kycRoleProvider;
+  const config = loadReleaseConfig(expectedNetwork, expectedRelease);
+  if (config?.kycV2) {
+    for (const { contract, alias } of [KYC_REGISTRY, KYC_FACTORY]) {
+      const record = releaseContractsByKey.get(`${contract}_${expectedRelease}`);
+      if (!record?.startBlock || !BYTES32_REGEX.test(record.deployTxHash || "") ||
+          record.initialAdministrator !== config.kycV2.administrator ||
+          record.address !== deployments[contract] || record.address !== handoff?.canonicalAddresses?.[alias]) {
+        errors.push(`KYC handoff requires the ${contract} receipt, administrator and canonical address`);
+      }
+    }
+    const factory = releaseContractsByKey.get(`${KYC_FACTORY.contract}_${expectedRelease}`);
+    if (factory?.registry !== deployments.KYCRegistry ||
+        JSON.stringify(factory?.initialHooksFactories) !== JSON.stringify([deployments.HooksFactory, deployments.HooksFactoryRevolving])) {
+      errors.push("KYC factory bindings differ from the activated registry or hooks factories");
+    }
+    if (handoff?.canonicalAddresses?.kycRoleProvider) errors.push("The historical KYC pilot is not a v2 policy");
+  }
+  const kyc = config?.kycRoleProvider;
   if (kyc) {
     const record = releaseContractsByKey.get(`${KYC_ROLE_PROVIDER.contract}_${expectedRelease}`);
     if (!record || record.address !== deployments.KYCRoleProvider ||

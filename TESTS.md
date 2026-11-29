@@ -33,6 +33,13 @@ and distinguish direct test calls from callbacks nested inside market actions.
 Deployment fixtures continue to use production artifacts and the real factory
 paths where deployment identity and behavior are under test.
 
+After editing a source contract that a test fixture inherits, verify the change
+with a fresh compilation. An incremental build can retain the earlier derived
+fixture bytecode. Run `forge clean` in a disposable checkout before the commands
+above. If you set a separate `FOUNDRY_CACHE_PATH` for a build, give it a separate
+`FOUNDRY_OUT` too. Independent caches can assign the same artifact path to
+different contracts with the same name.
+
 The complete suite also uses Python 3 and a local C compiler (`cc`) for the
 offline [storage-codec reference](./test/reference/fastlz/README.md). Foundry FFI
 is enabled in the repository configuration. That reference qualifies the

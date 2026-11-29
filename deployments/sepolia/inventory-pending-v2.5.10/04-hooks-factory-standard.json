@@ -1,0 +1,20 @@
+{
+  "recordType": "hooksFactory",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "marketType": "legacy",
+  "deploymentKey": "HooksFactory_v2.5.10",
+  "address": {
+    "$ref": "hooks-factory-standard"
+  },
+  "wrapperFactory": {
+    "$ref": "wildcat-4626-wrapper-factory"
+  },
+  "borrowerIdentityRegistry": "0xc2cF90781595203D1e75c28246b306C95d4b8b21",
+  "initCodeStorage": {
+    "$ref": "wildcat-market-init-code-storage"
+  },
+  "initCodeHash": "0x5adac3c30ca2fe31aebde18fac9a681c90bfb75e3e6a15fd977ba2492466330d",
+  "registerEntryId": "register-hooks-factory-standard",
+  "canonicalIntent": true
+}

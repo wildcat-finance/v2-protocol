@@ -13,6 +13,7 @@ Source presence alone does not make a provider supported.
 | Provider    | Status      | Deployment      |
 | ----------- | ----------- | --------------- |
 | Access list | Supported   | Sepolia factory |
+| KYC v2      | Release candidate | Pending Sepolia deployment |
 | Merkle      | Source only | None            |
 | ERC-20      | Source only | None            |
 | ERC-4626    | Source only | None            |
@@ -37,6 +38,11 @@ The [Sepolia inventory](../../deployments/sepolia/deployments.json) records:
 
 Source-only and exploratory providers still need product and security review,
 plus SDK, subgraph, app, and release work.
+
+KYC v2 uses a lender registry and a factory that deploys policy providers. The
+`KYCRoleProvider` address in the v2.5.9 Sepolia handoff belongs to the earlier
+membership pilot. See [KYC role provider](./kyc-role-provider.md) for policy
+deployment and hook attachment.
 
 ## Hook model
 
