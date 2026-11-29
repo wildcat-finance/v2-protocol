@@ -6,9 +6,23 @@ pragma solidity 0.8.25;
 //  \ ^ /   Policy catalog, borrower allowances, hooks auth, and slot reclamation.
 //    V
 //
+//  MOCKS
+//  MockMarketForFactory.close()
+//  MockMarketForFactory.setProjectedClosure(...)
+//  MockMarketForFactory.armReentrancy(...)
+//  MockMarketForFactory.updateState()
+//  MockHooksForFactory.constructor(...)
+//  MockHooksForFactory.setBorrower(...)
+//  MockHooksForFactory.callCreateRoleProvider(...)
+//  MockHooksFactoryForEntitlements.createHooks(...)
+//  MockHooksFactoryForEntitlements.createMarket(...)
+//  MockHooksFactoryForEntitlements.getMarketsForHooksInstanceCount(...)
+//  MockHooksFactoryForEntitlements.getMarketsForHooksInstance(...)
+//
 //  FIXTURE
 //  setUp()
 //  _deployPolicy(...)
+//  _deployFactory(...)
 //
 //  CONFIGURATION AND POLICY CATALOG
 //  test_constructor_InvalidInputsRevert()
@@ -26,6 +40,7 @@ pragma solidity 0.8.25;
 //  CLOSED MARKET RECLAMATION
 //  test_firstAuthorization_ReclaimsPreClosedMarkets()
 //  test_expandAuthorization_ReclaimsOverCapClosedMarket()
+//  test_expandAuthorization_PartialNetStillChecksAllowance()
 //  test_inlineReclaim_SkipsAlreadyReclaimedMarket()
 //  test_reclaimClosedMarket_BlocksReentrantMarket()
 //  test_reclaimClosedMarket_PerMarketWithoutHookRetirement()
@@ -33,18 +48,20 @@ pragma solidity 0.8.25;
 //  test_reclaimClosedMarket_GuardsAndToggle()
 //  test_inlineReclaim_AuthorizeAndAttachAtCap()
 //  test_batchReclaimAndFourArgAuthorizeHooks()
-//  test_slotConservation_MultiBorrowerFuzz(uint8[24],uint8[24])
+//  test_slotConservation_MultiBorrowerFuzz(...)
 // ═════
 
 import { Test, Vm } from 'forge-std/Test.sol';
 import { ReentrancyGuard } from 'src/ReentrancyGuard.sol';
 import { IManagedRoleProvider } from 'src/access/IManagedRoleProvider.sol';
+import { BankPolicy } from 'src/providers/IKYCRegistry.sol';
 import {
   ClosedMarketClaim,
   HooksAuthorization,
   IKYCRoleProviderFactory,
   KYCRoleProviderAttachInputs
 } from 'src/providers/IKYCRoleProviderFactory.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 import { KYCRoleProviderFactory } from 'src/providers/KYCRoleProviderFactory.sol';
 
@@ -57,20 +74,24 @@ contract MockMarketForFactory {
   address public reenterHooks;
   uint256 public reenterIndex;
 
+  // ┌─ close ─────
   function close() external {
     isClosed = true;
   }
 
+  // ┌─ setProjectedClosure ─────
   function setProjectedClosure(bool projected) external {
     projectedClosure = projected;
   }
 
+  // ┌─ armReentrancy ─────
   function armReentrancy(KYCRoleProviderFactory factory_, address hooks_, uint256 index_) external {
     reenterFactory = factory_;
     reenterHooks = hooks_;
     reenterIndex = index_;
   }
 
+  // ┌─ updateState ─────
   function updateState() external {
     ++updateStateCalls;
     if (projectedClosure) {
@@ -89,14 +110,17 @@ contract MockMarketForFactory {
 contract MockHooksForFactory {
   address public borrower;
 
+  // ┌─ constructor ─────
   constructor(address borrower_) {
     borrower = borrower_;
   }
 
+  // ┌─ setBorrower ─────
   function setBorrower(address newBorrower) external {
     borrower = newBorrower;
   }
 
+  // ┌─ callCreateRoleProvider ─────
   function callCreateRoleProvider(
     KYCRoleProviderFactory kycFactory,
     bytes calldata data
@@ -113,20 +137,24 @@ contract MockHooksFactoryForEntitlements {
   mapping(address => bool) public isHooksInstance;
   mapping(address => address[]) internal _markets;
 
+  // ┌─ createHooks ─────
   function createHooks(address borrower) external returns (MockHooksForFactory hooks) {
     hooks = new MockHooksForFactory(borrower);
     isHooksInstance[address(hooks)] = true;
   }
 
+  // ┌─ createMarket ─────
   function createMarket(address hooks) external returns (MockMarketForFactory market) {
     market = new MockMarketForFactory();
     _markets[hooks].push(address(market));
   }
 
+  // ┌─ getMarketsForHooksInstanceCount ─────
   function getMarketsForHooksInstanceCount(address hooks) external view returns (uint256) {
     return _markets[hooks].length;
   }
 
+  // ┌─ getMarketsForHooksInstance ─────
   function getMarketsForHooksInstance(
     address hooks,
     uint256 start,
@@ -153,10 +181,6 @@ contract KYCRoleProviderFactoryTest is Test {
   address internal constant BorrowerB = address(0xB0B);
   address internal constant Stranger = address(0xDEAD);
 
-  bytes32 internal constant AttrVerified = bytes32(uint256(1));
-  bytes32 internal constant AttrAccredited = bytes32(uint256(2));
-  bytes32 internal constant AttrUS = bytes32(uint256(3));
-
   KYCRegistry internal registry;
   KYCRoleProviderFactory internal factory;
   MockHooksFactoryForEntitlements internal hooksFactory;
@@ -179,19 +203,32 @@ contract KYCRoleProviderFactoryTest is Test {
     factories[1] = address(hooksFactoryV25);
     factory = new KYCRoleProviderFactory(Admin, registry, factories);
 
-    providerA = _deployPolicy('Non-US', AttrVerified, AttrUS);
-    providerB = _deployPolicy('Verified', AttrVerified, bytes32(0));
+    providerA = _deployPolicy(
+      'Non-US', KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS
+    );
+    providerB = _deployPolicy('Verified', KYCFlags.MaskVerified, KYCFlags.MaskAllRestrictions);
   }
 
   // ┌─ _deployPolicy ─────
-  function _deployPolicy(string memory label, bytes32 reqKey, bytes32 forbKey) internal returns (address) {
-    bytes32[] memory req = new bytes32[](1);
-    req[0] = reqKey;
-    bytes32[] memory forb = forbKey == bytes32(0) ? new bytes32[](0) : new bytes32[](1);
-    if (forbKey != bytes32(0)) forb[0] = forbKey;
+  function _deployPolicy(string memory label, uint256 reqMask, uint256 forbMask) internal returns (address) {
+    BankPolicy[] memory policies = new BankPolicy[](1);
+    policies[0] = BankPolicy({ bank: KYCFlags.BankCore, requiredMask: reqMask, forbiddenMask: forbMask });
 
     vm.prank(Admin);
-    return factory.deployRoleProvider(label, req, forb);
+    return factory.deployRoleProvider(label, policies);
+  }
+
+  // ┌─ _deployFactory ─────
+  /// @dev external sub-call prevents Forge `dynamic_test_linking` from short-circuiting constructor expects.
+  function _deployFactory(
+    address admin,
+    KYCRegistry reg,
+    address[] memory factories
+  )
+    external
+    returns (KYCRoleProviderFactory)
+  {
+    return new KYCRoleProviderFactory(admin, reg, factories);
   }
 
   // ░░▒▒▓▓██ [ CONFIGURATION AND POLICY CATALOG ] ─────────────────────────────
@@ -200,15 +237,15 @@ contract KYCRoleProviderFactoryTest is Test {
   function test_constructor_InvalidInputsRevert() external {
     address[] memory empty = new address[](0);
     vm.expectRevert(IManagedRoleProvider.InvalidAdministratorTransferTarget.selector);
-    new KYCRoleProviderFactory(address(0), registry, empty);
+    this._deployFactory(address(0), registry, empty);
 
     vm.expectRevert(IKYCRoleProviderFactory.InvalidRegistry.selector);
-    new KYCRoleProviderFactory(Admin, KYCRegistry(address(0)), empty);
+    this._deployFactory(Admin, KYCRegistry(address(0)), empty);
 
     address[] memory bad = new address[](1);
     bad[0] = address(0);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidHooksFactory.selector);
-    new KYCRoleProviderFactory(Admin, registry, bad);
+    this._deployFactory(Admin, registry, bad);
 
     assertTrue(factory.slotReclamationEnabled());
     assertTrue(factory.isApprovedHooksFactory(address(hooksFactory)));
@@ -217,43 +254,53 @@ contract KYCRoleProviderFactoryTest is Test {
 
   // ┌─ test_deployRoleProvider_ValidationAndDeduplication ─────
   function test_deployRoleProvider_ValidationAndDeduplication() external {
-    bytes32[] memory empty = new bytes32[](0);
-    bytes32[] memory one = new bytes32[](1);
-    one[0] = AttrVerified;
+    BankPolicy[] memory one = new BankPolicy[](1);
+    one[0] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.MaskAllRestrictions);
 
     vm.prank(BorrowerA);
     vm.expectRevert(IManagedRoleProvider.CallerNotAdministrator.selector);
-    factory.deployRoleProvider('x', one, empty);
+    factory.deployRoleProvider('x', one);
 
     vm.startPrank(Admin);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
-    factory.deployRoleProvider('empty', empty, empty);
+    factory.deployRoleProvider('empty', new BankPolicy[](0));
 
-    bytes32[] memory zeroReq = new bytes32[](1);
-    zeroReq[0] = bytes32(0);
+    BankPolicy[] memory emptyBank = new BankPolicy[](1);
+    emptyBank[0] = BankPolicy(KYCFlags.BankCore, 0, 0);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
-    factory.deployRoleProvider('zero', zeroReq, empty);
+    factory.deployRoleProvider('emptyBank', emptyBank);
 
-    bytes32[] memory unsorted = new bytes32[](2);
-    unsorted[0] = AttrUS;
-    unsorted[1] = AttrAccredited;
+    BankPolicy[] memory emptySecond = new BankPolicy[](2);
+    emptySecond[0] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, 0);
+    emptySecond[1] = BankPolicy(KYCFlags.BankCountries, 0, 0);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
-    factory.deployRoleProvider('unsorted', unsorted, empty);
+    factory.deployRoleProvider('emptySecond', emptySecond);
 
-    bytes32[] memory dup = new bytes32[](2);
-    dup[0] = AttrVerified;
-    dup[1] = AttrVerified;
+    BankPolicy[] memory forbidOnly = new BankPolicy[](1);
+    forbidOnly[0] = BankPolicy(KYCFlags.BankCore, 0, KYCFlags.MaskAllRestrictions);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
-    factory.deployRoleProvider('dup', dup, empty);
+    factory.deployRoleProvider('forbidOnly', forbidOnly);
 
-    bytes32[] memory overlap = new bytes32[](1);
-    overlap[0] = AttrVerified;
+    BankPolicy[] memory unsorted = new BankPolicy[](2);
+    unsorted[0] = BankPolicy(KYCFlags.BankCountries, KYCFlags.mask(1), 0);
+    unsorted[1] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, 0);
     vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
-    factory.deployRoleProvider('overlap', one, overlap);
+    factory.deployRoleProvider('unsorted', unsorted);
+
+    BankPolicy[] memory dupBank = new BankPolicy[](2);
+    dupBank[0] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, 0);
+    dupBank[1] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskCountryUS, 0);
+    vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
+    factory.deployRoleProvider('dupBank', dupBank);
+
+    BankPolicy[] memory overlap = new BankPolicy[](1);
+    overlap[0] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.MaskVerified);
+    vm.expectRevert(IKYCRoleProviderFactory.InvalidPolicy.selector);
+    factory.deployRoleProvider('overlap', overlap);
 
     // identical policy with a different name still collides on policyHash.
     vm.expectRevert(IKYCRoleProviderFactory.PolicyAlreadyDeployed.selector);
-    factory.deployRoleProvider('Renamed Duplicate', one, empty);
+    factory.deployRoleProvider('Renamed Duplicate', one);
     vm.stopPrank();
 
     assertEq(factory.getRoleProvidersCount(), 2);
@@ -703,6 +750,38 @@ contract KYCRoleProviderFactoryTest is Test {
     // m1 cannot be reclaimed again standalone.
     vm.expectRevert(IKYCRoleProviderFactory.MarketAlreadyReclaimed.selector);
     factory.reclaimClosedMarket(address(hooks), 1);
+  }
+
+  // ┌─ test_expandAuthorization_PartialNetStillChecksAllowance ─────
+  function test_expandAuthorization_PartialNetStillChecksAllowance() external {
+    MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
+    hooksFactory.createMarket(address(hooks)); // m0 stays open
+
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 1);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 1);
+
+    // deploy two over-cap markets: close m1, leave m2 open (netDelta = 2 - 1 = 1).
+    MockMarketForFactory m1 = hooksFactory.createMarket(address(hooks));
+    hooksFactory.createMarket(address(hooks));
+    m1.close();
+
+    ClosedMarketClaim[] memory claims = new ClosedMarketClaim[](1);
+    claims[0] = ClosedMarketClaim({ hooksInstance: address(hooks), marketIndex: 1 });
+
+    // partial net still requires allowance for the open m2; must revert at allowance 1.
+    vm.prank(BorrowerA);
+    vm.expectRevert(IKYCRoleProviderFactory.InsufficientAllowance.selector);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 3, claims);
+
+    // bumping allowance to 2 succeeds and charges netDelta == 1 (total usedSlots = 2).
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 2);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 3, claims);
+    assertEq(factory.usedSlots(BorrowerA), 2);
+    assertTrue(factory.isHooksAuthorized(address(hooks)));
   }
 
   // ┌─ test_inlineReclaim_SkipsAlreadyReclaimedMarket ─────

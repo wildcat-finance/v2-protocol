@@ -24,8 +24,9 @@ import {
 } from 'src/access/ProviderStructs.sol';
 import { DeployMarketInputs } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { WildcatMarket } from 'src/market/WildcatMarket.sol';
-import { KYCAttributeInput } from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, BankReplacement } from 'src/providers/IKYCRegistry.sol';
 import { ClosedMarketClaim, KYCRoleProviderAttachInputs } from 'src/providers/IKYCRoleProviderFactory.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 import { KYCRoleProvider } from 'src/providers/KYCRoleProvider.sol';
 import { KYCRoleProviderFactory } from 'src/providers/KYCRoleProviderFactory.sol';
@@ -35,8 +36,8 @@ import { KYCLifecycleContext, KYCMarketLifecycle } from './KYCMarketLifecycle.so
 
 // ┌─ KYCRoleProviderMarketsTest ───────────────────────────────────────────────
 contract KYCRoleProviderMarketsTest is Test {
-  bytes32 internal constant AttrVerified = bytes32(uint256(1));
-  bytes32 internal constant AttrUS = bytes32(uint256(3));
+  uint256 internal constant NonUSReq = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS;
+  uint256 internal constant NonUSForb = KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS;
 
   // ░░▒▒▓▓██ [ MARKET MATRIX ] ────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ contract KYCRoleProviderMarketsTest is Test {
     address lender = address(0xA11CE);
     kycFactory.setBorrowerAllowance(borrower, 1);
 
-    registry.setAttribute(KYCAttributeInput(lender, AttrVerified, uint40(vm.getBlockTimestamp()), 0, 1));
+    registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
     asset.mint(lender, 10e18);
 
     // deploy market 1 and attach KYC (consumes borrower's 1/1 allowance).
@@ -135,7 +136,7 @@ contract KYCRoleProviderMarketsTest is Test {
     address lender = address(0xA11CE);
     archController.registerBorrower(borrower);
     kycFactory.setBorrowerAllowance(borrower, 2);
-    registry.setAttribute(KYCAttributeInput(lender, AttrVerified, uint40(vm.getBlockTimestamp()), 0, 1));
+    registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
     asset.mint(lender, 10e18);
 
     // Flow 1: deployMarketAndHooks with pre-deployed provider in `existingProviders`, then authorizeHooks.
@@ -219,11 +220,9 @@ contract KYCRoleProviderMarketsTest is Test {
     factories[0] = address(hooksFactory);
     kycFactory = new KYCRoleProviderFactory(address(this), registry, factories);
 
-    bytes32[] memory req = new bytes32[](1);
-    req[0] = AttrVerified;
-    bytes32[] memory forb = new bytes32[](1);
-    forb[0] = AttrUS;
-    provider = KYCRoleProvider(kycFactory.deployRoleProvider('Non-US KYC', req, forb));
+    BankPolicy[] memory policies = new BankPolicy[](1);
+    policies[0] = BankPolicy(KYCFlags.BankCore, NonUSReq, NonUSForb);
+    provider = KYCRoleProvider(kycFactory.deployRoleProvider('Non-US KYC', policies));
   }
 
   // ┌─ _checkTemplate ─────
@@ -254,7 +253,8 @@ contract KYCRoleProviderMarketsTest is Test {
           hooksFactory: address(hooksFactory),
           market: market,
           hookAdmin: inputs.borrower,
-          verifiedAttr: AttrVerified,
+          verifiedBank: KYCFlags.BankCore,
+          verifiedMask: NonUSReq,
           ttl: ttls[i]
         })
       );

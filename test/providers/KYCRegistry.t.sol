@@ -3,38 +3,45 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // KYCRegistry.t
-//  \ ^ /   Lender registration, keeper attribute sync, expiry, and pruning.
+//  \ ^ /   Lender registration, 256-bit banks, sparse expiry, and pruning.
 //    V
 //
 //  FIXTURE
 //  setUp()
+//  _deployRegistry(...)
 //
 //  ADMIN AND KEEPERS
 //  test_constructor_InvalidInputsRevert()
 //  test_setKeeper_OnlyAdministratorAndNonZero()
+//  test_keeperWrites_RejectNonKeepers()
 //  test_handoff_AdministratorTransfer()
 //
 //  REGISTRATION AND PRUNING
 //  test_register_PermissionlessAndPaginated()
-//  test_pruneUnverifiedLenders_AtomicAndGuarded()
+//  test_pruneUnverifiedLenders_AtomicAndMultiBankGuarded()
 //
-//  ATTRIBUTES AND EXPIRY
-//  test_setAttributes_AutoRegistersAndUpdates()
-//  test_setAttributes_InvalidInputsRevert()
-//  test_removeAttributes_AtomicAndEnablesPruning()
-//  test_updateAttributes_AtomicRemovalsBeforeSets()
-//  test_expiry_ActiveExpiresWhilePresenceFailsClosed()
-//  test_meetsAttributes_Fuzz(uint40,uint40,uint40)
+//  BANKS AND SPARSE EXPIRY
+//  test_replaceBanks_AutoRegistersAndClearsStaleExpiries()
+//  test_writeBank_KeepsExpiryOnBitsThatStaySet()
+//  test_updateBanks_DisjointMasksAndRevertOnOverlap()
+//  test_syncFlags_AtomicMultiBankAndExpiries()
+//  test_syncFlags_AppliesReplacementsThenUpdatesThenExpiries()
+//  test_bitExpiry_ActiveExpiresWhilePresenceFailsClosed()
+//  test_meetsBank_ChecksEveryExpiringRequiredBit()
+//  test_meetsPolicies_MultiBankAndForbidOnlyBank()
+//  test_meetsBank_Fuzz(...)
 // ═════
 
 import { Test } from 'forge-std/Test.sol';
 import { IManagedRoleProvider } from 'src/access/IManagedRoleProvider.sol';
 import {
-  IKYCRegistry,
-  KYCAttribute,
-  KYCAttributeInput,
-  KYCAttributeRemoval
+  BankPolicy,
+  BankReplacement,
+  BankUpdate,
+  BitExpiryInput,
+  IKYCRegistry
 } from 'src/providers/IKYCRegistry.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 
 // ┌─ KYCRegistryTest ──────────────────────────────────────────────────────────
@@ -47,14 +54,7 @@ contract KYCRegistryTest is Test {
   address internal constant Bob = address(0xB0B);
   address internal constant Carol = address(0xCA201);
 
-  bytes32 internal constant AttrSomaVerified = keccak256('WILDCAT:SOMA_VERIFIED');
-  bytes32 internal constant AttrInstitutional = keccak256('SOMA:INSTITUTIONAL');
-  bytes32 internal constant AttrUS = keccak256('SOMA:US');
-  bytes32 internal constant AttrAccredited = keccak256('SOMA:ACCREDITED');
-
   uint40 internal constant Start = 1_760_000_000;
-  uint8 internal constant SourceWildcat = 1;
-  uint8 internal constant SourceSoma = 2;
 
   KYCRegistry internal registry;
 
@@ -68,18 +68,28 @@ contract KYCRegistryTest is Test {
     registry = new KYCRegistry(Admin, keepers);
   }
 
+  // ┌─ _deployRegistry ─────
+  /// @dev external sub-call prevents Forge `dynamic_test_linking` from short-circuiting constructor expects.
+  function _deployRegistry(address admin, address[] memory keepers) external returns (KYCRegistry) {
+    return new KYCRegistry(admin, keepers);
+  }
+
   // ░░▒▒▓▓██ [ ADMIN AND KEEPERS ] ────────────────────────────────────────────
 
   // ┌─ test_constructor_InvalidInputsRevert ─────
   function test_constructor_InvalidInputsRevert() external {
     address[] memory emptyKeepers = new address[](0);
     vm.expectRevert(IManagedRoleProvider.InvalidAdministratorTransferTarget.selector);
-    new KYCRegistry(address(0), emptyKeepers);
+    this._deployRegistry(address(0), emptyKeepers);
 
     address[] memory badKeepers = new address[](1);
     badKeepers[0] = address(0);
     vm.expectRevert(IKYCRegistry.InvalidKeeper.selector);
-    new KYCRegistry(Admin, badKeepers);
+    this._deployRegistry(Admin, badKeepers);
+
+    // valid deploy at the end proves every expectation above ran.
+    KYCRegistry fresh = this._deployRegistry(Admin, emptyKeepers);
+    assertEq(fresh.administrator(), Admin);
   }
 
   // ┌─ test_setKeeper_OnlyAdministratorAndNonZero ─────
@@ -105,6 +115,39 @@ contract KYCRegistryTest is Test {
     registry.setKeeper(Keeper2, false);
     assertFalse(registry.isKeeper(Keeper2));
     vm.stopPrank();
+  }
+
+  // ┌─ test_keeperWrites_RejectNonKeepers ─────
+  function test_keeperWrites_RejectNonKeepers() external {
+    BankReplacement memory rep = BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma);
+    BankReplacement[] memory reps = new BankReplacement[](1);
+    reps[0] = rep;
+    BankUpdate memory upd = BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, 0, KYCFlags.SourceSoma);
+    BankUpdate[] memory upds = new BankUpdate[](1);
+    upds[0] = upd;
+    BitExpiryInput memory exp = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitVerified, Start + 1 days);
+    BitExpiryInput[] memory exps = new BitExpiryInput[](1);
+    exps[0] = exp;
+
+    address[2] memory callers = [Admin, Alice];
+    for (uint256 i; i < callers.length; ++i) {
+      vm.startPrank(callers[i]);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.replaceBank(rep);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.replaceBanks(reps);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.updateBank(upd);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.updateBanks(upds);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.setBitExpiry(exp);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.setBitExpiries(exps);
+      vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
+      registry.syncFlags(reps, upds, exps);
+      vm.stopPrank();
+    }
   }
 
   // ┌─ test_handoff_AdministratorTransfer ─────
@@ -165,23 +208,18 @@ contract KYCRegistryTest is Test {
     registry.getRegisteredLenders(3, 2);
   }
 
-  // ┌─ test_pruneUnverifiedLenders_AtomicAndGuarded ─────
-  function test_pruneUnverifiedLenders_AtomicAndGuarded() external {
+  // ┌─ test_pruneUnverifiedLenders_AtomicAndMultiBankGuarded ─────
+  function test_pruneUnverifiedLenders_AtomicAndMultiBankGuarded() external {
     vm.prank(Alice);
     registry.register();
     vm.prank(Bob);
     registry.register();
 
-    vm.prank(Keeper);
-    registry.setAttribute(
-      KYCAttributeInput({
-        account: Bob,
-        attributeId: AttrSomaVerified,
-        issuedAt: Start,
-        expiresAt: 0,
-        sourceId: SourceWildcat
-      })
-    );
+    vm.startPrank(Keeper);
+    registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma));
+    registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCountries, KYCFlags.mask(12), KYCFlags.SourceSoma));
+    vm.stopPrank();
+    assertEq(registry.getNonZeroBankCount(Bob), 2);
 
     address[] memory pair = new address[](2);
     pair[0] = Alice;
@@ -191,11 +229,27 @@ contract KYCRegistryTest is Test {
     vm.expectRevert(IKYCRegistry.CallerNotKeeperOrAdministrator.selector);
     registry.pruneUnverifiedLenders(pair);
 
-    // second entry has attributes, so the whole batch must roll back.
+    // second entry has nonzero banks, so the whole batch rolls back.
     vm.prank(Keeper);
-    vm.expectRevert(IKYCRegistry.LenderHasAttributes.selector);
+    vm.expectRevert(IKYCRegistry.LenderHasFlags.selector);
     registry.pruneUnverifiedLenders(pair);
     assertTrue(registry.isRegistered(Alice));
+
+    // clearing only BankCore still leaves BankCountries nonzero -> pruning Bob stays blocked.
+    vm.prank(Keeper);
+    registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCore, 0, KYCFlags.SourceSoma));
+    assertEq(registry.getNonZeroBankCount(Bob), 1);
+
+    address[] memory bobOnly = new address[](1);
+    bobOnly[0] = Bob;
+    vm.prank(Admin);
+    vm.expectRevert(IKYCRegistry.LenderHasFlags.selector);
+    registry.pruneUnverifiedLenders(bobOnly);
+
+    // clearing BankCountries drops count to 0 -> Bob can now be pruned.
+    vm.prank(Keeper);
+    registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCountries, 0, KYCFlags.SourceSoma));
+    assertEq(registry.getNonZeroBankCount(Bob), 0);
 
     address[] memory missing = new address[](1);
     missing[0] = Carol;
@@ -203,224 +257,303 @@ contract KYCRegistryTest is Test {
     vm.expectRevert(IKYCRegistry.LenderNotRegistered.selector);
     registry.pruneUnverifiedLenders(missing);
 
-    address[] memory unverified = new address[](1);
-    unverified[0] = Alice;
     vm.expectEmit(true, true, false, true, address(registry));
     emit IKYCRegistry.LenderRemoved(Admin, Alice);
     vm.prank(Admin);
-    registry.pruneUnverifiedLenders(unverified);
+    registry.pruneUnverifiedLenders(pair);
 
     assertFalse(registry.isRegistered(Alice));
-    assertTrue(registry.isRegistered(Bob));
-    assertEq(registry.getRegisteredLendersCount(), 1);
+    assertFalse(registry.isRegistered(Bob));
+    assertEq(registry.getRegisteredLendersCount(), 0);
   }
 
-  // ░░▒▒▓▓██ [ ATTRIBUTES AND EXPIRY ] ────────────────────────────────────────
+  // ░░▒▒▓▓██ [ BANKS AND SPARSE EXPIRY ] ──────────────────────────────────────
 
-  // ┌─ test_setAttributes_AutoRegistersAndUpdates ─────
-  function test_setAttributes_AutoRegistersAndUpdates() external {
-    KYCAttributeInput[] memory inputs = new KYCAttributeInput[](2);
-    inputs[0] = KYCAttributeInput({
-      account: Alice,
-      attributeId: AttrSomaVerified,
-      issuedAt: Start - 10,
-      expiresAt: Start + 365 days,
-      sourceId: SourceWildcat
-    });
-    inputs[1] = KYCAttributeInput({
-      account: Alice,
-      attributeId: AttrAccredited,
-      issuedAt: Start - 5,
-      expiresAt: Start + 90 days,
-      sourceId: SourceSoma
-    });
-
-    vm.prank(Keeper);
-    registry.setAttributes(inputs);
-
-    assertTrue(registry.isRegistered(Alice));
-    assertEq(registry.getRegisteredLendersCount(), 1);
-
-    (bytes32[] memory ids, KYCAttribute[] memory records) = registry.getLenderAttributes(Alice);
-    assertEq(ids.length, 2);
-    assertEq(records.length, 2);
-    assertEq(records[0].issuedAt, Start - 10);
-    assertEq(records[0].expiresAt, Start + 365 days);
-    assertEq(records[0].updatedAt, Start);
-    assertEq(records[0].sourceId, SourceWildcat);
-
-    // refreshing an existing attribute updates metadata without duplicating the key.
-    vm.warp(Start + 10 days);
-    vm.prank(Keeper);
-    registry.setAttribute(
-      KYCAttributeInput({
-        account: Alice,
-        attributeId: AttrAccredited,
-        issuedAt: Start + 10 days,
-        expiresAt: Start + 100 days,
-        sourceId: SourceSoma
-      })
-    );
-
-    assertEq(registry.getLenderAttributeIds(Alice).length, 2);
-    KYCAttribute memory refreshed = registry.getAttribute(Alice, AttrAccredited);
-    assertEq(refreshed.issuedAt, Start + 10 days);
-    assertEq(refreshed.expiresAt, Start + 100 days);
-    assertEq(refreshed.updatedAt, Start + 10 days);
-  }
-
-  // ┌─ test_setAttributes_InvalidInputsRevert ─────
-  function test_setAttributes_InvalidInputsRevert() external {
-    KYCAttributeInput memory valid = KYCAttributeInput({
-      account: Alice,
-      attributeId: AttrSomaVerified,
-      issuedAt: Start,
-      expiresAt: 0,
-      sourceId: SourceWildcat
-    });
-
+  // ┌─ test_replaceBanks_AutoRegistersAndClearsStaleExpiries ─────
+  function test_replaceBanks_AutoRegistersAndClearsStaleExpiries() external {
+    // non-keeper reverts; zero account reverts.
     vm.prank(Admin);
     vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
-    registry.setAttribute(valid);
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma));
 
     vm.startPrank(Keeper);
     vm.expectRevert(IKYCRegistry.InvalidAccount.selector);
-    registry.setAttribute(KYCAttributeInput(address(0), AttrSomaVerified, Start, 0, SourceWildcat));
+    registry.replaceBank(BankReplacement(address(0), KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma));
 
-    vm.expectRevert(IKYCRegistry.InvalidAttributeId.selector);
-    registry.setAttribute(KYCAttributeInput(Alice, bytes32(0), Start, 0, SourceWildcat));
+    // writing 0 to an unregistered wallet must not pollute the registered lender set.
+    registry.replaceBank(BankReplacement(Carol, KYCFlags.BankCore, 0, KYCFlags.SourceSoma));
+    assertFalse(registry.isRegistered(Carol));
+    assertEq(registry.getNonZeroBankCount(Carol), 0);
 
-    vm.expectRevert(IKYCRegistry.InvalidTimestamps.selector);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrSomaVerified, 0, 0, SourceWildcat));
+    uint256 aliceFlags =
+      KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS | KYCFlags.MaskSourceSoma;
+    BankReplacement[] memory batch = new BankReplacement[](2);
+    batch[0] = BankReplacement(Alice, KYCFlags.BankCore, aliceFlags, KYCFlags.SourceSoma);
+    batch[1] = BankReplacement(
+      Bob, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma
+    );
+    registry.replaceBanks(batch);
 
-    vm.expectRevert(IKYCRegistry.InvalidTimestamps.selector);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrSomaVerified, Start, Start - 1, SourceWildcat));
+    assertTrue(registry.isRegistered(Alice));
+    assertTrue(registry.isRegistered(Bob));
+    assertEq(registry.getFlags(Alice, KYCFlags.BankCore), aliceFlags);
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), 0);
 
-    // batch atomicity: bad second entry rolls back the first.
-    KYCAttributeInput[] memory batch = new KYCAttributeInput[](2);
-    batch[0] = valid;
-    batch[1] = KYCAttributeInput(Bob, bytes32(0), Start, 0, SourceSoma);
-    vm.expectRevert(IKYCRegistry.InvalidAttributeId.selector);
-    registry.setAttributes(batch);
+    // attach an expiry to Accredited, then clear Accredited via replaceBank.
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 30 days));
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), KYCFlags.MaskAccredited);
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), Start + 30 days);
+
+    registry.replaceBank(
+      BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryUS, KYCFlags.SourceSoma)
+    );
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), 0);
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), 0);
+
+    // re-granting Accredited without expiry after the old expiry passed must stay active (no stale expiry revival).
+    vm.warp(Start + 31 days);
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, aliceFlags, KYCFlags.SourceSoma));
     vm.stopPrank();
 
-    assertFalse(registry.isRegistered(Alice));
-    assertFalse(registry.hasAttribute(Alice, AttrSomaVerified));
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), 0);
+    assertTrue(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited));
   }
 
-  // ┌─ test_removeAttributes_AtomicAndEnablesPruning ─────
-  function test_removeAttributes_AtomicAndEnablesPruning() external {
+  // ┌─ test_writeBank_KeepsExpiryOnBitsThatStaySet ─────
+  function test_writeBank_KeepsExpiryOnBitsThatStaySet() external {
+    uint256 baseFlags = KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS;
     vm.startPrank(Keeper);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrSomaVerified, Start, 0, SourceWildcat));
-    registry.setAttribute(KYCAttributeInput(Alice, AttrUS, Start, 0, SourceSoma));
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, baseFlags, KYCFlags.SourceWildcat));
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 90 days));
 
-    KYCAttributeRemoval[] memory badBatch = new KYCAttributeRemoval[](2);
-    badBatch[0] = KYCAttributeRemoval(Alice, AttrUS);
-    badBatch[1] = KYCAttributeRemoval(Alice, AttrAccredited);
-    vm.expectRevert(IKYCRegistry.AttributeNotFound.selector);
-    registry.removeAttributes(badBatch);
-    assertTrue(registry.hasAttribute(Alice, AttrUS));
-
-    KYCAttributeRemoval[] memory goodBatch = new KYCAttributeRemoval[](2);
-    goodBatch[0] = KYCAttributeRemoval(Alice, AttrUS);
-    goodBatch[1] = KYCAttributeRemoval(Alice, AttrSomaVerified);
-    registry.removeAttributes(goodBatch);
-
-    assertFalse(registry.hasAttribute(Alice, AttrUS));
-    assertFalse(registry.hasAttribute(Alice, AttrSomaVerified));
-    assertEq(registry.getLenderAttributeIds(Alice).length, 0);
-
-    // once all attributes are cleared, the wallet can be pruned from the registered set.
-    address[] memory toPrune = new address[](1);
-    toPrune[0] = Alice;
-    registry.pruneUnverifiedLenders(toPrune);
+    // adding Retail via replaceBank and Institutional via updateBank both keep Accredited's expiry intact.
+    registry.replaceBank(
+      BankReplacement(Alice, KYCFlags.BankCore, baseFlags | KYCFlags.MaskRetail, KYCFlags.SourceWildcat)
+    );
+    registry.updateBank(
+      BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskInstitutional, KYCFlags.MaskRetail, KYCFlags.SourceWildcat)
+    );
     vm.stopPrank();
 
-    assertFalse(registry.isRegistered(Alice));
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), KYCFlags.MaskAccredited);
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), Start + 90 days);
+
+    vm.warp(Start + 90 days + 1);
+    assertFalse(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited));
+    assertFalse(registry.meetsBank(Alice, KYCFlags.BankCore, baseFlags, 0));
   }
 
-  // ┌─ test_updateAttributes_AtomicRemovalsBeforeSets ─────
-  function test_updateAttributes_AtomicRemovalsBeforeSets() external {
+  // ┌─ test_updateBanks_DisjointMasksAndRevertOnOverlap ─────
+  function test_updateBanks_DisjointMasksAndRevertOnOverlap() external {
     vm.startPrank(Keeper);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrSomaVerified, Start, 0, SourceWildcat));
-    registry.setAttribute(KYCAttributeInput(Alice, AttrUS, Start, 0, SourceSoma));
+    vm.expectRevert(IKYCRegistry.OverlappingMasks.selector);
+    registry.updateBank(
+      BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.MaskVerified, KYCFlags.SourceSoma)
+    );
+
+    uint256 initial = KYCFlags.MaskVerified | KYCFlags.MaskCountryUS | KYCFlags.MaskSourceSoma;
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, initial, 0, KYCFlags.SourceSoma));
+    assertTrue(registry.isRegistered(Alice));
+    assertEq(registry.getFlags(Alice, KYCFlags.BankCore), initial);
+
+    // set Paused and swap US -> Non-US atomically.
+    BankUpdate[] memory updates = new BankUpdate[](1);
+    updates[0] = BankUpdate(
+      Alice,
+      KYCFlags.BankCore,
+      KYCFlags.MaskPaused | KYCFlags.MaskCountryNonUS,
+      KYCFlags.MaskCountryUS,
+      KYCFlags.SourceSoma
+    );
+    registry.updateBanks(updates);
     vm.stopPrank();
 
-    KYCAttributeInput[] memory sets = new KYCAttributeInput[](2);
-    sets[0] = KYCAttributeInput(Alice, AttrInstitutional, Start + 1, 0, SourceSoma);
-    sets[1] = KYCAttributeInput(Alice, AttrSomaVerified, Start + 1, Start + 365 days, SourceWildcat);
-    KYCAttributeRemoval[] memory removals = new KYCAttributeRemoval[](2);
-    removals[0] = KYCAttributeRemoval(Alice, AttrUS);
-    removals[1] = KYCAttributeRemoval(Alice, AttrSomaVerified);
+    uint256 expected =
+      KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS | KYCFlags.MaskPaused | KYCFlags.MaskSourceSoma;
+    assertEq(registry.getFlags(Alice, KYCFlags.BankCore), expected);
+    assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
+    assertFalse(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitCountryUS));
+  }
+
+  // ┌─ test_syncFlags_AtomicMultiBankAndExpiries ─────
+  function test_syncFlags_AtomicMultiBankAndExpiries() external {
+    BankReplacement[] memory replacements = new BankReplacement[](1);
+    uint256 aliceSyncFlags = KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS;
+    replacements[0] = BankReplacement(Alice, KYCFlags.BankCore, aliceSyncFlags, KYCFlags.SourceWildcat);
+    BankUpdate[] memory updates = new BankUpdate[](1);
+    updates[0] = BankUpdate(Alice, KYCFlags.BankCountries, KYCFlags.mask(1), 0, KYCFlags.SourceWildcat);
+    BitExpiryInput[] memory expiries = new BitExpiryInput[](1);
+    expiries[0] = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 90 days);
 
     vm.prank(Admin);
     vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
-    registry.updateAttributes(sets, removals);
-
-    // removals run before sets: AttrUS clears, AttrInstitutional sets, and replaced AttrSomaVerified finishes set.
-    vm.warp(Start + 1);
-    vm.prank(Keeper);
-    registry.updateAttributes(sets, removals);
-
-    assertFalse(registry.hasAttribute(Alice, AttrUS));
-    assertTrue(registry.hasActiveAttribute(Alice, AttrInstitutional));
-    assertTrue(registry.hasActiveAttribute(Alice, AttrSomaVerified));
-    assertEq(registry.getAttribute(Alice, AttrSomaVerified).expiresAt, Start + 365 days);
-
-    // atomic rollback when a set fails after a removal succeeded.
-    KYCAttributeInput[] memory badSets = new KYCAttributeInput[](1);
-    badSets[0] = KYCAttributeInput(Alice, bytes32(0), Start + 2, 0, SourceSoma);
-    KYCAttributeRemoval[] memory oneRemoval = new KYCAttributeRemoval[](1);
-    oneRemoval[0] = KYCAttributeRemoval(Alice, AttrInstitutional);
+    registry.syncFlags(replacements, updates, expiries);
 
     vm.prank(Keeper);
-    vm.expectRevert(IKYCRegistry.InvalidAttributeId.selector);
-    registry.updateAttributes(badSets, oneRemoval);
-    assertTrue(registry.hasActiveAttribute(Alice, AttrInstitutional));
+    registry.syncFlags(replacements, updates, expiries);
+
+    assertEq(registry.getNonZeroBankCount(Alice), 2);
+    assertTrue(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited));
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), Start + 90 days);
+    assertTrue(registry.hasActiveBit(Alice, KYCFlags.BankCountries, 1));
+
+    // bad expiry in batch rolls back the bank update too.
+    BankUpdate[] memory rollbackUpdate = new BankUpdate[](1);
+    rollbackUpdate[0] = BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskInstitutional, 0, KYCFlags.SourceWildcat);
+    BitExpiryInput[] memory badExpiries = new BitExpiryInput[](1);
+    badExpiries[0] = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitRetail, Start + 10 days);
+
+    vm.prank(Keeper);
+    vm.expectRevert(IKYCRegistry.BitNotSet.selector);
+    registry.syncFlags(new BankReplacement[](0), rollbackUpdate, badExpiries);
+    assertFalse(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitInstitutional));
   }
 
-  // ┌─ test_expiry_ActiveExpiresWhilePresenceFailsClosed ─────
-  function test_expiry_ActiveExpiresWhilePresenceFailsClosed() external {
-    uint40 expiry = Start + 30 days;
+  // ┌─ test_syncFlags_AppliesReplacementsThenUpdatesThenExpiries ─────
+  function test_syncFlags_AppliesReplacementsThenUpdatesThenExpiries() external {
+    // all three arrays touch (Alice, BankCore): replacement sets Retail, update swaps Retail -> Accredited,
+    // then expiry attaches to Accredited. any other order either reverts `BitNotSet` or leaves wrong flags.
+    BankReplacement[] memory replacements = new BankReplacement[](1);
+    replacements[0] = BankReplacement(
+      Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskRetail, KYCFlags.SourceWildcat
+    );
+    BankUpdate[] memory updates = new BankUpdate[](1);
+    updates[0] = BankUpdate(
+      Alice, KYCFlags.BankCore, KYCFlags.MaskAccredited, KYCFlags.MaskRetail, KYCFlags.SourceWildcat
+    );
+    BitExpiryInput[] memory expiries = new BitExpiryInput[](1);
+    expiries[0] = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 30 days);
+
     vm.prank(Keeper);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrUS, Start, expiry, SourceSoma));
+    registry.syncFlags(replacements, updates, expiries);
+
+    assertEq(registry.getFlags(Alice, KYCFlags.BankCore), KYCFlags.MaskVerified | KYCFlags.MaskAccredited);
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), KYCFlags.MaskAccredited);
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), Start + 30 days);
+  }
+
+  // ┌─ test_bitExpiry_ActiveExpiresWhilePresenceFailsClosed ─────
+  function test_bitExpiry_ActiveExpiresWhilePresenceFailsClosed() external {
+    uint40 expiry = Start + 30 days;
+
+    vm.startPrank(Keeper);
+    vm.expectRevert(IKYCRegistry.InvalidAccount.selector);
+    registry.setBitExpiry(BitExpiryInput(address(0), KYCFlags.BankCore, KYCFlags.BitPaused, expiry));
+
+    vm.expectRevert(IKYCRegistry.BitNotSet.selector);
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitPaused, expiry));
+
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskPaused, KYCFlags.SourceSoma));
+    BitExpiryInput[] memory expBatch = new BitExpiryInput[](1);
+    expBatch[0] = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitPaused, expiry);
+    registry.setBitExpiries(expBatch);
+    vm.stopPrank();
 
     vm.warp(expiry);
-    assertTrue(registry.hasActiveAttribute(Alice, AttrUS));
-    assertTrue(registry.hasAttribute(Alice, AttrUS));
+    assertTrue(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
+    assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
 
     vm.warp(expiry + 1);
-    assertFalse(registry.hasActiveAttribute(Alice, AttrUS));
-    // forbidden checks rely on `hasAttribute` staying true past expiry until explicit removal.
-    assertTrue(registry.hasAttribute(Alice, AttrUS));
+    assertFalse(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
+    // forbidden checks read `hasBit` / raw flags, staying blocked past expiry until cleared.
+    assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
 
+    // explicitly clearing expiry (`expiresAt == 0`) makes the bit non-expiring again.
     vm.prank(Keeper);
-    registry.removeAttribute(Alice, AttrUS);
-    assertFalse(registry.hasAttribute(Alice, AttrUS));
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitPaused, 0));
+    assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), 0);
+    assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitPaused), 0);
+    assertTrue(registry.hasActiveBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
   }
 
-  // ┌─ test_meetsAttributes_Fuzz ─────
-  function test_meetsAttributes_Fuzz(uint40 reqExpiry, uint40 forbExpiry, uint40 nowTs) external {
-    reqExpiry = uint40(bound(reqExpiry, Start, Start + 365 days));
-    forbExpiry = uint40(bound(forbExpiry, Start, Start + 365 days));
+  // ┌─ test_meetsBank_ChecksEveryExpiringRequiredBit ─────
+  function test_meetsBank_ChecksEveryExpiringRequiredBit() external {
+    uint256 flags = KYCFlags.MaskVerified | KYCFlags.MaskRetail | KYCFlags.MaskAccredited;
+    vm.startPrank(Keeper);
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, flags, KYCFlags.SourceWildcat));
+    // lowest required bit (Verified, bit 32) lives longer; higher required bit (Accredited, bit 34) expires sooner;
+    // unrequired bit (Retail, bit 33) expires earliest and must not block a policy that doesn't require it.
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitVerified, Start + 90 days));
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitRetail, Start + 10 days));
+    registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 30 days));
+    vm.stopPrank();
+
+    uint256 req = KYCFlags.MaskVerified | KYCFlags.MaskAccredited;
+
+    // after Retail expires (day 11), policy requiring only Verified + Accredited must still pass.
+    vm.warp(Start + 10 days + 1);
+    assertTrue(registry.meetsBank(Alice, KYCFlags.BankCore, req, 0));
+
+    // after Accredited expires (day 31), policy must fail even though lower bit Verified is still valid.
+    vm.warp(Start + 30 days + 1);
+    assertFalse(registry.meetsBank(Alice, KYCFlags.BankCore, req, 0));
+  }
+
+  // ┌─ test_meetsPolicies_MultiBankAndForbidOnlyBank ─────
+  function test_meetsPolicies_MultiBankAndForbidOnlyBank() external {
+    uint16 customBank = 42;
+    uint256 allowCountry = KYCFlags.mask(7);
+    uint256 blockedCountry = KYCFlags.mask(99);
+    uint256 customBit = KYCFlags.mask(255);
+
+    vm.startPrank(Keeper);
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceWildcat));
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCountries, allowCountry, KYCFlags.SourceWildcat));
+    registry.replaceBank(BankReplacement(Alice, customBank, customBit, KYCFlags.SourceWildcat));
+    registry.setBitExpiry(BitExpiryInput(Alice, customBank, 255, Start + 10 days));
+    vm.stopPrank();
+
+    BankPolicy[] memory policies = new BankPolicy[](3);
+    policies[0] = BankPolicy(KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.MaskAllRestrictions);
+    policies[1] = BankPolicy(KYCFlags.BankCountries, 0, blockedCountry); // forbid-only extra bank
+    policies[2] = BankPolicy(customBank, customBit, 0);
+
+    assertTrue(registry.meetsPolicies(Alice, policies));
+
+    // setting blockedCountry on Bank 1 fails the forbid-only bank check immediately.
+    vm.prank(Keeper);
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCountries, blockedCountry, 0, KYCFlags.SourceWildcat));
+    assertFalse(registry.meetsPolicies(Alice, policies));
+
+    // clearing blockedCountry restores eligibility; expiring bit 255 on customBank blocks at expiry + 1.
+    vm.prank(Keeper);
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCountries, 0, blockedCountry, KYCFlags.SourceWildcat));
+    assertTrue(registry.meetsPolicies(Alice, policies));
+
+    vm.warp(Start + 10 days + 1);
+    assertFalse(registry.meetsPolicies(Alice, policies));
+  }
+
+  // ┌─ test_meetsBank_Fuzz ─────
+  function test_meetsBank_Fuzz(
+    uint256 flags,
+    uint256 reqMask,
+    uint256 forbMask,
+    uint40 bit0Expiry,
+    uint40 nowTs
+  )
+    external
+  {
+    // force disjoint masks with bit 0 and bit 255 exercised when set.
+    forbMask &= ~reqMask;
+    bit0Expiry = uint40(bound(bit0Expiry, Start, Start + 365 days));
     nowTs = uint40(bound(nowTs, Start, Start + 400 days));
 
     vm.startPrank(Keeper);
-    registry.setAttribute(KYCAttributeInput(Alice, AttrSomaVerified, Start, reqExpiry, SourceWildcat));
-    registry.setAttribute(KYCAttributeInput(Alice, AttrUS, Start, forbExpiry, SourceSoma));
+    registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, flags, KYCFlags.SourceWildcat));
+    if ((flags & 1) != 0) {
+      registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, 0, bit0Expiry));
+    }
+    if ((flags & (uint256(1) << 255)) != 0) {
+      registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, 255, bit0Expiry));
+    }
     vm.stopPrank();
 
-    bytes32[] memory req = new bytes32[](1);
-    req[0] = AttrSomaVerified;
-    bytes32[] memory forb = new bytes32[](1);
-    forb[0] = AttrUS;
-
     vm.warp(nowTs);
-    // forbidden key is present, so `meetsAttributes` must stay false even if `forbExpiry < nowTs`.
-    assertFalse(registry.meetsAttributes(Alice, req, forb));
-
-    vm.prank(Keeper);
-    registry.removeAttribute(Alice, AttrUS);
-    assertEq(registry.meetsAttributes(Alice, req, forb), nowTs <= reqExpiry);
+    bool expected = ((flags & reqMask) == reqMask) && ((flags & forbMask) == 0);
+    if (expected && ((reqMask & 1) != 0 || (reqMask & (uint256(1) << 255)) != 0)) {
+      expected = nowTs <= bit0Expiry;
+    }
+    assertEq(registry.meetsBank(Alice, KYCFlags.BankCore, reqMask, forbMask), expected);
   }
 }

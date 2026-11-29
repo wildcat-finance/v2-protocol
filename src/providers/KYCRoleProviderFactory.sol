@@ -25,7 +25,6 @@ pragma solidity 0.8.25;
 //
 //  POLICY CATALOG
 //  deployRoleProvider(...)
-//  _validatePolicy(...)
 //  setProviderAttachmentEnabled(...)
 //  isRoleProvider(...)
 //  getRoleProvidersCount()
@@ -60,7 +59,7 @@ pragma solidity 0.8.25;
 import { EnumerableSet } from 'openzeppelin/contracts/utils/structs/EnumerableSet.sol';
 import { ReentrancyGuard } from '../ReentrancyGuard.sol';
 import { SafeCastLib } from '../libraries/SafeCastLib.sol';
-import { IKYCRegistry } from './IKYCRegistry.sol';
+import { BankPolicy, IKYCRegistry } from './IKYCRegistry.sol';
 import {
   ClosedMarketClaim,
   HooksAuthorization,
@@ -200,61 +199,28 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   // ░░▒▒▓▓██ [ POLICY CATALOG ] ───────────────────────────────────────────────
 
   // ┌─ deployRoleProvider ─────
-  /// @notice deploy one canonical `KYCRoleProvider` for sorted, disjoint required and forbidden keys.
+  /// @notice deploy one canonical `KYCRoleProvider` for strictly ascending, disjoint bank policies.
   ///
-  /// @dev reverts if an identical `(requiredAttributes, forbiddenAttributes)` policy already exists.
+  /// @dev `KYCRoleProvider`'s constructor enforces policy validity and reverts `InvalidPolicy()`.
+  ///      reverts `PolicyAlreadyDeployed()` if an identical `BankPolicy[]` already exists.
   function deployRoleProvider(
     string calldata name,
-    bytes32[] calldata requiredAttributes,
-    bytes32[] calldata forbiddenAttributes
+    BankPolicy[] calldata policies
   )
     external
     override
     onlyAdministrator
     returns (address provider)
   {
-    _validatePolicy(requiredAttributes, forbiddenAttributes);
-
-    bytes32 policyHash = keccak256(abi.encode(requiredAttributes, forbiddenAttributes));
+    bytes32 policyHash = keccak256(abi.encode(policies));
     if (policyProvider[policyHash] != address(0)) revert PolicyAlreadyDeployed();
 
-    provider = address(
-      new KYCRoleProvider{ salt: policyHash }(registry, this, name, requiredAttributes, forbiddenAttributes)
-    );
+    provider = address(new KYCRoleProvider{ salt: policyHash }(registry, this, name, policies));
     policyProvider[policyHash] = provider;
     _roleProviders.add(provider);
     isProviderAttachmentEnabled[provider] = true;
 
-    emit RoleProviderDeployed(provider, policyHash, name, requiredAttributes, forbiddenAttributes);
-  }
-
-  // ┌─ _validatePolicy ─────
-  function _validatePolicy(bytes32[] calldata required, bytes32[] calldata forbidden) internal pure {
-    uint256 reqLen = required.length;
-    if (reqLen == 0) revert InvalidPolicy();
-
-    // require nonzero, strictly ascending keys in both lists so `policyHash` is canonical.
-    for (uint256 i; i < reqLen; ++i) {
-      bytes32 key = required[i];
-      if (key == bytes32(0) || (i != 0 && key <= required[i - 1])) revert InvalidPolicy();
-    }
-
-    uint256 forbLen = forbidden.length;
-    for (uint256 i; i < forbLen; ++i) {
-      bytes32 key = forbidden[i];
-      if (key == bytes32(0) || (i != 0 && key <= forbidden[i - 1])) revert InvalidPolicy();
-    }
-
-    // both lists are strictly ascending, so one merge pass catches any overlap.
-    uint256 r;
-    uint256 f;
-    while (r < reqLen && f < forbLen) {
-      bytes32 rk = required[r];
-      bytes32 fk = forbidden[f];
-      if (rk == fk) revert InvalidPolicy();
-      if (rk < fk) ++r;
-      else ++f;
-    }
+    emit RoleProviderDeployed(provider, policyHash, name, policies);
   }
 
   // ┌─ setProviderAttachmentEnabled ─────
@@ -497,7 +463,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   }
 
   // ┌─ reduceUnusedSlots ─────
-  /// @notice refund pre-allocated slots above the hooks instance's currently deployed market count.
+  /// @notice refund pre-allocated slots above the hooks instance's deployed market count.
   ///
   /// @dev can't drop below `getMarketsForHooksInstanceCount`, so deployed and reclaimed markets stay
   ///      inside `approvedMarketCount`. reducing to zero clears an empty hook's record.

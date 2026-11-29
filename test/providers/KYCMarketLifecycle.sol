@@ -24,13 +24,14 @@ import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { BaseAccessControls } from 'src/access/BaseAccessControls.sol';
 import { IRoleProvider } from 'src/access/IRoleProvider.sol';
 import { WildcatMarket } from 'src/market/WildcatMarket.sol';
-import { IKYCRegistry, KYCAttributeInput } from 'src/providers/IKYCRegistry.sol';
+import { BankReplacement, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
 import {
   ClosedMarketClaim,
   IKYCRoleProviderFactory,
   KYCRoleProviderAttachInputs
 } from 'src/providers/IKYCRoleProviderFactory.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 
 /// @notice compiler-reported immutable reference offset inside `deployedBytecode.immutableReferences`.
 /// @dev field order matches Foundry's alphabetical JSON ABI decoding (`length`, `start`).
@@ -47,7 +48,8 @@ struct KYCLifecycleContext {
   address hooksFactory;
   WildcatMarket market;
   address hookAdmin;
-  bytes32 verifiedAttr;
+  uint16 verifiedBank;
+  uint256 verifiedMask;
   uint32 ttl;
 }
 
@@ -63,12 +65,12 @@ library KYCMarketLifecycle {
   function checkAccess(Vm vm, KYCLifecycleContext memory ctx) internal {
     BaseAccessControls hooks = BaseAccessControls(ctx.market.hooks().hooksAddress());
     MockERC20 asset = MockERC20(ctx.market.asset());
-    uint40 approvedAt = uint40(vm.getBlockTimestamp());
+    uint256 approvedAt = vm.getBlockTimestamp();
     asset.mint(Lender, 6e18);
     vm.prank(Lender);
     asset.approve(address(ctx.market), 6e18);
 
-    ctx.registry.setAttribute(KYCAttributeInput(Lender, ctx.verifiedAttr, approvedAt, 0, 1));
+    ctx.registry.replaceBank(BankReplacement(Lender, ctx.verifiedBank, ctx.verifiedMask, KYCFlags.SourceSoma));
     vm.prank(Lender);
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     ctx.market.deposit(3e18);
@@ -90,14 +92,14 @@ library KYCMarketLifecycle {
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     ctx.market.transfer(Recipient, 1e18);
 
-    ctx.registry.setAttribute(KYCAttributeInput(Recipient, ctx.verifiedAttr, approvedAt, 0, 1));
+    ctx.registry.replaceBank(BankReplacement(Recipient, ctx.verifiedBank, ctx.verifiedMask, KYCFlags.SourceSoma));
     vm.expectCall(address(ctx.provider), abi.encodeCall(IRoleProvider.getCredential, (Recipient)));
     vm.prank(Lender);
     ctx.market.transfer(Recipient, 1e18);
     vm.assertTrue(hooks.isKnownLenderOnMarket(Recipient, address(ctx.market)), 'approved recipient is known');
 
-    ctx.registry.removeAttribute(Recipient, ctx.verifiedAttr);
-    ctx.registry.removeAttribute(Lender, ctx.verifiedAttr);
+    ctx.registry.replaceBank(BankReplacement(Recipient, ctx.verifiedBank, 0, KYCFlags.SourceSoma));
+    ctx.registry.replaceBank(BankReplacement(Lender, ctx.verifiedBank, 0, KYCFlags.SourceSoma));
 
     // a positive TTL includes the expiry timestamp on both hook generations.
     if (ctx.ttl != 0) {
@@ -110,10 +112,10 @@ library KYCMarketLifecycle {
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     ctx.market.deposit(1e18);
 
-    ctx.registry.setAttribute(KYCAttributeInput(Lender, ctx.verifiedAttr, uint40(vm.getBlockTimestamp()), 0, 2));
+    ctx.registry.replaceBank(BankReplacement(Lender, ctx.verifiedBank, ctx.verifiedMask, KYCFlags.SourceSoma));
     vm.prank(Lender);
     ctx.market.deposit(1e18);
-    ctx.registry.removeAttribute(Lender, ctx.verifiedAttr);
+    ctx.registry.replaceBank(BankReplacement(Lender, ctx.verifiedBank, 0, KYCFlags.SourceSoma));
 
     // the first transfer made the recipient a known lender on this market.
     vm.prank(Lender);
@@ -158,7 +160,7 @@ library KYCMarketLifecycle {
     Vm vm,
     address target,
     string memory artifact,
-    address[] memory expectedImmutables
+    bytes32[] memory expectedImmutables
   )
     internal
     view
@@ -195,7 +197,7 @@ library KYCMarketLifecycle {
     bytes memory template,
     bytes memory deployed,
     ImmutableRef[] memory refs,
-    address[] memory expectedImmutables,
+    bytes32[] memory expectedImmutables,
     bool[] memory matched
   )
     private
@@ -221,7 +223,7 @@ library KYCMarketLifecycle {
         expectedWord = deployedWord;
         bool found;
         for (uint256 e; e < expectedImmutables.length; ++e) {
-          if (!matched[e] && deployedWord == bytes32(uint256(uint160(expectedImmutables[e])))) {
+          if (!matched[e] && deployedWord == expectedImmutables[e]) {
             matched[e] = true;
             found = true;
             break;

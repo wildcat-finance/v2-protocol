@@ -14,20 +14,21 @@ pragma solidity 0.8.25;
 //  _checkFactory(...)
 // ═════
 
-import { IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
 import {
   ClosedMarketClaim,
   IKYCRoleProviderFactory,
   KYCRoleProviderAttachInputs
 } from 'src/providers/IKYCRoleProviderFactory.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { ProductionMatrixFixture } from 'test/shared/ProductionMatrixFixture.sol';
 import { KYCLifecycleContext, KYCMarketLifecycle } from 'test/providers/KYCMarketLifecycle.sol';
 
 // ┌─ KYCRoleProviderMarketsV25Test ────────────────────────────────────────────
 contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
-  bytes32 internal constant AttrVerified = bytes32(uint256(1));
-  bytes32 internal constant AttrUS = bytes32(uint256(3));
+  uint256 internal constant NonUSReq = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS;
+  uint256 internal constant NonUSForb = KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS;
 
   // ░░▒▒▓▓██ [ MARKET MATRIX ] ────────────────────────────────────────────────
 
@@ -94,25 +95,27 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     address[] memory keepers = new address[](1);
     keepers[0] = address(this);
     registry = IKYCRegistry(_deployCode(registryArtifact, abi.encode(address(this), keepers)));
-    KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(registry), registryArtifact, new address[](0));
+    KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(registry), registryArtifact, new bytes32[](0));
 
     address[] memory factories = new address[](1);
     factories[0] = activeHooksFactory;
     kycFactory =
       IKYCRoleProviderFactory(_deployCode(factoryArtifact, abi.encode(address(this), address(registry), factories)));
-    address[] memory factoryImmutables = new address[](1);
-    factoryImmutables[0] = address(registry);
+    bytes32[] memory factoryImmutables = new bytes32[](1);
+    factoryImmutables[0] = bytes32(uint256(uint160(address(registry))));
     KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(kycFactory), factoryArtifact, factoryImmutables);
     kycFactory.setBorrowerAllowance(MatrixBorrower, 10);
 
-    bytes32[] memory req = new bytes32[](1);
-    req[0] = AttrVerified;
-    bytes32[] memory forb = new bytes32[](1);
-    forb[0] = AttrUS;
-    provider = IKYCRoleProvider(kycFactory.deployRoleProvider('Non-US KYC', req, forb));
-    address[] memory providerImmutables = new address[](2);
-    providerImmutables[0] = address(registry);
-    providerImmutables[1] = address(kycFactory);
+    BankPolicy[] memory policies = new BankPolicy[](1);
+    policies[0] = BankPolicy(KYCFlags.BankCore, NonUSReq, NonUSForb);
+    provider = IKYCRoleProvider(kycFactory.deployRoleProvider('Non-US KYC', policies));
+    bytes32[] memory providerImmutables = new bytes32[](6);
+    providerImmutables[0] = bytes32(uint256(uint160(address(registry))));
+    providerImmutables[1] = bytes32(uint256(uint160(address(kycFactory))));
+    providerImmutables[2] = bytes32(uint256(KYCFlags.BankCore));
+    providerImmutables[3] = bytes32(NonUSReq);
+    providerImmutables[4] = bytes32(NonUSForb);
+    providerImmutables[5] = bytes32(0);
     KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(provider), providerArtifact, providerImmutables);
   }
 
@@ -143,7 +146,8 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
             hooksFactory: activeHooksFactory,
             market: cell.market,
             hookAdmin: MatrixBorrower,
-            verifiedAttr: AttrVerified,
+            verifiedBank: KYCFlags.BankCore,
+            verifiedMask: NonUSReq,
             ttl: ttls[j]
           })
         );

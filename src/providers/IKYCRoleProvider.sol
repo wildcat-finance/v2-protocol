@@ -3,15 +3,14 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // IKYCRoleProvider
-//  \ ^ /   Immutable, attribute-backed KYC role provider interface.
+//  \ ^ /   Immutable, bitmask-backed KYC role provider interface.
 //    V
 //
 //  CONFIGURATION
 //  registry()
 //  factory()
 //  name()
-//  requiredAttributes()
-//  forbiddenAttributes()
+//  policies()
 //
 //  POLICY
 //  meetsPolicy(...)
@@ -36,13 +35,13 @@ interface IKYCRoleProvider is IRoleProvider {
   /// @dev factory address can't be zero.
   error InvalidFactory();
 
-  /// @dev a policy needs at least one required attribute.
-  error EmptyRequiredAttributes();
+  /// @dev policy needs strictly ascending banks, non-empty disjoint masks, and at least one required bit.
+  error InvalidPolicy();
 
   // ░░▒▒▓▓██ [ CONFIGURATION ] ────────────────────────────────────────────────
 
   // ┌─ registry ─────
-  /// @notice return the attribute registry queried by this policy.
+  /// @notice return the flag registry queried by this policy.
   function registry() external view returns (IKYCRegistry);
 
   // ┌─ factory ─────
@@ -53,17 +52,13 @@ interface IKYCRoleProvider is IRoleProvider {
   /// @notice return the human-readable label for this policy.
   function name() external view returns (string memory);
 
-  // ┌─ requiredAttributes ─────
-  /// @notice return the attribute keys that must all be present and unexpired.
-  function requiredAttributes() external view returns (bytes32[] memory);
-
-  // ┌─ forbiddenAttributes ─────
-  /// @notice return the attribute keys that must all be absent, regardless of expiry.
-  function forbiddenAttributes() external view returns (bytes32[] memory);
+  // ┌─ policies ─────
+  /// @notice return every `(bank, requiredMask, forbiddenMask)` constraint enforced by this policy.
+  function policies() external view returns (BankPolicy[] memory);
 
   // ░░▒▒▓▓██ [ POLICY ] ───────────────────────────────────────────────────────
 
   // ┌─ meetsPolicy ─────
-  /// @notice evaluate whether `account` satisfies this policy's required and forbidden attributes.
+  /// @notice report whether `account` satisfies all bank masks in this policy.
   function meetsPolicy(address account) external view returns (bool);
 }

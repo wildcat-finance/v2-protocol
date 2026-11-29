@@ -3,7 +3,7 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // KYCRegistry
-//  \ ^ /   Lender registration and keeper-synced KYC attribute cache.
+//  \ ^ /   Lender registration and paged 256-bit KYC flag cache.
 //    V
 //
 //  SETUP
@@ -19,56 +19,68 @@ pragma solidity 0.8.25;
 //  register()
 //  pruneUnverifiedLenders(...)
 //
-//  ATTRIBUTES
-//  setAttribute(...)
-//  setAttributes(...)
-//  _setAttribute(...)
-//  removeAttribute(...)
-//  removeAttributes(...)
-//  _removeAttribute(...)
-//  updateAttributes(...)
+//  FLAGS AND EXPIRIES
+//  replaceBank(...)
+//  replaceBanks(...)
+//  updateBank(...)
+//  updateBanks(...)
+//  _updateBank(...)
+//  _writeBank(...)
+//  setBitExpiry(...)
+//  setBitExpiries(...)
+//  _setBitExpiry(...)
+//  syncFlags(...)
 //
 //  QUERIES
 //  isRegistered(...)
 //  getRegisteredLendersCount()
 //  getRegisteredLenders(...)
-//  getAttribute(...)
-//  hasAttribute(...)
-//  hasActiveAttribute(...)
-//  meetsAttributes(...)
-//  getLenderAttributeIds(...)
-//  getLenderAttributes(...)
+//  getFlags(...)
+//  getExpiringMask(...)
+//  getBitExpiry(...)
+//  getNonZeroBankCount(...)
+//  hasBit(...)
+//  hasActiveBit(...)
+//  meetsBank(...)
+//  meetsPolicies(...)
+//  _meetsBank(...)
 // ═════
 
 import { EnumerableSet } from 'openzeppelin/contracts/utils/structs/EnumerableSet.sol';
-import { SafeCastLib } from '../libraries/SafeCastLib.sol';
-import { IKYCRegistry, KYCAttribute, KYCAttributeInput, KYCAttributeRemoval } from './IKYCRegistry.sol';
+import { LibBit } from 'solady/utils/LibBit.sol';
+import {
+  BankPolicy,
+  BankReplacement,
+  BankUpdate,
+  BitExpiryInput,
+  IKYCRegistry
+} from './IKYCRegistry.sol';
 import { ManagedRoleProvider } from './ManagedRoleProvider.sol';
 
 // ┌─ KYCRegistry ──────────────────────────────────────────────────────────────
-/// @notice Wildcat-owned registry of enrolled lenders and their cached KYC attributes.
+/// @notice Wildcat-owned registry of enrolled lenders and paged 256-bit KYC flag banks.
 ///
-/// @dev makes no external calls; offchain keepers sync upstream KYC data here.
-///      `hasActiveAttribute` enforces `expiresAt` (`issuedAt` is presence metadata, not an
-///      activation gate), while `hasAttribute` ignores expiry so disqualifiers stay blocking
-///      until a keeper removes them.
+/// @dev makes no external calls; offchain keepers reconcile upstream KYC data here. every bit is
+///      active-high (`1` = present, `0` = absent). `_expiring` stays zero for non-expiring sources
+///      (like Soma) so no expiry writes run. `_expiries` is only read for expiring required bits;
+///      forbidden bits ignore expiry so restrictions stay blocking until a keeper clears them.
 contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   using EnumerableSet for EnumerableSet.AddressSet;
-  using EnumerableSet for EnumerableSet.Bytes32Set;
-  using SafeCastLib for uint256;
 
   mapping(address keeper => bool allowed) public override isKeeper;
 
   EnumerableSet.AddressSet internal _registeredLenders;
 
-  mapping(address account => EnumerableSet.Bytes32Set) internal _lenderAttributeIds;
-  mapping(address account => mapping(bytes32 attributeId => KYCAttribute)) internal _attributes;
+  mapping(address account => mapping(uint16 bank => uint256 flags)) internal _flags;
+  mapping(address account => mapping(uint16 bank => uint256 expiringMask)) internal _expiring;
+  mapping(address account => mapping(uint256 bitId => uint40 expiresAt)) internal _expiries;
+  mapping(address account => uint256 count) internal _nonZeroBankCount;
 
   // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
   // ┌─ constructor ─────
   /// @param administrator_ initial nonzero authority over keeper management and admin transfers.
-  /// @param initialKeepers initial nonzero keeper addresses authorized to sync attributes.
+  /// @param initialKeepers initial nonzero keeper addresses authorized to sync flags.
   constructor(address administrator_, address[] memory initialKeepers) ManagedRoleProvider(administrator_) {
     for (uint256 i; i < initialKeepers.length; ++i) {
       _setKeeper(initialKeepers[i], true);
@@ -90,7 +102,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ setKeeper ─────
-  /// @notice grant or revoke keeper authority over lender attribute writes.
+  /// @notice grant or revoke keeper authority over lender flag writes.
   function setKeeper(address keeper, bool allowed) external override onlyAdministrator {
     _setKeeper(keeper, allowed);
   }
@@ -105,107 +117,151 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   // ░░▒▒▓▓██ [ REGISTRATION ] ─────────────────────────────────────────────────
 
   // ┌─ register ─────
-  /// @notice opt `msg.sender` into Wildcat's keeper sync set with no attributes.
+  /// @notice opt `msg.sender` into Wildcat's keeper sync set with zero flags.
   ///
-  /// @dev reverts if `msg.sender` is already registered. only keepers can write attributes.
+  /// @dev reverts if `msg.sender` is already registered. only keepers can write flags.
   function register() external override {
     if (!_registeredLenders.add(msg.sender)) revert AlreadyRegistered();
     emit LenderRegistered(msg.sender);
   }
 
   // ┌─ pruneUnverifiedLenders ─────
-  /// @notice remove registered wallets that still hold zero attributes.
+  /// @notice remove registered wallets whose banks are all zero.
   ///
-  /// @dev cleans out empty registrations without touching verified wallets.
+  /// @dev cleans out empty registrations without touching wallets carrying flags in any bank.
   function pruneUnverifiedLenders(address[] calldata accounts) external override onlyKeeperOrAdministrator {
     for (uint256 i; i < accounts.length; ++i) {
       address account = accounts[i];
       if (!_registeredLenders.contains(account)) revert LenderNotRegistered();
-      if (_lenderAttributeIds[account].length() != 0) revert LenderHasAttributes();
+      if (_nonZeroBankCount[account] != 0) revert LenderHasFlags();
 
       _registeredLenders.remove(account);
       emit LenderRemoved(msg.sender, account);
     }
   }
 
-  // ░░▒▒▓▓██ [ ATTRIBUTES ] ───────────────────────────────────────────────────
+  // ░░▒▒▓▓██ [ FLAGS AND EXPIRIES ] ───────────────────────────────────────────
 
-  // ┌─ setAttribute ─────
-  /// @notice write or refresh one lender attribute, auto-registering the wallet if absent.
-  function setAttribute(KYCAttributeInput calldata input) external override onlyKeeper {
-    _setAttribute(input);
+  // ┌─ replaceBank ─────
+  /// @notice overwrite one lender's 256-bit bank atomically, auto-registering if nonzero.
+  function replaceBank(BankReplacement calldata input) external override onlyKeeper {
+    _writeBank(input.account, input.bank, input.flags, input.sourceId);
   }
 
-  // ┌─ setAttributes ─────
-  /// @notice write or refresh a batch of lender attributes atomically.
-  function setAttributes(KYCAttributeInput[] calldata inputs) external override onlyKeeper {
+  // ┌─ replaceBanks ─────
+  /// @notice overwrite a batch of lender register banks atomically.
+  function replaceBanks(BankReplacement[] calldata inputs) external override onlyKeeper {
     for (uint256 i; i < inputs.length; ++i) {
-      _setAttribute(inputs[i]);
+      BankReplacement calldata input = inputs[i];
+      _writeBank(input.account, input.bank, input.flags, input.sourceId);
     }
   }
 
-  // ┌─ _setAttribute ─────
-  function _setAttribute(KYCAttributeInput calldata input) internal {
+  // ┌─ updateBank ─────
+  /// @notice set and clear disjoint bitmasks on one lender's bank atomically.
+  function updateBank(BankUpdate calldata input) external override onlyKeeper {
+    _updateBank(input);
+  }
+
+  // ┌─ updateBanks ─────
+  /// @notice apply a batch of masked bank updates atomically.
+  function updateBanks(BankUpdate[] calldata inputs) external override onlyKeeper {
+    for (uint256 i; i < inputs.length; ++i) {
+      _updateBank(inputs[i]);
+    }
+  }
+
+  // ┌─ _updateBank ─────
+  function _updateBank(BankUpdate calldata input) internal {
+    if ((input.setMask & input.clearMask) != 0) revert OverlappingMasks();
+    uint256 nextFlags = (_flags[input.account][input.bank] | input.setMask) & ~input.clearMask;
+    _writeBank(input.account, input.bank, nextFlags, input.sourceId);
+  }
+
+  // ┌─ _writeBank ─────
+  function _writeBank(address account, uint16 bank, uint256 newFlags, uint8 sourceId) internal {
+    if (account == address(0)) revert InvalidAccount();
+
+    uint256 prevFlags = _flags[account][bank];
+    if (prevFlags != newFlags) {
+      if (prevFlags == 0) {
+        if (_registeredLenders.add(account)) emit LenderRegistered(account);
+        ++_nonZeroBankCount[account];
+      } else if (newFlags == 0) {
+        --_nonZeroBankCount[account];
+      }
+
+      _flags[account][bank] = newFlags;
+
+      // keep `_expiring` a strict subset of `_flags` so re-granting a cleared bit can't revive old expiries.
+      uint256 prevExpiring = _expiring[account][bank];
+      uint256 nextExpiring = prevExpiring & newFlags;
+      if (nextExpiring != prevExpiring) _expiring[account][bank] = nextExpiring;
+    }
+
+    emit BankUpdated(msg.sender, account, bank, prevFlags, newFlags, sourceId);
+  }
+
+  // ┌─ setBitExpiry ─────
+  /// @notice set or clear an inclusive `expiresAt` timestamp on one lender bit.
+  function setBitExpiry(BitExpiryInput calldata input) external override onlyKeeper {
+    _setBitExpiry(input);
+  }
+
+  // ┌─ setBitExpiries ─────
+  /// @notice set or clear a batch of per-bit expiries atomically.
+  function setBitExpiries(BitExpiryInput[] calldata inputs) external override onlyKeeper {
+    for (uint256 i; i < inputs.length; ++i) {
+      _setBitExpiry(inputs[i]);
+    }
+  }
+
+  // ┌─ _setBitExpiry ─────
+  function _setBitExpiry(BitExpiryInput calldata input) internal {
     if (input.account == address(0)) revert InvalidAccount();
-    if (input.attributeId == bytes32(0)) revert InvalidAttributeId();
 
-    // `issuedAt` doubles as the presence sentinel for both active and fail-closed checks.
-    if (input.issuedAt == 0 || (input.expiresAt != 0 && input.expiresAt < input.issuedAt)) {
-      revert InvalidTimestamps();
+    uint256 bitMask = uint256(1) << input.bit;
+    uint256 key = (uint256(input.bank) << 8) | uint256(input.bit);
+
+    if (input.expiresAt != 0) {
+      // keep `_expiring` a subset of `_flags` so expiry state can't sit on an unset bit.
+      if ((_flags[input.account][input.bank] & bitMask) == 0) revert BitNotSet();
+      _expiring[input.account][input.bank] |= bitMask;
+      _expiries[input.account][key] = input.expiresAt;
+    } else {
+      uint256 prevExpiring = _expiring[input.account][input.bank];
+      if ((prevExpiring & bitMask) != 0) {
+        _expiring[input.account][input.bank] = prevExpiring & ~bitMask;
+        delete _expiries[input.account][key];
+      }
     }
 
-    if (_registeredLenders.add(input.account)) {
-      emit LenderRegistered(input.account);
-    }
-
-    _lenderAttributeIds[input.account].add(input.attributeId);
-    _attributes[input.account][input.attributeId] = KYCAttribute({
-      issuedAt: input.issuedAt,
-      expiresAt: input.expiresAt,
-      updatedAt: block.timestamp.toUint40(),
-      sourceId: input.sourceId
-    });
-    emit AttributeSet(msg.sender, input.account, input.attributeId, input.issuedAt, input.expiresAt, input.sourceId);
+    emit BitExpiryUpdated(msg.sender, input.account, input.bank, input.bit, input.expiresAt);
   }
 
-  // ┌─ removeAttribute ─────
-  /// @notice delete one attribute from `account`. reverts if it isn't set.
-  function removeAttribute(address account, bytes32 attributeId) external override onlyKeeper {
-    _removeAttribute(account, attributeId);
-  }
-
-  // ┌─ removeAttributes ─────
-  /// @notice delete a batch of lender attributes atomically.
-  function removeAttributes(KYCAttributeRemoval[] calldata removals) external override onlyKeeper {
-    for (uint256 i; i < removals.length; ++i) {
-      _removeAttribute(removals[i].account, removals[i].attributeId);
-    }
-  }
-
-  // ┌─ _removeAttribute ─────
-  function _removeAttribute(address account, bytes32 attributeId) internal {
-    if (!_lenderAttributeIds[account].remove(attributeId)) revert AttributeNotFound();
-    delete _attributes[account][attributeId];
-    emit AttributeRemoved(msg.sender, account, attributeId);
-  }
-
-  // ┌─ updateAttributes ─────
-  /// @notice apply removals and writes atomically in one transaction.
+  // ┌─ syncFlags ─────
+  /// @notice apply bank replacements, masked bank updates, and per-bit expiries atomically.
   ///
-  /// @dev runs removals before sets so a replaced key ends up set.
-  function updateAttributes(
-    KYCAttributeInput[] calldata sets,
-    KYCAttributeRemoval[] calldata removals
+  /// @dev runs `replacements`, then `updates`, then `expiries`, so newly set bits can receive
+  ///      expiries in the same transaction without an unguarded block in between.
+  function syncFlags(
+    BankReplacement[] calldata replacements,
+    BankUpdate[] calldata updates,
+    BitExpiryInput[] calldata expiries
   )
     external
     override
     onlyKeeper
   {
-    for (uint256 i; i < removals.length; ++i) {
-      _removeAttribute(removals[i].account, removals[i].attributeId);
+    for (uint256 i; i < replacements.length; ++i) {
+      BankReplacement calldata r = replacements[i];
+      _writeBank(r.account, r.bank, r.flags, r.sourceId);
     }
-    for (uint256 i; i < sets.length; ++i) {
-      _setAttribute(sets[i]);
+    for (uint256 i; i < updates.length; ++i) {
+      _updateBank(updates[i]);
+    }
+    for (uint256 i; i < expiries.length; ++i) {
+      _setBitExpiry(expiries[i]);
     }
   }
 
@@ -234,66 +290,94 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
     }
   }
 
-  // ┌─ getAttribute ─────
-  function getAttribute(address account, bytes32 attributeId) external view override returns (KYCAttribute memory) {
-    return _attributes[account][attributeId];
+  // ┌─ getFlags ─────
+  function getFlags(address account, uint16 bank) external view override returns (uint256) {
+    return _flags[account][bank];
   }
 
-  // ┌─ hasAttribute ─────
-  /// @dev ignores `expiresAt` so negative checks fail closed until a keeper removes the key.
-  function hasAttribute(address account, bytes32 attributeId) external view override returns (bool) {
-    return _attributes[account][attributeId].issuedAt != 0;
+  // ┌─ getExpiringMask ─────
+  function getExpiringMask(address account, uint16 bank) external view override returns (uint256) {
+    return _expiring[account][bank];
   }
 
-  // ┌─ hasActiveAttribute ─────
-  /// @dev `issuedAt` is presence metadata only; `expiresAt` is the only time gate.
-  function hasActiveAttribute(address account, bytes32 attributeId) public view override returns (bool) {
-    KYCAttribute memory attr = _attributes[account][attributeId];
-    return attr.issuedAt != 0 && (attr.expiresAt == 0 || block.timestamp <= attr.expiresAt);
+  // ┌─ getBitExpiry ─────
+  /// @dev guards on `_expiring` so bits cleared via `_writeBank` never expose stale expiry slots.
+  function getBitExpiry(address account, uint16 bank, uint8 bit) external view override returns (uint40) {
+    if ((_expiring[account][bank] & (uint256(1) << bit)) == 0) return 0;
+    return _expiries[account][(uint256(bank) << 8) | uint256(bit)];
   }
 
-  // ┌─ meetsAttributes ─────
-  function meetsAttributes(
+  // ┌─ getNonZeroBankCount ─────
+  function getNonZeroBankCount(address account) external view override returns (uint256) {
+    return _nonZeroBankCount[account];
+  }
+
+  // ┌─ hasBit ─────
+  /// @dev ignores expiry so negative checks stay fail-closed until a keeper clears the bit.
+  function hasBit(address account, uint16 bank, uint8 bit) external view override returns (bool) {
+    return (_flags[account][bank] & (uint256(1) << bit)) != 0;
+  }
+
+  // ┌─ hasActiveBit ─────
+  function hasActiveBit(address account, uint16 bank, uint8 bit) external view override returns (bool) {
+    uint256 bitMask = uint256(1) << bit;
+    if ((_flags[account][bank] & bitMask) == 0) return false;
+    if ((_expiring[account][bank] & bitMask) == 0) return true;
+    return block.timestamp <= _expiries[account][(uint256(bank) << 8) | uint256(bit)];
+  }
+
+  // ┌─ meetsBank ─────
+  function meetsBank(
     address account,
-    bytes32[] calldata required,
-    bytes32[] calldata forbidden
+    uint16 bank,
+    uint256 requiredMask,
+    uint256 forbiddenMask
   )
     external
     view
     override
     returns (bool)
   {
-    mapping(bytes32 => KYCAttribute) storage attrs = _attributes[account];
+    return _meetsBank(account, bank, requiredMask, forbiddenMask);
+  }
 
-    for (uint256 i; i < required.length; ++i) {
-      KYCAttribute memory attr = attrs[required[i]];
-      if (attr.issuedAt == 0 || (attr.expiresAt != 0 && block.timestamp > attr.expiresAt)) return false;
+  // ┌─ meetsPolicies ─────
+  function meetsPolicies(address account, BankPolicy[] calldata policies) external view override returns (bool) {
+    for (uint256 i; i < policies.length; ++i) {
+      if (!_meetsBank(account, policies[i].bank, policies[i].requiredMask, policies[i].forbiddenMask)) {
+        return false;
+      }
     }
-
-    for (uint256 i; i < forbidden.length; ++i) {
-      if (attrs[forbidden[i]].issuedAt != 0) return false;
-    }
-
     return true;
   }
 
-  // ┌─ getLenderAttributeIds ─────
-  function getLenderAttributeIds(address account) external view override returns (bytes32[] memory) {
-    return _lenderAttributeIds[account].values();
-  }
-
-  // ┌─ getLenderAttributes ─────
-  function getLenderAttributes(address account)
-    external
+  // ┌─ _meetsBank ─────
+  function _meetsBank(
+    address account,
+    uint16 bank,
+    uint256 requiredMask,
+    uint256 forbiddenMask
+  )
+    internal
     view
-    override
-    returns (bytes32[] memory attributeIds, KYCAttribute[] memory records)
+    returns (bool)
   {
-    attributeIds = _lenderAttributeIds[account].values();
-    uint256 count = attributeIds.length;
-    records = new KYCAttribute[](count);
-    for (uint256 i; i < count; ++i) {
-      records[i] = _attributes[account][attributeIds[i]];
+    uint256 flags = _flags[account][bank];
+    if ((flags & requiredMask) != requiredMask) return false;
+    if ((flags & forbiddenMask) != 0) return false;
+    if (requiredMask == 0) return true;
+
+    // skip expiry reads when no required bit on this bank carries an `expiresAt`.
+    uint256 expiringRequired = _expiring[account][bank] & requiredMask;
+    if (expiringRequired == 0) return true;
+
+    mapping(uint256 => uint40) storage expiries = _expiries[account];
+    uint256 bankPrefix = uint256(bank) << 8;
+    while (expiringRequired != 0) {
+      uint256 bit = LibBit.ffs(expiringRequired);
+      if (block.timestamp > expiries[bankPrefix | bit]) return false;
+      expiringRequired &= expiringRequired - 1;
     }
+    return true;
   }
 }

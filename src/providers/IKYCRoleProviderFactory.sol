@@ -90,11 +90,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
 
   /// @notice emitted when the administrator deploys a canonical `KYCRoleProvider` policy.
   event RoleProviderDeployed(
-    address indexed provider,
-    bytes32 indexed policyHash,
-    string name,
-    bytes32[] requiredAttributes,
-    bytes32[] forbiddenAttributes
+    address indexed provider, bytes32 indexed policyHash, string name, BankPolicy[] policies
   );
 
   /// @notice emitted when a policy is enabled or disabled for new `createRoleProvider` attachments.
@@ -153,10 +149,10 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @dev borrower address can't be zero.
   error InvalidBorrower();
 
-  /// @dev policy needs nonzero sorted unique keys with no overlap between required and forbidden.
+  /// @dev policy needs strictly ascending banks, non-empty disjoint masks, and at least one required bit.
   error InvalidPolicy();
 
-  /// @dev a provider with identical required and forbidden attributes already exists.
+  /// @dev a provider with identical bank policies already exists.
   error PolicyAlreadyDeployed();
 
   /// @dev provider wasn't deployed by this factory.
@@ -217,7 +213,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function registry() external view returns (IKYCRegistry);
 
   // ┌─ slotReclamationEnabled ─────
-  /// @notice report whether closed markets can currently return slots to borrower allowances.
+  /// @notice report whether closed markets can return slots to borrower allowances.
   function slotReclamationEnabled() external view returns (bool);
 
   // ┌─ setHooksFactory ─────
@@ -237,14 +233,8 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   // ░░▒▒▓▓██ [ POLICY CATALOG ] ───────────────────────────────────────────────
 
   // ┌─ deployRoleProvider ─────
-  /// @notice deploy a canonical `KYCRoleProvider` for sorted, disjoint required and forbidden attributes.
-  function deployRoleProvider(
-    string calldata name,
-    bytes32[] calldata requiredAttributes,
-    bytes32[] calldata forbiddenAttributes
-  )
-    external
-    returns (address provider);
+  /// @notice deploy a canonical `KYCRoleProvider` for strictly ascending, disjoint bank policies.
+  function deployRoleProvider(string calldata name, BankPolicy[] calldata policies) external returns (address provider);
 
   // ┌─ setProviderAttachmentEnabled ─────
   /// @notice enable or disable an existing policy for new attachments via `createRoleProvider`.
@@ -298,7 +288,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
     external;
 
   // ┌─ reduceUnusedSlots ─────
-  /// @notice refund pre-allocated slots above the hooks instance's currently deployed market count.
+  /// @notice refund pre-allocated slots above the hooks instance's deployed market count.
   function reduceUnusedSlots(address hooksInstance, uint32 newApprovedMarketCount) external;
 
   // ┌─ migrateHooksBorrower ─────
@@ -327,15 +317,15 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function isApprovedHooksFactory(address hooksFactory) external view returns (bool);
 
   // ┌─ getApprovedHooksFactories ─────
-  /// @notice return all currently allowlisted `HooksFactory` addresses.
+  /// @notice return all allowlisted `HooksFactory` addresses.
   function getApprovedHooksFactories() external view returns (address[] memory);
 
   // ┌─ borrowerAllowance ─────
-  /// @notice return the current forward-looking market allowance configured for `borrower`.
+  /// @notice return `borrower`'s forward-looking market allowance.
   function borrowerAllowance(address borrower) external view returns (uint32);
 
   // ┌─ usedSlots ─────
-  /// @notice return unreclaimed market slots currently reserved across all hooks for `borrower`.
+  /// @notice return unreclaimed market slots reserved across all hooks for `borrower`.
   function usedSlots(address borrower) external view returns (uint32);
 
   // ┌─ getHooksAuthorization ─────
@@ -343,7 +333,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function getHooksAuthorization(address hooksInstance) external view returns (HooksAuthorization memory);
 
   // ┌─ getBorrowerAuthorizedHooksCount ─────
-  /// @notice count hooks instances currently authorized for `borrower`.
+  /// @notice count hooks instances authorized for `borrower`.
   function getBorrowerAuthorizedHooksCount(address borrower) external view returns (uint256);
 
   // ┌─ getBorrowerAuthorizedHooks ─────

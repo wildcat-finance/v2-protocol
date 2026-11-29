@@ -6,17 +6,23 @@ pragma solidity 0.8.25;
 //  \ ^ /   Shared KYC policies, entitlement gating, and OR-composition on hooks.
 //    V
 //
+//  MOCKS
+//  MockHooksFactoryForHooksTest.registerHooks(...)
+//  MockHooksFactoryForHooksTest.addMarket(...)
+//  MockHooksFactoryForHooksTest.getMarketsForHooksInstanceCount(...)
+//  MockHooksFactoryForHooksTest.getMarketsForHooksInstance(...)
+//
 //  HOOK FIXTURE
 //  setUp()
 //  _createHooks(...)
 //  _attachViaFactory(...)
 //  _deposit(...)
-//  _setAttr(...)
+//  _setFlags(...)
 //
 //  HOOK ACCESS
 //  test_unapprovedHooks_FailsClosedUntilAuthorized()
 //  test_sharedPolicies_OrCompositionZeroExtraSlots()
-//  test_removeAttribute_EachHookKeepsItsOwnCache()
+//  test_restrictionFlag_EachHookKeepsItsOwnCache()
 //  test_extraUnapprovedMarket_FreezesFreshCredentials()
 //  test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze()
 // ═════
@@ -27,13 +33,14 @@ import { IHooks } from 'src/access/IHooks.sol';
 import { IRoleProvider } from 'src/access/IRoleProvider.sol';
 import { DeployMarketInputs } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
-import { IKYCRegistry, KYCAttributeInput } from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, BankReplacement, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import {
   ClosedMarketClaim,
   IKYCRoleProviderFactory,
   KYCRoleProviderAttachInputs
 } from 'src/providers/IKYCRoleProviderFactory.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
+import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { EmptyHooksConfig, Bit_Enabled_Deposit } from 'src/types/HooksConfig.sol';
 import { LenderStatus } from 'src/types/LenderStatus.sol';
 import { KYCMarketLifecycle } from 'test/providers/KYCMarketLifecycle.sol';
@@ -43,19 +50,23 @@ contract MockHooksFactoryForHooksTest {
   mapping(address => bool) public isHooksInstance;
   mapping(address => address[]) internal _markets;
 
+  // ┌─ registerHooks ─────
   function registerHooks(address hooks, address initialMarket) external {
     isHooksInstance[hooks] = true;
     if (initialMarket != address(0)) _markets[hooks].push(initialMarket);
   }
 
+  // ┌─ addMarket ─────
   function addMarket(address hooks, address market) external {
     _markets[hooks].push(market);
   }
 
+  // ┌─ getMarketsForHooksInstanceCount ─────
   function getMarketsForHooksInstanceCount(address hooks) external view returns (uint256) {
     return _markets[hooks].length;
   }
 
+  // ┌─ getMarketsForHooksInstance ─────
   function getMarketsForHooksInstance(
     address hooks,
     uint256 start,
@@ -91,9 +102,9 @@ contract KYCRoleProviderHooksTest is Test {
   address internal constant OpenMarket = address(0xC01);
   address internal constant FixedMarket = address(0xC02);
 
-  bytes32 internal constant AttrVerified = bytes32(uint256(1));
-  bytes32 internal constant AttrAccredited = bytes32(uint256(2));
-  bytes32 internal constant AttrUS = bytes32(uint256(3));
+  uint256 internal constant NonUSReq = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS;
+  uint256 internal constant NonUSForb = KYCFlags.MaskAllRestrictions | KYCFlags.MaskCountryUS;
+  uint256 internal constant USAccReq = KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS;
 
   IKYCRegistry internal registry;
   IKYCRoleProviderFactory internal factory;
@@ -116,7 +127,10 @@ contract KYCRoleProviderHooksTest is Test {
     address[] memory factories = new address[](1);
     factories[0] = address(hooksFactory);
 
-    // v2.5 runs deploy canonical IR-built artifacts and verify their runtime code hashes.
+    BankPolicy[] memory nonUSPolicy = new BankPolicy[](1);
+    nonUSPolicy[0] = BankPolicy(KYCFlags.BankCore, NonUSReq, NonUSForb);
+
+    // v2.5 runs deploy canonical IR-built artifacts and verify their runtime bytecode.
     string memory registryArtifact = vm.envOr('KYC_V25_TEST_REGISTRY_ARTIFACT', string(''));
     testingV25 = bytes(registryArtifact).length != 0;
     if (testingV25) {
@@ -124,22 +138,22 @@ contract KYCRoleProviderHooksTest is Test {
       string memory providerArtifact = vm.envString('KYC_V25_TEST_PROVIDER_ARTIFACT');
 
       registry = IKYCRegistry(deployCode(registryArtifact, abi.encode(address(this), keepers)));
-      KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(registry), registryArtifact, new address[](0));
+      KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(registry), registryArtifact, new bytes32[](0));
 
       factory =
         IKYCRoleProviderFactory(deployCode(factoryArtifact, abi.encode(address(this), address(registry), factories)));
-      address[] memory factoryImmutables = new address[](1);
-      factoryImmutables[0] = address(registry);
+      bytes32[] memory factoryImmutables = new bytes32[](1);
+      factoryImmutables[0] = bytes32(uint256(uint160(address(registry))));
       KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(factory), factoryArtifact, factoryImmutables);
 
-      bytes32[] memory nonUSReq = new bytes32[](1);
-      nonUSReq[0] = AttrVerified;
-      bytes32[] memory nonUSForb = new bytes32[](1);
-      nonUSForb[0] = AttrUS;
-      nonUSProvider = IKYCRoleProvider(factory.deployRoleProvider('Non-US', nonUSReq, nonUSForb));
-      address[] memory providerImmutables = new address[](2);
-      providerImmutables[0] = address(registry);
-      providerImmutables[1] = address(factory);
+      nonUSProvider = IKYCRoleProvider(factory.deployRoleProvider('Non-US', nonUSPolicy));
+      bytes32[] memory providerImmutables = new bytes32[](6);
+      providerImmutables[0] = bytes32(uint256(uint160(address(registry))));
+      providerImmutables[1] = bytes32(uint256(uint160(address(factory))));
+      providerImmutables[2] = bytes32(uint256(KYCFlags.BankCore));
+      providerImmutables[3] = bytes32(NonUSReq);
+      providerImmutables[4] = bytes32(NonUSForb);
+      providerImmutables[5] = bytes32(0);
       KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(nonUSProvider), providerArtifact, providerImmutables);
     } else {
       registry = IKYCRegistry(
@@ -151,19 +165,12 @@ contract KYCRoleProviderHooksTest is Test {
           abi.encode(address(this), address(registry), factories)
         )
       );
-
-      bytes32[] memory nonUSReq = new bytes32[](1);
-      nonUSReq[0] = AttrVerified;
-      bytes32[] memory nonUSForb = new bytes32[](1);
-      nonUSForb[0] = AttrUS;
-      nonUSProvider = IKYCRoleProvider(factory.deployRoleProvider('Non-US', nonUSReq, nonUSForb));
+      nonUSProvider = IKYCRoleProvider(factory.deployRoleProvider('Non-US', nonUSPolicy));
     }
 
-    bytes32[] memory usAccReq = new bytes32[](3);
-    usAccReq[0] = AttrVerified;
-    usAccReq[1] = AttrAccredited;
-    usAccReq[2] = AttrUS;
-    usAccreditedProvider = IKYCRoleProvider(factory.deployRoleProvider('US Accredited', usAccReq, new bytes32[](0)));
+    BankPolicy[] memory usAccPolicy = new BankPolicy[](1);
+    usAccPolicy[0] = BankPolicy(KYCFlags.BankCore, USAccReq, KYCFlags.MaskAllRestrictions);
+    usAccreditedProvider = IKYCRoleProvider(factory.deployRoleProvider('US Accredited', usAccPolicy));
 
     factory.setBorrowerAllowance(OpenBorrower, 2);
     factory.setBorrowerAllowance(FixedBorrower, 2);
@@ -224,16 +231,16 @@ contract KYCRoleProviderHooksTest is Test {
     hooks.onDeposit(lender, 1, state, data);
   }
 
-  // ┌─ _setAttr ─────
-  function _setAttr(address lender, bytes32 attrId) internal {
-    registry.setAttribute(KYCAttributeInput(lender, attrId, Start, 0, 2));
+  // ┌─ _setFlags ─────
+  function _setFlags(address lender, uint256 flags) internal {
+    registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, flags, KYCFlags.SourceSoma));
   }
 
   // ░░▒▒▓▓██ [ HOOK ACCESS ] ──────────────────────────────────────────────────
 
   // ┌─ test_unapprovedHooks_FailsClosedUntilAuthorized ─────
   function test_unapprovedHooks_FailsClosedUntilAuthorized() external {
-    _setAttr(NonUSLender, AttrVerified);
+    _setFlags(NonUSLender, NonUSReq);
 
     // borrower attaches shared provider directly without authorizing hooks -> still blocked.
     vm.prank(OpenBorrower);
@@ -252,12 +259,9 @@ contract KYCRoleProviderHooksTest is Test {
 
   // ┌─ test_sharedPolicies_OrCompositionZeroExtraSlots ─────
   function test_sharedPolicies_OrCompositionZeroExtraSlots() external {
-    _setAttr(NonUSLender, AttrVerified);
-    _setAttr(USAccreditedLender, AttrVerified);
-    _setAttr(USAccreditedLender, AttrUS);
-    _setAttr(USAccreditedLender, AttrAccredited);
-    _setAttr(USRetailLender, AttrVerified);
-    _setAttr(USRetailLender, AttrUS);
+    _setFlags(NonUSLender, NonUSReq | KYCFlags.MaskSourceSoma);
+    _setFlags(USAccreditedLender, USAccReq | KYCFlags.MaskSourceSoma);
+    _setFlags(USRetailLender, KYCFlags.MaskVerified | KYCFlags.MaskRetail | KYCFlags.MaskCountryUS);
 
     // attach both Reg S (Non-US) and Reg D (US Accredited) to one hooks instance -> 1 slot total.
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
@@ -285,17 +289,17 @@ contract KYCRoleProviderHooksTest is Test {
     assertEq(status.lastApprovalTimestamp, Start);
   }
 
-  // ┌─ test_removeAttribute_EachHookKeepsItsOwnCache ─────
-  function test_removeAttribute_EachHookKeepsItsOwnCache() external {
+  // ┌─ test_restrictionFlag_EachHookKeepsItsOwnCache ─────
+  function test_restrictionFlag_EachHookKeepsItsOwnCache() external {
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
     _attachViaFactory(fixedHooks, FixedBorrower, address(nonUSProvider), 1 days, 1);
-    _setAttr(NonUSLender, AttrVerified);
+    _setFlags(NonUSLender, NonUSReq);
 
     _deposit(openHooks, OpenMarket, NonUSLender, '');
     _deposit(fixedHooks, FixedMarket, NonUSLender, '');
 
-    // adding forbidden US flag revokes Non-US eligibility immediately.
-    _setAttr(NonUSLender, AttrUS);
+    // setting Soma's Paused restriction revokes eligibility even though permission bits remain set.
+    _setFlags(NonUSLender, NonUSReq | KYCFlags.MaskPaused);
     assertFalse(nonUSProvider.meetsPolicy(NonUSLender));
 
     // at zero TTL, legacy hooks reuse same-timestamp cache; v2.5 checks the provider again.
@@ -316,7 +320,7 @@ contract KYCRoleProviderHooksTest is Test {
 
   // ┌─ test_extraUnapprovedMarket_FreezesFreshCredentials ─────
   function test_extraUnapprovedMarket_FreezesFreshCredentials() external {
-    _setAttr(NonUSLender, AttrVerified);
+    _setFlags(NonUSLender, NonUSReq);
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
 
@@ -335,8 +339,8 @@ contract KYCRoleProviderHooksTest is Test {
 
   // ┌─ test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze ─────
   function test_extraUnapprovedMarket_PositiveTTLCacheOutlivesFreeze() external {
-    _setAttr(NonUSLender, AttrVerified);
-    _setAttr(SecondNonUSLender, AttrVerified);
+    _setFlags(NonUSLender, NonUSReq);
+    _setFlags(SecondNonUSLender, NonUSReq);
 
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 1 days, 1);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
