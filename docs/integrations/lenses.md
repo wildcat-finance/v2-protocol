@@ -120,7 +120,8 @@ cutoffs, observed funding and automatic closure.
 
 - `maximumDeposit`, `borrowableAssets`, and `totalDebts` come directly from the
   market's current getters. This includes the repayment-date gates and all
-  lender and protocol-fee liabilities.
+  lender and protocol-fee liabilities. A v2.5 market reports zero deposit
+  capacity when the remaining room under its supply cap can't mint one scaled share.
 - `recoverableUnderlying` is assets above `totalDebts` when accrued state is
   closed, and zero otherwise. It matches the accounting amount available to
   the borrower's underlying-asset `rescueTokens` call; paid but uncollected
