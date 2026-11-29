@@ -17,6 +17,7 @@ pragma solidity 0.8.25;
 
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { BaseAccessControls } from 'src/access/BaseAccessControls.sol';
+import { IHooks } from 'src/access/IHooks.sol';
 import {
   CreateProviderInputs,
   ExistingProviderInputs,
@@ -30,7 +31,12 @@ import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 import { KYCRoleProvider } from 'src/providers/KYCRoleProvider.sol';
 import { KYCRoleProviderFactory } from 'src/providers/KYCRoleProviderFactory.sol';
-import { Bit_Enabled_Deposit, Bit_Enabled_Transfer, EmptyHooksConfig } from 'src/types/HooksConfig.sol';
+import {
+  Bit_Enabled_Deposit,
+  Bit_Enabled_QueueWithdrawal,
+  Bit_Enabled_Transfer,
+  EmptyHooksConfig
+} from 'src/types/HooksConfig.sol';
 import { Test, MarketInputParameters } from 'test/shared/Test.sol';
 import { KYCLifecycleContext, KYCMarketLifecycle } from './KYCMarketLifecycle.sol';
 
@@ -71,17 +77,18 @@ contract KYCRoleProviderMarketsTest is Test {
     inputs.hooksTemplate = hooksTemplate;
     deployHooksInstance(inputs, false);
     address hooks1 = inputs.hooksConfig.hooksAddress();
+    inputs.hooksConfig = inputs.hooksConfig.setFlag(Bit_Enabled_Transfer).setFlag(Bit_Enabled_QueueWithdrawal);
     deployMarket(inputs);
     WildcatMarket market1 = market;
 
-    KYCRoleProviderAttachInputs memory attach1 = KYCRoleProviderAttachInputs({
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
       hooksFactory: address(hooksFactory),
       provider: address(provider),
       targetApprovedMarketCount: 1,
       closedMarketsToReclaim: new ClosedMarketClaim[](0)
     });
     vm.prank(borrower);
-    BaseAccessControls(hooks1).createRoleProvider(address(kycFactory), 0, abi.encode(attach1));
+    BaseAccessControls(hooks1).createRoleProvider(address(kycFactory), 0, abi.encode(attach));
     assertEq(kycFactory.usedSlots(borrower), 1);
 
     vm.startPrank(lender);
@@ -104,28 +111,24 @@ contract KYCRoleProviderMarketsTest is Test {
     deployHooksInstance(inputs2, false);
     address hooks2 = inputs2.hooksConfig.hooksAddress();
     deployMarket(inputs2);
-    WildcatMarket market2 = market;
-
-    ClosedMarketClaim[] memory claims = new ClosedMarketClaim[](1);
-    claims[0] = ClosedMarketClaim({ hooksInstance: hooks1, marketIndex: 0 });
-    KYCRoleProviderAttachInputs memory attach2 = KYCRoleProviderAttachInputs({
-      hooksFactory: address(hooksFactory),
-      provider: address(provider),
-      targetApprovedMarketCount: 1,
-      closedMarketsToReclaim: claims
-    });
+    attach.closedMarketsToReclaim = new ClosedMarketClaim[](1);
+    attach.closedMarketsToReclaim[0] = ClosedMarketClaim({ hooksInstance: hooks1, marketIndex: 0 });
     vm.prank(borrower);
-    BaseAccessControls(hooks2).createRoleProvider(address(kycFactory), 0, abi.encode(attach2));
+    BaseAccessControls(hooks2).createRoleProvider(address(kycFactory), 0, abi.encode(attach));
 
     assertEq(kycFactory.usedSlots(borrower), 1);
     assertTrue(kycFactory.closedMarketReclaimed(address(market1)));
     assertTrue(kycFactory.isHooksAuthorized(hooks2));
 
     vm.startPrank(lender);
-    asset.approve(address(market2), 1e18);
-    market2.deposit(1e18);
+    asset.approve(address(market), 1e18);
+    market.deposit(1e18);
     vm.stopPrank();
-    assertEq(market2.scaledBalanceOf(lender), 1e18);
+    assertEq(market.scaledBalanceOf(lender), 1e18);
+
+    kycFactory.setBorrowerAllowance(borrower, 2);
+    vm.expectCall(hooks1, abi.encodeWithSelector(IHooks.onQueueWithdrawal.selector), 1);
+    KYCMarketLifecycle.checkClosedMarketTransfers(vm, market1, kycFactory);
   }
 
   // ┌─ test_deployMarketAndHooks_AndPreAllocationFlows ─────

@@ -12,6 +12,7 @@ pragma solidity 0.8.25;
 //
 //  WITHDRAWAL
 //  claimAfterRemoval(...)
+//  checkClosedMarketTransfers(...)
 //
 //  ARTIFACTS
 //  assertRuntimeMatchesArtifact(...)
@@ -28,6 +29,7 @@ import { BankReplacement, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
 import {
   ClosedMarketClaim,
+  HooksAuthorization,
   IKYCRoleProviderFactory,
   KYCRoleProviderAttachInputs
 } from 'src/providers/IKYCRoleProviderFactory.sol';
@@ -149,6 +151,37 @@ library KYCMarketLifecycle {
     vm.warp(uint256(expiry) + 1);
     vm.assertEq(market.executeWithdrawal(Recipient, expiry), 2e18, 'withdrawal paid');
     vm.assertEq(asset.balanceOf(Recipient) - balanceBefore, 2e18, 'underlying received');
+  }
+
+  // ┌─ checkClosedMarketTransfers ─────
+  /// @dev the fixture holds lender shares on a closed market whose only slot has been reclaimed.
+  function checkClosedMarketTransfers(Vm vm, WildcatMarket market, IKYCRoleProviderFactory factory) internal {
+    address hooks = market.hooks().hooksAddress();
+    vm.assertFalse(factory.isHooksAuthorized(hooks), 'fully reclaimed');
+    // legacy hooks accept a zero-TTL credential through its issuance timestamp.
+    vm.warp(vm.getBlockTimestamp() + 1);
+    vm.assertTrue(BaseAccessControls(hooks).isKnownLenderOnMarket(Lender, address(market)), 'known lender');
+    vm.assertEq(BaseAccessControls(hooks).getLenderStatus(Lender).lastProvider, address(0), 'no current credential');
+    factory.registry().replaceBank(
+      BankReplacement(
+        Recipient, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma
+      )
+    );
+    vm.prank(Lender);
+    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    market.transfer(Recipient, 1e17);
+
+    vm.prank(Lender);
+    uint32 expiry = market.queueWithdrawal(1e17);
+    vm.warp(uint256(expiry) + 1);
+    vm.assertGt(market.executeWithdrawal(Lender, expiry), 0, 'known lender collects');
+
+    HooksAuthorization memory auth = factory.getHooksAuthorization(hooks);
+    vm.prank(auth.borrower);
+    factory.authorizeHooks(auth.hooksFactory, hooks, auth.approvedMarketCount + 1);
+    vm.prank(Lender);
+    market.transfer(Recipient, 1e17);
+    vm.assertTrue(BaseAccessControls(hooks).isKnownLenderOnMarket(Recipient, address(market)), 'recipient admitted');
   }
 
   // ░░▒▒▓▓██ [ ARTIFACTS ] ────────────────────────────────────────────────────
