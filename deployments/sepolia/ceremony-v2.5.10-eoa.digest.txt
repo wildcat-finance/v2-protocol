@@ -1,2 +1,2 @@
-Ceremony digest: 0x80f3ce0995f01168f7b8cfaaa950c3a687574455e314dc5426e3d7b18652b160
-Call-time fingerprint: 80F3-CE09-95F0
+Ceremony digest: 0x425760b995b89cd032bd7b7183b5de7130ea8f9238641dab003ba136832eea48
+Call-time fingerprint: 4257-60B9-95B8

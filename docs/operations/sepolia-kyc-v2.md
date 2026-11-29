@@ -11,9 +11,9 @@ must first enable its originating hooks factory with `setHooksFactory(factory, t
 
 ## Activate a demo market
 
-Use a deposit-gated hooks instance with one market, a fresh lender wallet and
-a keeper authorized to write its flags. Use a hooks instance where the demo
-policy is the lender's only route to deposit access.
+Use a deposit-gated hooks instance whose only deployed market is open. Use a
+fresh lender wallet and a keeper authorized to write its flags. The demo
+policy must be the lender's only route to deposit access.
 
 1. The registry administrator checks `registry.isKeeper(keeper)`. If it returns
    false, call `setKeeper(keeper, true)`.
@@ -31,13 +31,12 @@ policy is the lender's only route to deposit access.
    `RoleProviderDeployed`. Otherwise, use the returned address. Confirm
    `isProviderAttachmentEnabled(provider)` before attaching it.
 3. Confirm `hooksFactory.isHooksInstance(hooks)` and read `hooks.borrower()`.
-   For this one-market demo, a fresh hooks authorization uses one borrower slot.
-   Read `getHooksAuthorization(hooks)`, `usedSlots(borrower)` and
-   `borrowerAllowance(borrower)`. If a new slot would exceed the allowance, the
-   factory administrator sets the total allowance to `usedSlots(borrower) + 1`.
-   Set `TARGET_MARKET_COUNT` to `1` for fresh hooks. For already authorized
-   hooks, keep their existing `approvedMarketCount`. Attaching another policy
-   at that count uses no additional slots.
+   Read `getHooksAuthorization(hooks)` and `isHooksAuthorized(hooks)`.
+   For this one-market demo, set `TARGET_MARKET_COUNT` to the recorded
+   `approvedMarketCount` if issuance is active, or to `1` for fresh hooks.
+   If that extra slot would exceed
+   `borrowerAllowance(borrower)`, the factory administrator raises the total
+   allowance to `usedSlots(borrower) + 1`.
 4. If `hooks.getRoleProvider(provider)` returns zero, the hooks administrator
    calls `hooks.createRoleProvider(kycFactory, 0, data)`. The zero TTL rechecks
    the policy on each gated deposit on v2.5. Encode `data` with the factory
@@ -48,6 +47,11 @@ policy is the lender's only route to deposit access.
      "($HOOKS_FACTORY,$POLICY_PROVIDER,$TARGET_MARKET_COUNT,[])"
    ```
 
+   If the provider is already attached and issuance is inactive, the hooks
+   borrower or factory administrator calls
+   `authorizeHooks(hooksFactory, hooks, TARGET_MARKET_COUNT)` to reserve the slot.
+   Confirm `isHooksAuthorized(hooks)` before testing deposits.
+
 5. Fund the demo lender with the market asset and approve the market. With an
    empty bank, `meetsPolicy(lender)` returns false and the deposit reverts.
    The keeper calls `replaceBank((lender, 0, 36893488151714070528, 1))`.
@@ -56,5 +60,8 @@ policy is the lender's only route to deposit access.
 
 For hooks shared by multiple markets, the target must cover both
 `getMarketsForHooksInstanceCount(hooks)` and the existing `approvedMarketCount`.
+If all slots were reclaimed, the target must also exceed `reclaimedMarketCount`
+to resume issuance. This can authorize a fresh recipient for a transfer of
+closed-market shares. Deposits require an open market.
 Check the borrower's available slots before increasing the target.
 [KYC role provider](../integrations/kyc-role-provider.md)

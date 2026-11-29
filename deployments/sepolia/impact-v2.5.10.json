@@ -2,7 +2,7 @@
   "schemaVersion": "1.1.0",
   "release": "v2.5.10",
   "protocolVersion": "2.5.10",
-  "contractSourceCommit": "e6b1e5507cdfed741e0ba737dd97a7f110ab3e22",
+  "contractSourceCommit": "02955b151f19f2b6487b90e720f81cabd6e8adca",
   "status": "prepared-not-deployed",
   "reused": {
     "v1WrapperFactory": "0x0566Fe57682164af689f1440cb3BCEedEe3bf843",

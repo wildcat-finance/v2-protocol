@@ -16,8 +16,8 @@ verification and inventory finalization. The executor for both packets is
 
 | Wallet packet | Chain ID | Cards | Fingerprint |
 | --- | ---: | ---: | --- |
-| Anvil fork | 31337 | 28 | `811C-BD5D-136C` |
-| Sepolia | 11155111 | 28 | `80F3-CE09-95F0` |
+| Anvil fork | 31337 | 28 | `3F4D-BF31-8E6E` |
+| Sepolia | 11155111 | 28 | `4257-60B9-95B8` |
 
 The Sepolia digest is recorded alongside the packet.
 [Live packet](../../deployments/sepolia/ceremony-v2.5.10-eoa.json) · [Digest](../../deployments/sepolia/ceremony-v2.5.10-eoa.digest.txt)
@@ -25,11 +25,15 @@ The Sepolia digest is recorded alongside the packet.
 ## Deployment scope
 
 The baseline is the finalized v2.5.9 inventory and receipts. The v2.5.10
-contracts are built from `e6b1e5507cdfed741e0ba737dd97a7f110ab3e22` with the
+contracts are built from `02955b151f19f2b6487b90e720f81cabd6e8adca` with the
 `deploy` profile. The plan keeps the existing ArchController, authority helper,
 sanctions sentinel, borrower identity registry, access-list provider factory
 and legacy wrapper fallback.
 [v2.5.9 handoff](../../deployments/sepolia/handoff-v2.5.9.json) · [Receipts](../../deployments/sepolia/receipts-v2.5.9.json) · [Release config](../../deployments/sepolia/v2.5.10.json)
+
+The new factory generation includes both Guardian remediation rounds deployed
+in v2.5.9 and the GA-13 through GA-23 changes in v2.5.10.
+[Release changes](../releases/README.md)
 
 The first 16 cards deploy the wrapper factory, four bytecode stores for the two
 market implementations, both hooks factories, three hook template stores, the

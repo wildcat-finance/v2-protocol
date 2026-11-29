@@ -7,6 +7,33 @@ in [`deployments/`](../../deployments/).
 Generated [contract inventories](./inventory/README.md) pin each first-party
 source unit and ABI-bearing declaration to a release commit.
 
+## v2.5.10
+
+v2.5.10 carries forward the v2.5.9 remediation rounds and adds GA-13 through
+GA-23. GA-16 documents how to commit automatic closure after a direct asset
+transfer. The Sepolia activation deploys both hooks factories with new market
+bytecode and registers three hook templates on each. It also deploys the
+wrapper factory and lenses. Existing markets use their original contracts.
+[Sepolia activation](../operations/sepolia-v2.5.10.md)
+
+- For a borrower handover, use `acceptBorrowerTransferWithLimits(uint16,uint256,uint256)`
+  to bound the APR in basis points, net debt and total debt at acceptance.
+  The two debt limits use underlying asset units. Exceeding any limit reverts
+  with `BorrowerTransferLimitsExceeded()`. [Borrower identity](../protocol/borrower-identity.md)
+- New fixed-term markets support maturities up to 730 days from creation.
+  [Fixed-term hooks](../integrations/fixed-term-hooks.md)
+- KYC v2 uses `KYCRegistry` and `KYCRoleProviderFactory`. Each policy has its
+  own provider address. A hooks instance needs an unreclaimed slot to receive
+  fresh KYC credentials. [KYC policy integration](../integrations/kyc-role-provider.md)
+
+## v2.5.9
+
+The deployed v2.5.9 contracts include GA-1, GA-2, GA-3 and GA-5 from the
+first remediation round. The second round added GA-7, GA-8, GA-10 and GA-11
+for closed-market hook setters, the market lifecycle ABI, transfer recipient
+readiness and revolving principal at closure. The shared KYC provider in this
+handoff is the v1 pilot. [v2.5.9 deployment evidence](../operations/sepolia-v2.5.9.md#live-ceremony-evidence)
+
 ## v2.5.8
 
 The initial v2.5.8 release port extends [nuke protection](../integrations/nuke-protection.md)

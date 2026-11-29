@@ -4,7 +4,7 @@
   "protocolVersion": "2.5.10",
   "network": "sepolia",
   "chainId": 11155111,
-  "contractSourceCommit": "e6b1e5507cdfed741e0ba737dd97a7f110ab3e22",
+  "contractSourceCommit": "02955b151f19f2b6487b90e720f81cabd6e8adca",
   "inventoryBaselineCommit": "962a08d0c1f7071fc65b0427d9ed4a30a73c2a07",
   "expectedExecutor": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
   "authorityPolicy": "fixed",
