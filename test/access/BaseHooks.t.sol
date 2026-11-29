@@ -32,6 +32,7 @@ pragma solidity 0.8.25;
 //  test_lenderActionsAndTransferViews_RejectUnregisteredMarkets()
 //  test_onDeposit_FloorsMinimumAndChecksLocalBlockFirst()
 //  test_onDeposit_ResolvesOptionalOrRequiredCredentialsAndRecordsEntry(...)
+//  test_reattachedPushProviderRequiresNewGrant()
 //  test_onTransfer_DisabledWinsOverKnownAndWrapperExemptions()
 //  test_onTransfer_ResolvesCredentialsAndPreservesKnownRecipientExemption(...)
 //  test_transferRecipientView_UsesPullCredentialsWithoutCachingThem()
@@ -532,6 +533,47 @@ contract BaseHooksTest is HookTemplateFixture {
       vm.prank(MarketA);
       vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
       target.onDeposit(Lender, 1, state, '');
+    }
+  }
+
+  // ┌─ test_reattachedPushProviderRequiresNewGrant ─────
+  function test_reattachedPushProviderRequiresNewGrant() external {
+    MarketState memory state;
+    state.scaleFactor = uint112(RAY);
+    HooksConfig gated = EmptyHooksConfig.setFlag(Bit_Enabled_Deposit).setFlag(Bit_Enabled_Transfer);
+    uint32 timestamp = uint32(block.timestamp);
+    for (uint256 i; i < hooks.length; i++) {
+      BaseHooks target = hooks[i];
+      _createMarket(target, MarketA, gated, _termData(HookKind(i)));
+      _createMarket(target, MarketB, gated, _termData(HookKind(i)));
+      target.addRoleProvider(address(provider1), 1 days);
+      vm.prank(address(provider1));
+      target.grantRole(Lender, timestamp);
+      vm.prank(MarketA);
+      target.onDeposit(Lender, 1, state, '');
+
+      target.removeRoleProvider(address(provider1));
+      vm.prank(MarketA);
+      vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+      target.onDeposit(Lender, 1, state, '');
+      target.addRoleProvider(address(provider1), 2 days);
+      assertEq(target.getPreviousLenderStatus(Lender).lastApprovalTimestamp, timestamp, 'stored grant');
+      assertFalse(target.getLenderStatus(Lender).hasCredential(), 'voided grant');
+      assertTrue(target.isMarketTransferRecipientAllowed(MarketA, Lender), 'known recipient');
+      assertFalse(target.isMarketTransferRecipientAllowed(MarketB, Lender), 'unknown recipient');
+      vm.prank(MarketA);
+      vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+      target.onDeposit(Lender, 1, state, '');
+      vm.prank(MarketB);
+      vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+      target.onTransfer(SecondLender, SecondLender, Lender, 1, state, '');
+
+      vm.prank(address(provider1));
+      target.grantRole(Lender, timestamp);
+      target.addRoleProvider(address(provider1), 3 days);
+      vm.prank(MarketB);
+      target.onTransfer(SecondLender, SecondLender, Lender, 1, state, '');
+      assertTrue(target.isKnownLenderOnMarket(Lender, MarketB), 'fresh grant after TTL update');
     }
   }
 

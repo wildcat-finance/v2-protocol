@@ -274,13 +274,11 @@ Hook access state is reconstructed from three related families:
 - `AccountBlockedFromDeposits`, `AccountUnblockedFromDeposits`, and
   `AccountMadeFirstDeposit` own hook-local lender state.
 
-Removing a provider does not emit synthetic revocations or delete every stored
-credential. Effective access still depends on:
-
-- Current provider attachment.
-- TTL.
-- Credential timestamp.
-- Hook-local blocking state.
+On v2.5 hooks, `RoleProviderRemoved` voids grants cached from that attachment
+without emitting a revocation per lender. After re-attachment, count only
+`AccountAccessGranted` logs that follow the new `RoleProviderAdded` in log
+order. `RoleProviderUpdated` keeps the attachment. Apply the current TTL,
+credential timestamp, and hook-local block when deriving access.
 
 For v2.5, only `AccessListRoleProviderFactory` is part of the supported
 provider-factory surface:
