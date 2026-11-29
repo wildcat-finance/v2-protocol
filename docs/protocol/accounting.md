@@ -134,13 +134,9 @@ Without an intervening expiry or repayment boundary, an update:
 2. advances or decays the delinquency timer; and
 3. applies available liquidity to the current withdrawal batch.
 
-If the current batch expired between updates, the market splits accrual at the
-expiry:
-
-1. accrue to the batch expiry;
-2. process the batch;
-3. accrue from expiry to the current timestamp; and
-4. apply liquidity to any remaining current batch.
+If the current batch expired between updates, the market accrues to expiry and
+processes the batch. Accrual continues while the market stays open. At the current
+timestamp, the market applies available liquidity to any remaining current batch.
 
 The borrower does not pay interest on assets after they could have been reserved
 for the expiring withdrawal.
@@ -148,9 +144,10 @@ for the expiring withdrawal.
 Scheduled markets also split at the repayment date and inclusive deadline.
 The same transition calculation serves views and state updates. Coincident
 boundaries apply the date, then judge the deadline, then process batch expiry;
-the default marker is not recorded at the cutoff timestamp itself. Full
-historical funding can close a scheduled market at its repayment date. No
-interest accrues after that effective closure timestamp.
+the default marker is not recorded at the cutoff timestamp itself. A scheduled
+market can close at its repayment date or at a batch expiry during repayment
+when checkpointed assets cover the debt at that boundary. Interest stops at
+the effective closure timestamp.
 
 The final write recalculates delinquency from the updated liquidity requirement
 and current underlying balance. See
