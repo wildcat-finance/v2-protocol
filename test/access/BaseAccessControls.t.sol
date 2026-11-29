@@ -87,8 +87,8 @@ pragma solidity 0.8.25;
 //  test_getLenderStatus_ZeroTtlPullProviderRefreshesInSameBlock()
 //  test_fuzz_getOrValidateCredential(...)
 //  test_tryValidateAccess_existingCredential(...)
-//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull()
-//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation()
+//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull(...)
+//  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation(...)
 //  test_tryValidateAccess_HooksDataValidCredentialUpdatesStatus()
 //  test_tryValidateAccess_RefreshesExpiredCredentialFromLastProvider()
 //  test_tryValidateAccess_ZeroTtlPullProviderRefreshesInSameBlock()
@@ -1321,10 +1321,10 @@ contract BaseAccessControlsTest is TestKernel {
   }
 
   // ┌─ test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull ─────
-  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull() external {
-    address account = address(0xb0b);
-    mockProvider1.setIsPullProvider(true);
-    baseHooks.addRoleProvider(address(mockProvider1), type(uint32).max);
+  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull(bool hasExpiredCredential) external {
+    address returningLender = address(0xb0b);
+    _grantExpiredCredential(mockProvider1, returningLender);
+    address account = hasExpiredCredential ? returningLender : address(0xa11ce);
 
     bytes memory hooksData = abi.encodePacked(address(mockProvider1));
 
@@ -1333,14 +1333,16 @@ contract BaseAccessControlsTest is TestKernel {
     (bool hasValidCredential, bool wasUpdated) = baseHooks.tryValidateAccess(account, hooksData);
 
     assertFalse(hasValidCredential, 'hasValidCredential');
-    assertFalse(wasUpdated, 'wasUpdated');
+    assertEq(wasUpdated, hasExpiredCredential, 'expired credential cleared');
   }
 
   // ┌─ test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation ─────
-  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation() external {
-    address account = address(0xb0b);
-    mockProvider1.setIsPullProvider(true);
-    baseHooks.addRoleProvider(address(mockProvider1), type(uint32).max);
+  function test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation(bool hasExpiredCredential) external {
+    address returningLender = address(0xb0b);
+    _grantExpiredCredential(mockProvider1, returningLender);
+    address account = hasExpiredCredential ? returningLender : address(0xa11ce);
+    // a failed proof must not fall back to this provider's live approval.
+    mockProvider1.setCredential(account, uint32(getTimestamp()));
 
     bytes memory credentialData = hex'aabbcc';
     bytes memory hooksData = abi.encodePacked(address(mockProvider1), credentialData);
@@ -1358,7 +1360,7 @@ contract BaseAccessControlsTest is TestKernel {
     (bool hasValidCredential, bool wasUpdated) = baseHooks.tryValidateAccess(account, hooksData);
 
     assertFalse(hasValidCredential, 'hasValidCredential');
-    assertFalse(wasUpdated, 'wasUpdated');
+    assertEq(wasUpdated, hasExpiredCredential, 'expired credential cleared');
   }
 
   // ┌─ test_tryValidateAccess_HooksDataValidCredentialUpdatesStatus ─────

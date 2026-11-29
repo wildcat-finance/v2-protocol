@@ -746,13 +746,15 @@ contract BaseAccessControls is IHooksAdministrator {
 
     uint256 previousPullProviderIndexToSkip = type(uint256).max;
 
-    // try the recorded pull provider before the fallback search.
+    // refresh the recorded provider only if hooksData hasn't already tried it.
     if (!lastProvider.isNull() && status.canRefresh) {
-      if (_tryGetCredential(status, lastProvider, accountAddress)) {
+      previousPullProviderIndexToSkip = lastProvider.pullProviderIndex();
+      if (
+        previousPullProviderIndexToSkip != hooksDataPullProviderIndexToSkip
+          && _tryGetCredential(status, lastProvider, accountAddress)
+      ) {
         return (true, true);
       }
-      // don't retry this provider in the fallback search.
-      previousPullProviderIndexToSkip = lastProvider.pullProviderIndex();
     }
 
     if (_loopTryGetCredential(
