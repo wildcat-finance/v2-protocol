@@ -3,14 +3,14 @@
 const fs = require("fs");
 const path = require("path");
 const { createHash } = require("crypto");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFileSync } = require("child_process");
 const { Contract, JsonRpcProvider, getAddress, keccak256 } = require("ethers");
 
 process.env.FOUNDRY_PROFILE = "deploy";
 
 const { validatePlan } = require("./plan");
 const { loadReusedDeployments } = require("./reused-deployments");
-const { ROLE_PROVIDER_FACTORIES } = require("./role-provider-factories");
+const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, validateKycRoleProvider } = require("./role-provider-factories");
 const ACCESS_LIST_FACTORY = ROLE_PROVIDER_FACTORIES.find(
   ({ providerKind }) => providerKind === "ACCESS_LIST"
 );
@@ -22,7 +22,7 @@ const PREVIOUS_PLAN_PATH = path.join(
   REPO_ROOT,
   "deployments/sepolia/plan-v2-5.json"
 );
-const DEFAULT_RPC_URL = "https://eth-sep.hinterlight.net";
+const DEFAULT_RPC_URL = "https://rpc.hinterlight.net/11155111";
 const ANVIL_CHAIN_ID = 31337;
 const REHEARSAL_SUFFIX = "-rehearsal";
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -246,6 +246,17 @@ function config() {
   const value = readJson(configPath);
   const protocolVersion =
     value.protocolVersion || readJson(PACKAGE_PATH).version;
+  if (value.contractSourceCommit === null) {
+    throw new Error("Set contractSourceCommit to the reviewed contract commit before preparing the ceremony");
+  }
+  if (value.kycRoleProvider !== undefined) validateKycRoleProvider(value.kycRoleProvider);
+  if (value.approveWrapperForNukeProtection !== undefined && typeof value.approveWrapperForNukeProtection !== "boolean") {
+    throw new Error("approveWrapperForNukeProtection must be a boolean");
+  }
+  if ((value.kycRoleProvider || value.approveWrapperForNukeProtection) &&
+      (!isCurrentCeremony(value) || isTemplateUpdate(value))) {
+    throw new Error("KYC deployment and wrapper approval require a factory activation");
+  }
   if (
     !["1.0.0", "1.1.0"].includes(value.schemaVersion) ||
     value.network !== "sepolia" ||
@@ -416,47 +427,45 @@ function isCurrentCeremony(rotation) {
 }
 
 function git(...args) {
-  return execFileSync("git", args, {
+  const result = execFileSync("git", args, {
     cwd: REPO_ROOT,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  });
+  return args.includes("-z") ? result : result.trim();
 }
 
-function assertContractSourceBoundary(rotation) {
-  git("cat-file", "-e", `${rotation.contractSourceCommit}^{commit}`);
-  const tracked = spawnSync(
-    "git",
-    [
-      "diff",
-      "--quiet",
-      rotation.contractSourceCommit,
-      "--",
-      "src",
-      "lib",
-      "foundry.toml",
-      "remappings.txt",
-    ],
-    { cwd: REPO_ROOT }
-  );
-  if (tracked.status !== 0) {
-    throw new Error(
-      `Contract source differs from frozen commit ${rotation.contractSourceCommit}`
-    );
+function changedSourceFiles(directory, commit, paths = []) {
+  const list = (...args) => git("-C", directory, ...args).split("\0").filter(Boolean);
+  const changed = list("diff", "--name-only", "--no-renames", "--ignore-submodules=none",
+    "-z", `${commit}^{commit}`, "--", ...paths);
+  const untracked = list("ls-files", "--others", "--exclude-standard", "-z", "--", ...paths);
+  const sources = untracked.map((name) => name.replace(/\/$/, ""));
+  for (const name of changed) {
+    const child = path.join(directory, name);
+    if (fs.existsSync(path.join(child, ".git"))) {
+      // A dirty gitlink can be just a README edit. Compare the files at its recorded revision.
+      const entry = git("-C", directory, "ls-tree", commit, "--", name);
+      const gitlink = entry.match(/^160000 commit ([0-9a-f]+)\t/);
+      if (gitlink) {
+        sources.push(...changedSourceFiles(child, gitlink[1]).map((file) => `${name}/${file}`));
+        continue;
+      }
+    }
+    sources.push(name);
   }
-  const untracked = git(
-    "status",
-    "--porcelain",
-    "--untracked-files=all",
-    "--",
-    "src",
-    "lib",
-    "foundry.toml",
-    "remappings.txt"
-  );
-  if (untracked) {
-    throw new Error(`Contract source boundary is dirty:\n${untracked}`);
+  return sources;
+}
+
+function changedDeploymentSources(rotation) {
+  const paths = ["src", "lib", "script/common", "foundry.toml", "remappings.txt"];
+  const sources = changedSourceFiles(REPO_ROOT, rotation.contractSourceCommit, paths);
+  for (const setting of ["foundry.toml", "remappings.txt"]) {
+    if (sources.includes(setting)) {
+      throw new Error(`Deployment compiler settings differ from the pinned source: ${setting}`);
+    }
   }
+  return sources;
 }
 
 function artifactPath(source, contract) {
@@ -468,7 +477,7 @@ function artifactPath(source, contract) {
   );
 }
 
-function loadDeployArtifact(source, contract, rotation) {
+function loadDeployArtifact(source, contract, rotation, changedSources) {
   const filePath = artifactPath(source, contract);
   if (!fs.existsSync(filePath)) {
     throw new Error(
@@ -520,6 +529,11 @@ function loadDeployArtifact(source, contract, rotation) {
   for (const [sourceName, sourceMetadata] of Object.entries(
     metadata.sources || {}
   )) {
+    if (changedSources.some((name) => sourceName === name || sourceName.startsWith(`${name}/`))) {
+      throw new Error(
+        `Deployment source differs from the pinned version: ${sourceName} (compiled into ${contract})`
+      );
+    }
     const sourcePath = path.join(REPO_ROOT, sourceName);
     if (!fs.existsSync(sourcePath)) {
       throw new Error(`Artifact source is missing: ${sourceName}`);
@@ -538,8 +552,9 @@ function loadDeployArtifact(source, contract, rotation) {
   return { artifact, bytecode };
 }
 
-function loadArtifacts(rotation) {
+function loadArtifacts(rotation, changedSources = []) {
   const definitions = { ...ARTIFACTS };
+  if (rotation.kycRoleProvider) definitions.kycRoleProvider = KYC_ROLE_PROVIDER;
   if (isCurrentCeremony(rotation)) {
     delete definitions.accessListFactory;
     definitions[ACCESS_LIST_FACTORY.contract] = ACCESS_LIST_FACTORY;
@@ -557,7 +572,7 @@ function loadArtifacts(rotation) {
       key,
       {
         ...definition,
-        ...loadDeployArtifact(definition.source, definition.contract, rotation),
+        ...loadDeployArtifact(definition.source, definition.contract, rotation, changedSources),
       },
     ])
   );
@@ -1077,6 +1092,34 @@ function currentEntries(rotation, artifacts, entries) {
       initCodeHash
     );
   }
+  if (rotation.kycRoleProvider) {
+    const { administrator, runtimeCodeHash } = rotation.kycRoleProvider;
+    assertEqual(keccak256(artifacts.kycRoleProvider.artifact.deployedBytecode.object), runtimeCodeHash,
+      "Pinned KYC runtime");
+    current.splice(current.findIndex((entry) => entry.kind === "call"), 0, deploy(rotation, {
+      id: `deploy-${KYC_ROLE_PROVIDER.output}`,
+      artifactName: KYC_ROLE_PROVIDER.artifactName,
+      args: [administrator],
+      output: KYC_ROLE_PROVIDER.output,
+      description: `Deploy the shared KYC role provider with administrator ${administrator}.`,
+      predicate: { type: "codeHash", target: ref(KYC_ROLE_PROVIDER.output), expect: runtimeCodeHash },
+    }));
+  }
+  if (rotation.approveWrapperForNukeProtection) {
+    for (const marketType of ["standard", "revolving"]) {
+      const factory = ref(`hooks-factory-${marketType}`);
+      const wrapper = ref("wildcat-4626-wrapper-factory");
+      current.push(call(rotation, {
+        id: `approve-${marketType}-wrapper-factory`,
+        to: factory,
+        signature: "setNukeProtectionFactoryApproval(address,bool)",
+        args: [wrapper, true],
+        description: `Approve the wrapper factory to protect wrappers on new ${marketType} markets.`,
+        predicate: callEq(factory, "isApprovedNukeProtectionFactory(address) view returns (bool)", [wrapper], true),
+        after: current.at(-1).id,
+      }));
+    }
+  }
   return current.map((entry, index) => ({
     ...entry,
     after: index === 0 ? [] : [current[index - 1].id],
@@ -1223,6 +1266,7 @@ function assertRotationPlan(plan, rotation, artifacts) {
         "addHooksTemplate(address,string,address,address,uint80,uint16)",
         "addHooksTemplate(address,string,address,address,uint80,uint16,bytes32)",
         "disableHooksTemplate(address)",
+        "setNukeProtectionFactoryApproval(address,bool)",
       ].includes(expected.functionSignature);
       if (mustForward) {
         if (
@@ -1609,6 +1653,12 @@ function buildInventoryPendingRecords(rotation, artifacts) {
       },
     });
   }
+  if (rotation.kycRoleProvider) {
+    records.push({
+      fileName: `${String(records.length + 1).padStart(2, "0")}-kyc-role-provider.json`,
+      value: deployment(KYC_ROLE_PROVIDER.contract, KYC_ROLE_PROVIDER.output, "kycRoleProvider"),
+    });
+  }
   return records;
 }
 
@@ -1628,8 +1678,7 @@ function writeInventoryPending(rotation, artifacts) {
 
 function generateInventoryPending() {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
-  const artifacts = loadArtifacts(rotation);
+  const artifacts = loadArtifacts(rotation, changedDeploymentSources(rotation));
   const planPath = path.join(
     REPO_ROOT,
     `deployments/sepolia/plan-${rotation.release}.json`
@@ -1645,7 +1694,7 @@ function generateInventoryPending() {
 
 function generate() {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
+  const changedSources = changedDeploymentSources(rotation);
   const buildArgs = isCurrentCeremony(rotation)
     ? ["build", "src", "script/common/PreparedInitCodeStorage.sol"]
     : ["build"];
@@ -1654,7 +1703,7 @@ function generate() {
     env: { ...process.env, FOUNDRY_PROFILE: "deploy" },
     stdio: "inherit",
   });
-  const artifacts = loadArtifacts(rotation);
+  const artifacts = loadArtifacts(rotation, changedSources);
   const entries = buildEntries(rotation, artifacts);
   const entriesName = `plan-entries-${rotation.release}`;
   const entriesDirectory = path.join(
@@ -1739,8 +1788,7 @@ function generate() {
 
 function validate() {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
-  const artifacts = loadArtifacts(rotation);
+  const artifacts = loadArtifacts(rotation, changedDeploymentSources(rotation));
   const planPath = path.join(
     REPO_ROOT,
     `deployments/sepolia/plan-${rotation.release}.json`
@@ -1785,8 +1833,7 @@ function assertRehearsalPlan(plan, canonicalPlan) {
 
 function generateRehearsal(args) {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
-  const artifacts = loadArtifacts(rotation);
+  const artifacts = loadArtifacts(rotation, changedDeploymentSources(rotation));
   const canonicalPlanPath = path.join(
     REPO_ROOT,
     `deployments/sepolia/plan-${rotation.release}.json`
@@ -1964,9 +2011,9 @@ async function authoritySnapshot(provider, rotation) {
 
 async function preflight(args) {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
-  if (isTemplateUpdate(rotation)) assertTemplateBaseline(rotation, loadArtifacts(rotation));
-  const reusedDeployments = assertReusedArtifacts(rotation, loadArtifacts(rotation));
+  const artifacts = loadArtifacts(rotation, changedDeploymentSources(rotation));
+  if (isTemplateUpdate(rotation)) assertTemplateBaseline(rotation, artifacts);
+  const reusedDeployments = assertReusedArtifacts(rotation, artifacts);
   const rehearsal = args.rehearsal === true;
   if (args.rehearsal !== undefined && !rehearsal) {
     throw new Error("--rehearsal does not take a value");
@@ -2270,6 +2317,7 @@ async function verifyReplacementFactory({
       "function borrowerIdentityRegistry() view returns (address)",
       "function marketInitCodeStorage() view returns (address)",
       "function marketInitCodeHash() view returns (uint256)",
+      "function isApprovedNukeProtectionFactory(address) view returns (bool)",
       "function getHooksTemplateInitCodeHash(address) view returns (bytes32)",
       "function getHooksTemplates() view returns (address[])",
       "function getHooksTemplateDetails(address) view returns ((address,uint80,uint16,bool,bool,uint24,address,string))",
@@ -2298,6 +2346,10 @@ async function verifyReplacementFactory({
     wrapperFactory,
     `${marketType} replacement wrapper factory`
   );
+  if (rotation.approveWrapperForNukeProtection) {
+    assertEqual(await factory.isApprovedNukeProtectionFactory(wrapperFactory), true,
+      `${marketType} wrapper factory approval`);
+  }
   sameAddress(
     await factory.borrowerIdentityRegistry(),
     rotation.reused.borrowerIdentityRegistry,
@@ -2369,6 +2421,7 @@ async function verifyReplacementFactory({
     controllerFactoryRegistered: true,
     controllerRegistered: true,
     wrapperFactory,
+    ...(rotation.approveWrapperForNukeProtection ? { wrapperFactoryApproved: true } : {}),
     marketInitCodeStorage: marketStore,
     marketInitCodeHash: marketHash,
     borrowerIdentityRegistry: rotation.reused.borrowerIdentityRegistry,
@@ -2378,8 +2431,7 @@ async function verifyReplacementFactory({
 
 async function verifyActivation(args) {
   const rotation = config();
-  assertContractSourceBoundary(rotation);
-  const artifacts = loadArtifacts(rotation);
+  const artifacts = loadArtifacts(rotation, changedDeploymentSources(rotation));
   const canonicalPlanPath = path.join(
     REPO_ROOT,
     `deployments/sepolia/plan-${rotation.release}.json`
@@ -2489,6 +2541,20 @@ async function verifyActivation(args) {
     }
   }
 
+  let kycRoleProvider;
+  if (rotation.kycRoleProvider) {
+    const address = outputAddress(outputs, KYC_ROLE_PROVIDER.output);
+    const kyc = new Contract(address, [
+      "function administrator() view returns (address)",
+      "function isPullProvider() view returns (bool)",
+    ], provider);
+    const administrator = await kyc.administrator();
+    const runtimeCodeHash = keccak256(await provider.getCode(address));
+    sameAddress(administrator, rotation.kycRoleProvider.administrator, "KYC administrator");
+    assertEqual(runtimeCodeHash, rotation.kycRoleProvider.runtimeCodeHash, "KYC runtime");
+    assertEqual(await kyc.isPullProvider(), true, "KYC pull provider");
+    kycRoleProvider = { address, administrator, runtimeCodeHash, isPullProvider: true };
+  }
   const currentAuthority = await authoritySnapshot(provider, rotation);
   assertEqual(
     currentAuthority,
@@ -2625,6 +2691,7 @@ async function verifyActivation(args) {
     wrapperFactory: wrapperAddress,
     factories,
     lenses,
+    ...(kycRoleProvider ? { kycRoleProvider } : {}),
     predecessorsRemainRegistered: true,
     retirementExecuted: false,
   };
@@ -2770,6 +2837,7 @@ module.exports = {
   buildRehearsalPlan,
   buildEntries,
   buildInventoryPendingRecords,
+  changedSourceFiles,
   config,
   loadArtifacts,
   assertReusedArtifacts,
