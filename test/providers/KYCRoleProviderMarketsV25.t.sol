@@ -14,7 +14,7 @@ pragma solidity 0.8.25;
 //  _checkFactory(...)
 // ═════
 
-import { BankPolicy, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, BankReplacement, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
 import {
   ClosedMarketClaim,
@@ -46,18 +46,13 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
   function test_scheduledClosure_ReclaimCommitsClosedState() external {
     ProductionStack memory stack = _deployProductionStack();
     address activeHooksFactory = address(stack.standardFactory);
-    (, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) = _deployKYCStack(activeHooksFactory);
+    (IKYCRegistry registry, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) =
+      _deployKYCStack(activeHooksFactory);
 
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Standard);
     options.annualInterestBips = 1_000;
     options.repaymentDate = uint32(vm.getBlockTimestamp() + 10 days);
     MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, 99);
-
-    // fund market and cover scheduled interest so it projects closed at `repaymentDate`.
-    _authorize(stack, cell, MatrixAlice);
-    _deposit(stack, cell, MatrixAlice, 10e18);
-    _approveBorrower(stack, cell, 1e18);
-    _repay(cell, 1e18);
 
     KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
       hooksFactory: activeHooksFactory,
@@ -69,6 +64,12 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     cell.hooks.createRoleProvider(address(kycFactory), 0, abi.encode(attach));
     assertEq(kycFactory.usedSlots(MatrixBorrower), 1, 'slot charged');
 
+    // the KYC provider admits the lender. fund the scheduled interest before closure.
+    registry.replaceBank(BankReplacement(MatrixAlice, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
+    _deposit(stack, cell, MatrixAlice, 10e18);
+    _approveBorrower(stack, cell, 1e18);
+    _repay(cell, 1e18);
+
     vm.warp(options.repaymentDate);
     assertFalse(cell.market.previousState().isClosed, 'not committed yet');
     assertTrue(cell.market.isClosed(), 'projected closed');
@@ -77,6 +78,7 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     kycFactory.reclaimClosedMarket(address(cell.hooks), 0);
     assertTrue(cell.market.previousState().isClosed, 'closure committed');
     assertEq(kycFactory.usedSlots(MatrixBorrower), 0, 'slot returned');
+    KYCMarketLifecycle.checkClosedMarketTransfers(vm, cell.market, kycFactory);
 
     // closure persists even after 30 days of elapsed time.
     vm.warp(uint256(options.repaymentDate) + 30 days);

@@ -91,6 +91,7 @@ pragma solidity 0.8.25;
 //  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedPull(...)
 //  test_tryValidateAccess_SkipsHooksDataPullProviderAfterFailedValidation(...)
 //  test_validationFallsBackWhenProviderDetaches()
+//  test_validationUsesUpdatedProviderTtl()
 //  validateCredential(...)
 //  test_tryValidateAccess_HooksDataValidCredentialUpdatesStatus()
 //  test_tryValidateAccess_RefreshesExpiredCredentialFromLastProvider()
@@ -1418,9 +1419,29 @@ contract BaseAccessControlsTest is TestKernel {
     assertEq(baseHooks.getPreviousLenderStatus(account).lastProvider, address(mockProvider2), 'fallback issuer');
   }
 
+  // ┌─ test_validationUsesUpdatedProviderTtl ─────
+  function test_validationUsesUpdatedProviderTtl() external {
+    address account = address(0xb0b);
+    uint32 issuedAt = uint32(vm.getBlockTimestamp());
+    vm.warp(uint256(issuedAt) + 2 hours);
+    vm.mockCall(address(this), abi.encodeWithSelector(IRoleProvider.isPullProvider.selector), abi.encode(false));
+    baseHooks.addRoleProvider(address(this), 1 days);
+
+    bytes memory proof = abi.encode(uint32(1 hours), issuedAt);
+    (bool valid,) = baseHooks.tryValidateAccess(account, abi.encodePacked(address(this), proof));
+    assertEq(baseHooks.getRoleProvider(address(this)).timeToLive(), 1 hours);
+    assertFalse(valid, 'credential exceeds updated TTL');
+    assertEq(baseHooks.getPreviousLenderStatus(account).lastProvider, address(0));
+  }
+
   // ┌─ validateCredential ─────
-  /// @dev this fixture holds both roles so the provider can detach itself during its final response.
-  function validateCredential(address, bytes calldata) external returns (uint32) {
+  /// @dev the fixture administers the hooks so it can change its attachment during validation.
+  function validateCredential(address, bytes calldata proof) external returns (uint32) {
+    if (proof.length == 64) {
+      (uint32 ttl, uint32 issuedAt) = abi.decode(proof, (uint32, uint32));
+      baseHooks.addRoleProvider(address(this), ttl);
+      return issuedAt;
+    }
     baseHooks.removeRoleProvider(address(this));
     return uint32(block.timestamp);
   }

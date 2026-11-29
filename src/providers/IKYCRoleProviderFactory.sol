@@ -316,15 +316,15 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function reclaimClosedMarkets(ClosedMarketClaim[] calldata claims) external;
 
   // ┌─ isHooksAuthorized ─────
-  /// @notice report whether `hooksInstance` is authorized to issue KYC credentials.
+  /// @notice return whether `hooksInstance` holds an unreclaimed slot for issuing KYC credentials.
   ///
-  /// @dev never flips false on extra market deploys or allowance cuts; live markets keep running.
+  /// @dev extra markets and allowance cuts leave existing slots in place. reclaiming the last slot ends issuance.
   function isHooksAuthorized(address hooksInstance) external view returns (bool);
 
   // ┌─ getHooksOverage ─────
   /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
   ///
-  /// @dev returns zero for unauthorized hooks and hooks within their approved count.
+  /// @dev returns zero for hooks without a slot record or with a deployed count within their recorded ceiling.
   function getHooksOverage(address hooksInstance) external view returns (uint256);
 
   // ░░▒▒▓▓██ [ QUERIES ] ──────────────────────────────────────────────────────
@@ -350,11 +350,11 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function getHooksAuthorization(address hooksInstance) external view returns (HooksAuthorization memory);
 
   // ┌─ getBorrowerAuthorizedHooksCount ─────
-  /// @notice count hooks instances authorized for `borrower`.
+  /// @notice count hooks instances with a slot record for `borrower`, including fully reclaimed instances.
   function getBorrowerAuthorizedHooksCount(address borrower) external view returns (uint256);
 
   // ┌─ getBorrowerAuthorizedHooks ─────
-  /// @notice return a half-open `[start, end)` page of hooks instances authorized for `borrower`.
+  /// @notice return a half-open `[start, end)` page of hooks instances with a slot record for `borrower`.
   function getBorrowerAuthorizedHooks(
     address borrower,
     uint256 start,

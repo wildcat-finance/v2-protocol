@@ -313,15 +313,21 @@ struct HooksAuthorization {
 }
 ```
 
-- **`isHooksAuthorized(hooksInstance)`:** returns true iff
-  `approvedMarketCount != 0`. Authorizing a new hooks instance over cap reverts
-  `InsufficientAllowance` (blocking only the new hook), while live authorized
-  hooks never break retroactively from an allowance cut or an extra market
-  deployed onto a shared hooks instance. There is no admin kill-switch to revoke
-  an authorized hook.
-- **`getHooksOverage(hooksInstance)`:** returns `deployedMarkets - approvedMarketCount`
-  when an authorized shared hooks instance has more deployed markets than paid
-  slots, and `0` otherwise. Because `HooksFactory.deployMarket` doesn't call
+- `isHooksAuthorized(hooksInstance)` returns true while the hooks instance
+  has an unreclaimed slot (`approvedMarketCount > reclaimedMarketCount`).
+  An allowance cut or an extra market on shared hooks leaves those slots active.
+  Reclaiming the last slot stops the provider from issuing fresh credentials.
+  A fully reclaimed hooks instance retains its ledger history. Reserve another
+  slot on it to resume issuance. `getBorrowerAuthorizedHooks` includes fully
+  reclaimed records. Use `isHooksAuthorized` to check current issuance.
+  Cached credentials follow the hooks' TTL.
+- On a closed market, known lenders can still queue and collect their shares.
+  A gated transfer to a new recipient who needs a fresh KYC credential requires
+  an active slot, including during wind-down.
+- `getHooksOverage(hooksInstance)` returns the number of deployed markets
+  above the recorded ceiling, including after all slots have been reclaimed.
+  Hooks without a record or within their ceiling report `0`.
+  Because `HooksFactory.deployMarket` doesn't call
   role providers or factories, the Wildcat frontend should default KYC markets
   to their own hooks instance (or check allowance before deploying onto a shared
   KYC hook), and offchain ops/billing watches `getHooksOverage` and

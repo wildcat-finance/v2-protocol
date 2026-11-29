@@ -39,6 +39,8 @@ pragma solidity 0.8.25;
 //
 //  CLOSED MARKET RECLAMATION
 //  test_firstAuthorization_ReclaimsPreClosedMarkets()
+//  test_fullyReclaimedFirstAuthorizationHasNoActiveSlot()
+//  test_secondPolicyAtSameTargetReclaimsClosedSlot()
 //  test_expandAuthorization_ReclaimsOverCapClosedMarket()
 //  test_expandAuthorization_PartialNetStillChecksAllowance()
 //  test_reclaimClosedMarket_AbsorbsOverageOnOverCapHook()
@@ -731,6 +733,57 @@ contract KYCRoleProviderFactoryTest is Test {
     factory.reclaimClosedMarket(address(hooks), 0);
   }
 
+  // ┌─ test_fullyReclaimedFirstAuthorizationHasNoActiveSlot ─────
+  function test_fullyReclaimedFirstAuthorizationHasNoActiveSlot() external {
+    MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
+    MockMarketForFactory market = hooksFactory.createMarket(address(hooks));
+    market.close();
+    ClosedMarketClaim[] memory claims = new ClosedMarketClaim[](1);
+    claims[0] = ClosedMarketClaim(address(hooks), 0);
+
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 1, claims);
+    assertTrue(factory.closedMarketReclaimed(address(market)));
+    assertEq(factory.usedSlots(BorrowerA), 0);
+    assertFalse(factory.isHooksAuthorized(address(hooks)));
+
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 1);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 2);
+    assertEq(factory.usedSlots(BorrowerA), 1);
+    assertTrue(factory.isHooksAuthorized(address(hooks)));
+  }
+
+  // ┌─ test_secondPolicyAtSameTargetReclaimsClosedSlot ─────
+  function test_secondPolicyAtSameTargetReclaimsClosedSlot() external {
+    MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
+    MockMarketForFactory market = hooksFactory.createMarket(address(hooks));
+    hooksFactory.createMarket(address(hooks));
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 2);
+
+    KYCRoleProviderAttachInputs memory attach = KYCRoleProviderAttachInputs({
+      hooksFactory: address(hooksFactory),
+      provider: providerA,
+      targetApprovedMarketCount: 2,
+      closedMarketsToReclaim: new ClosedMarketClaim[](0)
+    });
+    assertEq(hooks.callCreateRoleProvider(factory, abi.encode(attach)), providerA);
+    market.close();
+    attach.provider = providerB;
+    attach.closedMarketsToReclaim = new ClosedMarketClaim[](1);
+    attach.closedMarketsToReclaim[0] = ClosedMarketClaim(address(hooks), 0);
+    assertEq(hooks.callCreateRoleProvider(factory, abi.encode(attach)), providerB);
+
+    HooksAuthorization memory auth = factory.getHooksAuthorization(address(hooks));
+    assertEq(auth.approvedMarketCount, 2);
+    assertEq(auth.reclaimedMarketCount, 1);
+    assertTrue(factory.closedMarketReclaimed(address(market)));
+    assertEq(factory.usedSlots(BorrowerA), 1);
+    assertTrue(factory.isHooksAuthorized(address(hooks)));
+  }
+
   // ┌─ test_expandAuthorization_ReclaimsOverCapClosedMarket ─────
   function test_expandAuthorization_ReclaimsOverCapClosedMarket() external {
     MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
@@ -903,6 +956,8 @@ contract KYCRoleProviderFactoryTest is Test {
     auth = factory.getHooksAuthorization(address(hooks1));
     assertEq(auth.approvedMarketCount, 4);
     assertEq(auth.reclaimedMarketCount, 4);
+    assertFalse(factory.isHooksAuthorized(address(hooks1)));
+    assertTrue(factory.isHooksAuthorized(address(hooks2)));
   }
 
   // ┌─ test_inlineReclaim_SkipsAlreadyReclaimedMarket ─────
@@ -1220,7 +1275,7 @@ contract KYCRoleProviderFactoryTest is Test {
         address hookAddr = address(hooksList[i]);
         HooksAuthorization memory a = factory.getHooksAuthorization(hookAddr);
         uint256 dep = hooksFactory.getMarketsForHooksInstanceCount(hookAddr);
-        assertEq(factory.isHooksAuthorized(hookAddr), a.approvedMarketCount != 0);
+        assertEq(factory.isHooksAuthorized(hookAddr), a.approvedMarketCount > a.reclaimedMarketCount);
         assertEq(
           factory.getHooksOverage(hookAddr),
           a.approvedMarketCount != 0 && dep > a.approvedMarketCount ? dep - a.approvedMarketCount : 0

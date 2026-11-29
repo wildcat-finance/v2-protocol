@@ -601,17 +601,18 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   }
 
   // ┌─ isHooksAuthorized ─────
-  /// @notice report whether `hooksInstance` is authorized to issue KYC credentials.
+  /// @notice return whether `hooksInstance` holds an unreclaimed slot for issuing KYC credentials.
   ///
-  /// @dev never flips false on extra market deploys or allowance cuts; live markets keep running.
+  /// @dev extra markets and allowance cuts leave existing slots in place. reclaiming the last slot ends issuance.
   function isHooksAuthorized(address hooksInstance) external view override returns (bool) {
-    return _hooksAuthorizations[hooksInstance].approvedMarketCount != 0;
+    HooksAuthorization storage auth = _hooksAuthorizations[hooksInstance];
+    return auth.approvedMarketCount > auth.reclaimedMarketCount;
   }
 
   // ┌─ getHooksOverage ─────
   /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
   ///
-  /// @dev returns zero for unauthorized hooks and hooks within their approved count.
+  /// @dev returns zero for hooks without a slot record or with a deployed count within their recorded ceiling.
   function getHooksOverage(address hooksInstance) external view override returns (uint256) {
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
     if (auth.approvedMarketCount == 0) return 0;
