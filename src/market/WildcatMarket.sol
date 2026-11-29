@@ -166,13 +166,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   /// @param amount nonzero underlying assets to transfer from the caller.
   function repay(uint256 amount) external virtual nonReentrant sphereXGuardExternal {
     if (amount == 0) revertWithSelector(NullRepayAmount_ErrorSelector);
+    if (_isClosed()) revertWithSelector(RepayToClosedMarket_ErrorSelector);
 
     asset.safeTransferFrom(msg.sender, address(this), amount);
     emit_DebtRepaid(msg.sender, amount);
 
     MarketState memory state = _getUpdatedState(_runtimeConstant(0) != 0);
-    if (state.isClosed) revertWithSelector(RepayToClosedMarket_ErrorSelector);
-
     hooks.onRepay(amount, state, _runtimeConstant(0x24));
     uint256 currentTotalAssets = _onRepayAndGetTotalAssets(state, amount);
 
