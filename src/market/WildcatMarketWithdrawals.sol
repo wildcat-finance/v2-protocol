@@ -197,14 +197,14 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
     nonReentrant
     sphereXGuardExternal
   {
-    // transfer first so the state update can use this repayment for pending and unpaid batches.
+    // check closure against existing assets. the update can then use incoming funds for pending and unpaid batches.
     if (repayAmount > 0) {
+      if (_isClosed()) revertWithSelector(RepayToClosedMarket_ErrorSelector);
       asset.safeTransferFrom(msg.sender, address(this), repayAmount);
       emit_DebtRepaid(msg.sender, repayAmount);
     }
 
     MarketState memory state = _getUpdatedState(repayAmount == 0);
-    if (state.isClosed && repayAmount != 0) revertWithSelector(RepayToClosedMarket_ErrorSelector);
 
     uint256 currentTotalAssets;
     if (repayAmount > 0) {

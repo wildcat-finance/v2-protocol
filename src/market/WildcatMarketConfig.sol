@@ -315,7 +315,6 @@ contract WildcatMarketConfig is WildcatMarketBase {
   // ┌─ isClosed ─────
   /// @notice return whether the market has been permanently closed.
   function isClosed() external view returns (bool) {
-    // scheduled completion can close the market between writes. no hook call is needed here.
-    return _state.isClosed || (_isInRepayment() && _calculateCurrentStatePointers.asReturnsMarketState()().isClosed);
+    return _isClosed();
   }
 }

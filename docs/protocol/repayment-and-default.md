@@ -153,10 +153,13 @@ borrower. The borrower separately recovers assets above all debts with
 `rescueTokens(asset)`. A failed surplus transfer affects only that call.
 See [market closure](./markets.md#closure) for the manual path and surplus rules.
 
-A nonzero repayment to an already closed market reverts. This also applies
-when replay discovers that the market was fully funded and closed at an earlier
-boundary. Use `updateState()` to commit that state and the zero-repayment batch
-processor to finish allocation.
+A positive repayment reverts with `RepayToClosedMarket` if `isClosed()` is true
+before the transfer. This includes a direct transfer that already covered the
+shortfall during scheduled repayment and a closure found at an earlier boundary.
+If the market still has a shortfall, a repayment can cover it and leave a surplus.
+Use `updateState()` to commit a projected closure, or
+`repayAndProcessUnpaidWithdrawalBatches(0, maxBatches)` to commit it and fund
+older batches from existing assets.
 
 Withdrawal execution never calls a hook in new v2.5 markets, with or without
 repayment terms. Funding, batch accounting and sanctions escrow still govern

@@ -60,6 +60,7 @@ pragma solidity 0.8.25;
 //  _applyWithdrawalBatchPaymentView(...)
 //
 //  CLOSURE
+//  _isClosed()
 //  _previewAutomaticClosure(...)
 //  _closeAfterCurrentAction(...)
 //  _commitAutomaticClosure(...)
@@ -698,8 +699,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _getUpdatedState ─────
-  /// @dev repayment transfers arrive before this call. defer today's closure until the explicit
-  ///      repayment accounting finishes; historical closure still applies at its own boundary.
+  /// @dev positive repayments check closure before transferring. defer closure funded by the
+  ///      repayment until its accounting finishes. historical closure still applies at its own boundary.
   function _getUpdatedState(bool closeAtCurrentTimestamp) internal returns (MarketState memory state) {
     uint256 currentAssets = totalAssets();
     LifecycleTransition memory next = _allocateTransition.asTransitionAllocator()();
@@ -963,6 +964,12 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ░░▒▒▓▓██ [ CLOSURE ] ──────────────────────────────────────────────────────
+
+  // ┌─ _isClosed ─────
+  /// @dev scheduled repayment can close the market between writes. the closure preview needs no hook call.
+  function _isClosed() internal view returns (bool) {
+    return _state.isClosed || (_isInRepayment() && _calculateCurrentStatePointers.asReturnsMarketState()().isClosed);
+  }
 
   // ┌─ _previewAutomaticClosure ─────
   function _previewAutomaticClosure(LifecycleTransition memory next, uint256 assets, uint256 timestamp) internal pure {
