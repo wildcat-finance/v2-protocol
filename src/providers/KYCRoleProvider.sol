@@ -3,128 +3,130 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // KYCRoleProvider
-//  \ ^ /   Shared wallet enrollment for v2.0, v2.1, and v2.5 hooks.
+//  \ ^ /   Immutable, bitmask-backed KYC policy provider for v2.x hooks.
 //    V
 //
 //  SETUP
 //  constructor(...)
 //
-//  MEMBERSHIP
-//  isMember(...)
-//  addMember(...)
-//  addMembers(...)
-//  _addMember(...)
-//  removeMember(...)
-//  removeMembers(...)
-//  _removeMember(...)
+//  POLICY
+//  policies()
+//  meetsPolicy(...)
 //
 //  CREDENTIALS
 //  getCredential(...)
 //  validateCredential(...)
 // ═════
 
-import { IRoleProvider } from '../access/IRoleProvider.sol';
 import { SafeCastLib } from '../libraries/SafeCastLib.sol';
-import { ManagedRoleProvider } from './ManagedRoleProvider.sol';
+import { BankPolicy, IKYCRegistry } from './IKYCRegistry.sol';
+import { IKYCRoleProvider } from './IKYCRoleProvider.sol';
+import { IKYCRoleProviderFactory } from './IKYCRoleProviderFactory.sol';
 
 // ┌─ KYCRoleProvider ──────────────────────────────────────────────────────────
-/// @notice provide KYC credentials from one shared list of approved wallets.
+/// @notice immutable, ownerless KYC policy provider shared across authorized Wildcat hooks.
 ///
-/// @dev only the provider administrator can edit the list. each hooks instance decides whether to trust it.
-contract KYCRoleProvider is IRoleProvider, ManagedRoleProvider {
+/// @dev stores the primary bank policy and `_hasExtraPolicies` as immutables so single-bank
+///      policies make zero storage reads on this contract. gates credentials on
+///      `factory.isHooksAuthorized(msg.sender)`.
+contract KYCRoleProvider is IKYCRoleProvider {
   using SafeCastLib for uint256;
-
-  // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
-
-  /// @dev enrollment requires a nonzero wallet address.
-  error InvalidMember();
-  error MemberAlreadyExists();
-  error MemberNotFound();
-
-  // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
-
-  event MemberAdded(address indexed administrator, address indexed account);
-  event MemberRemoved(address indexed administrator, address indexed account);
-
-  // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
   bool public constant override isPullProvider = true;
 
-  /// @notice return the block timestamp of the wallet's current enrollment, or zero if unlisted.
-  mapping(address account => uint256 timestamp) public addedAt;
+  IKYCRegistry public immutable override registry;
+  IKYCRoleProviderFactory public immutable override factory;
+  uint16 internal immutable _primaryBank;
+  uint256 internal immutable _primaryRequiredMask;
+  uint256 internal immutable _primaryForbiddenMask;
+  bool internal immutable _hasExtraPolicies;
+
+  string public override name;
+
+  BankPolicy[] internal _extraPolicies;
+
+  // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
   // ┌─ constructor ─────
-  /// @param administrator_ initial nonzero address with authority over the list.
-  constructor(address administrator_) ManagedRoleProvider(administrator_) { }
+  /// @param registry_ shared `KYCRegistry` holding lender flag banks.
+  /// @param factory_  entitlement factory gating authorized calling hooks instances.
+  /// @param name_     human-readable policy label.
+  /// @param policies_ strictly ascending bank policies with disjoint masks and >= 1 required bit.
+  constructor(
+    IKYCRegistry registry_,
+    IKYCRoleProviderFactory factory_,
+    string memory name_,
+    BankPolicy[] memory policies_
+  ) {
+    if (address(registry_) == address(0)) revert InvalidRegistry();
+    if (address(factory_) == address(0)) revert InvalidFactory();
 
-  // ░░▒▒▓▓██ [ MEMBERSHIP ] ───────────────────────────────────────────────────
+    uint256 len = policies_.length;
+    if (len == 0) revert InvalidPolicy();
 
-  // ┌─ isMember ─────
-  /// @notice report whether the wallet is currently enrolled.
-  function isMember(address account) public view returns (bool) {
-    return addedAt[account] != 0;
-  }
+    bool hasRequired;
+    for (uint256 i; i < len; ++i) {
+      BankPolicy memory p = policies_[i];
+      if (i != 0 && p.bank <= policies_[i - 1].bank) revert InvalidPolicy();
+      if ((p.requiredMask | p.forbiddenMask) == 0) revert InvalidPolicy();
+      if ((p.requiredMask & p.forbiddenMask) != 0) revert InvalidPolicy();
+      if (p.requiredMask != 0) hasRequired = true;
+    }
+    if (!hasRequired) revert InvalidPolicy();
 
-  // ┌─ addMember ─────
-  /// @notice enroll a nonzero wallet at the current block timestamp. a duplicate reverts.
-  function addMember(address account) external onlyAdministrator {
-    _addMember(account);
-  }
+    registry = registry_;
+    factory = factory_;
+    name = name_;
+    _primaryBank = policies_[0].bank;
+    _primaryRequiredMask = policies_[0].requiredMask;
+    _primaryForbiddenMask = policies_[0].forbiddenMask;
+    _hasExtraPolicies = len > 1;
 
-  // ┌─ addMembers ─────
-  /// @notice enroll every wallet in the batch. a zero address, existing member, or repeated entry reverts the call.
-  function addMembers(address[] calldata accounts) external onlyAdministrator {
-    for (uint256 i; i < accounts.length; ++i) {
-      _addMember(accounts[i]);
+    for (uint256 i = 1; i < len; ++i) {
+      _extraPolicies.push(policies_[i]);
     }
   }
 
-  // ┌─ _addMember ─────
-  function _addMember(address account) internal {
-    if (account == address(0)) revert InvalidMember();
-    if (isMember(account)) revert MemberAlreadyExists();
+  // ░░▒▒▓▓██ [ POLICY ] ───────────────────────────────────────────────────────
 
-    addedAt[account] = block.timestamp;
-    emit MemberAdded(msg.sender, account);
-  }
-
-  // ┌─ removeMember ─────
-  /// @notice clear the wallet's enrollment. removing an unlisted wallet reverts.
-  ///
-  /// @dev fresh lookups return zero immediately. a hook can still honor a cached approval through its expiry timestamp.
-  function removeMember(address account) external onlyAdministrator {
-    _removeMember(account);
-  }
-
-  // ┌─ removeMembers ─────
-  /// @notice remove every wallet in the batch. an unlisted wallet or a repeated entry reverts the whole batch.
-  function removeMembers(address[] calldata accounts) external onlyAdministrator {
-    for (uint256 i; i < accounts.length; ++i) {
-      _removeMember(accounts[i]);
+  // ┌─ policies ─────
+  /// @notice return every bank policy enforced by this provider, ordered by ascending bank index.
+  function policies() public view override returns (BankPolicy[] memory result) {
+    uint256 extraLen = _extraPolicies.length;
+    result = new BankPolicy[](extraLen + 1);
+    result[0] = BankPolicy({
+      bank: _primaryBank,
+      requiredMask: _primaryRequiredMask,
+      forbiddenMask: _primaryForbiddenMask
+    });
+    for (uint256 i; i < extraLen; ++i) {
+      result[i + 1] = _extraPolicies[i];
     }
   }
 
-  // ┌─ _removeMember ─────
-  function _removeMember(address account) internal {
-    if (!isMember(account)) revert MemberNotFound();
-
-    delete addedAt[account];
-    emit MemberRemoved(msg.sender, account);
+  // ┌─ meetsPolicy ─────
+  /// @notice report whether `account` satisfies this policy, independent of hooks auth.
+  function meetsPolicy(address account) public view override returns (bool) {
+    if (!_hasExtraPolicies) {
+      return registry.meetsBank(account, _primaryBank, _primaryRequiredMask, _primaryForbiddenMask);
+    }
+    return registry.meetsPolicies(account, policies());
   }
 
   // ░░▒▒▓▓██ [ CREDENTIALS ] ──────────────────────────────────────────────────
 
   // ┌─ getCredential ─────
-  /// @notice return the current block timestamp for a member, or zero for an unlisted wallet.
+  /// @notice return the current block timestamp for an eligible wallet on an authorized hooks instance.
   ///
-  /// @dev the hook measures its TTL from this lookup. `addedAt` records when the wallet enrolled.
-  ///      a member lookup reverts if the block timestamp exceeds `type(uint32).max`.
+  /// @dev unauthorized callers get zero. reverts instead of wrapping if `block.timestamp` passes
+  ///      `type(uint32).max`.
   function getCredential(address account) public view override returns (uint32) {
-    return isMember(account) ? block.timestamp.toUint32() : 0;
+    if (!factory.isHooksAuthorized(msg.sender)) return 0;
+    return meetsPolicy(account) ? block.timestamp.toUint32() : 0;
   }
 
   // ┌─ validateCredential ─────
-  /// @dev the result matches `getCredential(account)` for any payload, including empty bytes.
+  /// @dev same result as `getCredential(account)` for any payload, empty or not.
   function validateCredential(address account, bytes calldata) external view override returns (uint32) {
     return getCredential(account);
   }
