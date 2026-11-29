@@ -9,7 +9,7 @@
     ]
   },
   "output": "kyc-registry",
-  "description": "Deploy the KYC v2 lender registry. The administrator appoints the demo keeper after deployment.",
+  "description": "Deploy the KYC v2 lender registry. The administrator can appoint keepers after activation.",
   "envelope": {
     "chainId": 11155111,
     "expectedExecutor": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
@@ -30,5 +30,7 @@
     },
     "expect": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7"
   },
-  "after": []
+  "after": [
+    "deploy-periodic-term-hooks-init-code-storage"
+  ]
 }

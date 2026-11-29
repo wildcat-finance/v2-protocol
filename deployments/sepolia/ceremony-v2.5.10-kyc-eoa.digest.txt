@@ -1,2 +1,0 @@
-Ceremony digest: 0x27aec9c5e783fdbc7995aafe4eaed8c9762d1f41b0d10e0a7d8a65c1676ee716
-Call-time fingerprint: 27AE-C9C5-E783

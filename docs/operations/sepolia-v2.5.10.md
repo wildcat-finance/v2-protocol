@@ -1,0 +1,73 @@
+# Sepolia v2.5.10 activation
+
+From the v2.5.10 protocol checkout, select the release config in the terminal
+you'll use for the ceremony.
+
+```sh
+export SEPOLIA_REPLACEMENT_CONFIG=deployments/sepolia/v2.5.10.json
+jq -er '.release' "$SEPOLIA_REPLACEMENT_CONFIG"
+```
+
+Confirm `v2.5.10`, then start at **Run the checks** in the ceremony checklist.
+It covers the wallet rehearsal on a pinned Sepolia fork, live signing, receipt
+verification and inventory finalization. The executor for both packets is
+`0xCa7007a75296b532Ce1606d9e130eAa849800Ca7`.
+[Ceremony checklist](../../script/deploy/CEREMONY_CHECKLIST.md#2-run-the-checks)
+
+| Wallet packet | Chain ID | Cards | Fingerprint |
+| --- | ---: | ---: | --- |
+| Anvil fork | 31337 | 28 | `811C-BD5D-136C` |
+| Sepolia | 11155111 | 28 | `80F3-CE09-95F0` |
+
+The Sepolia digest is recorded alongside the packet.
+[Live packet](../../deployments/sepolia/ceremony-v2.5.10-eoa.json) · [Digest](../../deployments/sepolia/ceremony-v2.5.10-eoa.digest.txt)
+
+## Deployment scope
+
+The baseline is the finalized v2.5.9 inventory and receipts. The v2.5.10
+contracts are built from `e6b1e5507cdfed741e0ba737dd97a7f110ab3e22` with the
+`deploy` profile. The plan keeps the existing ArchController, authority helper,
+sanctions sentinel, borrower identity registry, access-list provider factory
+and legacy wrapper fallback.
+[v2.5.9 handoff](../../deployments/sepolia/handoff-v2.5.9.json) · [Receipts](../../deployments/sepolia/receipts-v2.5.9.json) · [Release config](../../deployments/sepolia/v2.5.10.json)
+
+The first 16 cards deploy the wrapper factory, four bytecode stores for the two
+market implementations, both hooks factories, three hook template stores, the
+lens and its three helpers, then `KYCRegistry` and `KYCRoleProviderFactory`.
+The registry starts with no keepers. The policy factory receives the new registry
+and both new hooks factory addresses from the preceding receipts. The executor
+is the initial administrator of both KYC contracts.
+
+The last 12 cards register the two hooks factories as factories and controllers,
+add the open, fixed and periodic templates to each, and approve the new wrapper
+factory for nuke protection on both. Ten calls go through the existing authority
+helper. Each hooks factory registers itself as a controller through its own
+`registerWithArchController()` call. Existing factory generations retain
+their registration and indexing status. For a wrapper already deployed on a
+v2.5.9 market, read `registeredWrapper()` on that market or query its original
+wrapper factory.
+[Activation plan](../../deployments/sepolia/plan-v2.5.10.json) · [Impact report](../../deployments/sepolia/impact-v2.5.10.json)
+
+## Finalize and activate policies
+
+After live signing, run `stage finalize-activation` and `stage finalize-inventory`
+from the checklist. Finalization checks the KYC administrators, registry binding
+and both approved hooks factories. The handoff records the registry and factory
+addresses, deployment transactions and start blocks for downstream consumers.
+The v2.5.9 membership pilot keeps its versioned address in the deployment history.
+
+After finalization the factory administrator can deploy or reuse a policy
+provider. The hooks administrator attaches it when a market needs that policy,
+and an authorized keeper writes the lender's flags.
+[Demo market setup](./sepolia-kyc-v2.md#activate-a-demo-market)
+
+## Rebuild the packet
+
+From the checkout and terminal above, rebuild and validate both packets.
+
+```sh
+export FOUNDRY_PROFILE=deploy
+node scripts/sepolia-v2-5-fix-rotation.js generate
+node scripts/sepolia-v2-5-fix-rotation.js validate
+node scripts/sepolia-v2-5-fix-rotation.js generate-rehearsal
+```

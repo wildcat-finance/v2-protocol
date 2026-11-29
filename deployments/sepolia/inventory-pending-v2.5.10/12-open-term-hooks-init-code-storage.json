@@ -1,0 +1,10 @@
+{
+  "recordType": "initCodeStorage",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deploymentKey": "OpenTermHooks_initCodeStorage_v2.5.10",
+  "address": {
+    "$ref": "open-term-hooks-init-code-storage"
+  },
+  "initCodeHash": "0xd1a9b264d9b463b648985a3d09053de24397067c91b86f14f6a906ee48e1b158"
+}

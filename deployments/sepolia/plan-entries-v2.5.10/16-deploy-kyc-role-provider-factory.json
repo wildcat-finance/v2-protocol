@@ -9,13 +9,17 @@
         "$ref": "kyc-registry"
       },
       [
-        "0xE967A79399C3C4dE66F0d66B3B2656e1C63C8B47",
-        "0x9d3E40508f9c9148e8529fbd81fCA75Ed4dCf13e"
+        {
+          "$ref": "hooks-factory-standard"
+        },
+        {
+          "$ref": "hooks-factory-revolving"
+        }
       ]
     ]
   },
   "output": "kyc-role-provider-factory",
-  "description": "Deploy the KYC policy factory for the standard and revolving hooks factories in the Sepolia v2.5.9 handoff.",
+  "description": "Deploy the KYC v2 policy factory and allowlist the new standard and revolving hooks factories.",
   "envelope": {
     "chainId": 11155111,
     "expectedExecutor": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",

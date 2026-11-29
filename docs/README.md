@@ -67,4 +67,5 @@ network, address, and release.
   inventories, review scope, and dated verification results
 - [Deployment](./operations/deployment.md): inventory, plans, ceremonies,
   verification, and release-specific runbooks
-- [Sepolia KYC v2](./operations/sepolia-kyc-v2.md) covers the wallet packet and demo market setup.
+- [Sepolia v2.5.10](./operations/sepolia-v2.5.10.md) covers the combined activation and wallet rehearsal.
+- [Sepolia KYC v2](./operations/sepolia-kyc-v2.md) covers policy deployment and demo market setup.

@@ -56,7 +56,8 @@ const ADDRESS_REGEX = /^0x[a-fA-F0-9]{40}$/;
 const BYTES32_REGEX = /^0x[a-fA-F0-9]{64}$/;
 const SAFE_DEPLOYMENT_KEY_REGEX =
   /^[A-Za-z][A-Za-z0-9]*(?:[:_.-][A-Za-z0-9-]+(?:[:_.][A-Za-z0-9-]+)*)?$/;
-const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, validateKycRoleProvider } = require("./role-provider-factories");
+const { ROLE_PROVIDER_FACTORIES, KYC_ROLE_PROVIDER, KYC_REGISTRY, KYC_FACTORY,
+  kycV2Deployments, validateKycRoleProvider } = require("./role-provider-factories");
 const { loadReleaseConfig, loadReleaseReuse } = require("./reused-deployments");
 const RAW_TIMESTAMP_LABEL_REGEX = /(?:^|[_-])\d{8}-\d{6}$/;
 const GET_REGISTERED_CONTROLLER_FACTORIES_SELECTOR = "0x6e0fb58d";
@@ -742,6 +743,11 @@ function assertActivationPlan(plan, network, options = {}) {
       constructorArgs: [administrator],
       predicate: { type: "codeHash", target: { $ref: output }, expect: runtimeCodeHash },
     });
+  }
+  if (rotation?.kycV2) {
+    const expected = kycV2Deployments(rotation.kycV2).map(({ artifactName, output, args, predicate }) =>
+      ({ id: `deploy-${output}`, kind: "deploy", artifactName, output, constructorArgs: args, predicate }));
+    allExpectedTransactions.splice(allExpectedTransactions.findIndex((tx) => tx.kind === "call"), 0, ...expected);
   }
   if (rotation?.approveWrapperForNukeProtection) {
     for (const marketType of ["standard", "revolving"]) {
@@ -2796,16 +2802,33 @@ async function runApplyRun(args) {
   deployments.Wildcat4626WrapperFactory = wrapperFactory;
   deployments.WildcatBorrowerIdentityRegistry = borrowerIdentityRegistry;
   deployments.AccessListRoleProviderFactory = accessListRoleProviderFactory;
-  const kycAddress = outputs.get(KYC_ROLE_PROVIDER.output);
-  if (kycAddress) {
-    const key = `${KYC_ROLE_PROVIDER.contract}_${plan.release}`;
-    const records = pendingRecords.filter(({ rawRecord }) => rawRecord.deploymentKey === key);
-    if (records.length !== 1 || records[0].rawRecord.role !== "kycRoleProvider" ||
-        records[0].rawRecord.address?.$ref !== KYC_ROLE_PROVIDER.output || deployments[key] !== kycAddress) {
-      throw new Error("Pending KYC record must resolve the provider deployed by this ceremony");
+  // rotate the aliases consumers read along with their versioned deployment records.
+  // templates reused from an earlier ceremony already have a verified current alias.
+  for (const [key, output, role] of [
+    ["WildcatMarket_initCodeStorage", "wildcat-market-init-code-storage"],
+    ["WildcatMarketRevolving_initCodeStorage", "wildcat-market-revolving-init-code-storage"],
+    ["OpenTermHooks_initCodeStorage", "open-term-hooks-init-code-storage"],
+    ["FixedTermHooks_initCodeStorage", "fixed-term-hooks-init-code-storage"],
+    ["PeriodicTermHooks_initCodeStorage", "periodic-term-hooks-init-code-storage"],
+    ["MarketLensCore", "market-lens-core", "core"],
+    ["MarketLensAggregator", "market-lens-aggregator", "aggregator"],
+    ["MarketLensLive", "market-lens-live", "live"],
+    [KYC_ROLE_PROVIDER.contract, KYC_ROLE_PROVIDER.output, "kycRoleProvider"],
+    [KYC_REGISTRY.contract, KYC_REGISTRY.output, KYC_REGISTRY.alias],
+    [KYC_FACTORY.contract, KYC_FACTORY.output, KYC_FACTORY.alias],
+  ]) {
+    if (!outputs.has(output)) continue;
+    const versionedKey = `${key}_${plan.release}`;
+    const records = pendingRecords.filter(({ rawRecord }) => rawRecord.deploymentKey === versionedKey);
+    const raw = records[0]?.rawRecord;
+    if (records.length !== 1 || raw.recordType !== (role ? "deployment" : "initCodeStorage") ||
+        raw.role !== role || raw.address?.$ref !== output || deployments[versionedKey] !== outputs.get(output)) {
+      throw new Error(`Pending ${key} record must resolve the deployment from this ceremony`);
     }
-    deployments.KYCRoleProvider = kycAddress;
+    deployments[key] = outputs.get(output);
   }
+  // the membership pilot keeps its versioned receipt. v2 policies each get their own address.
+  if (outputs.has(KYC_FACTORY.output)) delete deployments.KYCRoleProvider;
   Object.assign(deployments, roleProviderAliases);
   writeInventory(inventoryPath, inventory);
   writeJsonAtomic(deploymentsPath, deployments);
@@ -3178,6 +3201,7 @@ module.exports = {
   lintDeployments,
   assertFactoryDeactivationPlan,
   assertActivationPlan,
+  runApplyRun,
   assertRetirementPlan,
   reconcileCanonicalAliases,
   readInventory,
