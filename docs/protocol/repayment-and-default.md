@@ -138,9 +138,12 @@ default behavior.
 
 At or after the repayment date, full funding closes the market permanently.
 If checkpointed assets were already sufficient at the date, closure is effective
-then, even when the next transaction arrives later. Otherwise closure happens
-when an update observes sufficient funding. Full funding before the date, or
-without repayment terms, does not trigger automatic closure.
+then, even when the next transaction arrives later. During repayment, a fully
+paid batch can release its final fraction at expiry and lower rounded debt by
+one underlying atomic unit. If checkpointed assets cover the remaining debt,
+the market closes at expiry. Funds first observed later can close the market at
+the later update. Full funding before the date, or without repayment terms, does
+not trigger automatic closure.
 
 Closure sets APR to zero, keeps 100% reserves, stops accrual, clears the
 delinquency timer and closes the current batch. Older unpaid batches remain
@@ -153,10 +156,13 @@ borrower. The borrower separately recovers assets above all debts with
 `rescueTokens(asset)`. A failed surplus transfer affects only that call.
 See [market closure](./markets.md#closure) for the manual path and surplus rules.
 
-A nonzero repayment to an already closed market reverts. This also applies
-when replay discovers that the market was fully funded and closed at an earlier
-boundary. Use `updateState()` to commit that state and the zero-repayment batch
-processor to finish allocation.
+A positive repayment reverts with `RepayToClosedMarket` if `isClosed()` is true
+before the transfer. This includes a direct transfer that already covered the
+shortfall during scheduled repayment and a closure found at an earlier boundary.
+If the market still has a shortfall, a repayment can cover it and leave a surplus.
+Use `updateState()` to commit a projected closure, or
+`repayAndProcessUnpaidWithdrawalBatches(0, maxBatches)` to commit it and fund
+older batches from existing assets.
 
 Withdrawal execution never calls a hook in new v2.5 markets, with or without
 repayment terms. Funding, batch accounting and sanctions escrow still govern

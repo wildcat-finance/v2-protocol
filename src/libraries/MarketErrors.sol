@@ -56,5 +56,6 @@ uint256 constant UnsupportedExecuteWithdrawalHook_ErrorSelector = 0xb9285f99;
 uint256 constant RepaymentReserveRequired_ErrorSelector = 0xfd97550f;
 uint256 constant NoPendingBorrowerTransfer_ErrorSelector = 0x6b1ac6e2;
 uint256 constant NotPendingBorrower_ErrorSelector = 0x3505fe80;
+uint256 constant BorrowerTransferLimitsExceeded_ErrorSelector = 0x28aea5d0;
 uint256 constant BorrowerTransferWhileSanctioned_ErrorSelector = 0xfe1f6916;
 uint256 constant MarketInRepayment_ErrorSelector = 0xd01b8cf8;

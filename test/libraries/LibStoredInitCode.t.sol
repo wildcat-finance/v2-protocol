@@ -31,6 +31,7 @@ pragma solidity 0.8.25;
 //  CREATE2 DEPLOYMENT
 //  test_create2WithStoredInitCode(...)
 //  test_create2WithStoredInitCode_DeploymentFailed(...)
+//  test_create2WithStoredInitCode_BubblesFullConstructorError()
 //  test_create2WithStoredInitCode_WithValue(...)
 //  test_create2WithStoredInitCodeCD_DeploymentFailed(...)
 //  test_create2WithStoredInitCode_MemoryConstructorArgs(...)
@@ -168,6 +169,16 @@ contract LibStoredInitCodeTest is TestKernel {
     lib.create2WithStoredInitCode(initCodeStorage, salt);
     vm.expectRevert(LibStoredInitCode.DeploymentFailed.selector);
     lib.create2WithStoredInitCode(initCodeStorage, salt);
+  }
+
+  // ┌─ test_create2WithStoredInitCode_BubblesFullConstructorError ─────
+  function test_create2WithStoredInitCode_BubblesFullConstructorError() external {
+    address initCodeStorage = lib.deployInitCode(type(TestContract).creationCode);
+    bytes memory reason = abi.encodeWithSignature('ParameterOutOfRange(uint256,uint256)', 101, 100);
+    vm.mockCallRevert(address(lib), abi.encodeCall(ITestDeployer.getContractParameters, ()), reason);
+
+    vm.expectRevert(reason);
+    lib.create2WithStoredInitCode(initCodeStorage, bytes32(0));
   }
 
   // ┌─ test_create2WithStoredInitCode_WithValue ─────

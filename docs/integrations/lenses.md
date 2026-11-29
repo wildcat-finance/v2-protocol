@@ -125,8 +125,9 @@ cutoffs, observed funding and automatic closure.
 
 - `maximumDeposit`, `borrowableAssets`, and `totalDebts` come directly from the
   market. Markets built from this source have zero deposit and borrowing
-  capacity once they close or reach their repayment date. `totalDebts` still
-  includes all lender claims and accrued protocol fees.
+  capacity once they close or reach their repayment date. `maximumDeposit` also
+  returns zero when the remaining room under the supply cap can't mint one
+  scaled share. `totalDebts` includes all lender claims and accrued protocol fees.
 - `recoverableUnderlying` is assets above `totalDebts` when accrued state is
   closed, and zero otherwise. It matches the accounting amount available to
   the borrower's underlying-asset `rescueTokens` call; paid but uncollected
@@ -201,6 +202,11 @@ escrow. Reading a collectible amount does not guarantee that an arbitrary
 asset's transfer succeeds. See [withdrawals](../protocol/withdrawals.md).
 
 ### Withdrawal compatibility
+
+If a v2.0 or v2.1 market reopens a batch, rounding can put a lender's share
+below `normalizedAmountWithdrawn`. The lens preserves that recorded amount
+and floors each remaining quote at zero. If only the funded share falls short,
+`normalizedAmountOwed` still includes the lender's unpaid claim.
 
 The active market ABI declares cumulative scaled withdrawal counters as
 `uint128`; v2.0/v2.1 and earlier v2.5 builds declare `uint104`. Queue admission

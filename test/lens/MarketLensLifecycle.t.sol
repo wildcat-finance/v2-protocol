@@ -28,6 +28,7 @@ pragma solidity 0.8.25;
 //
 //  ROUTE PARITY
 //  test_routes_FullLiveLenderAggregatedAndFacadeCarryNewData()
+//  test_depositCapacity_ZeroBelowOneScaledShare()
 //  _assertReads(...)
 // ═════
 
@@ -39,6 +40,7 @@ import { MarketDataV2_5 } from 'src/lens/MarketData.sol';
 import { MarketLiveDataV2_5 } from 'src/lens/MarketLiveData.sol';
 import { BatchStatus, WithdrawalBatchDataWithLenderStatus } from 'src/lens/WithdrawalBatchData.sol';
 import { PeriodicTermHooks } from 'src/access/PeriodicTermHooks.sol';
+import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
 import { IWildcatMarketRevolving } from 'src/interfaces/IWildcatMarketRevolving.sol';
 import { ProductionMatrixFixture } from '../shared/ProductionMatrixFixture.sol';
 
@@ -504,6 +506,39 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
       assertEq(all.length, 2, 'both factories aggregated');
       assertEq(abi.encode(all[0]), abi.encode(core.getMarketDataV2(markets[i])), 'standard aggregate');
       assertEq(abi.encode(all[1]), abi.encode(core.getMarketDataV2(markets[i + 3])), 'revolving aggregate');
+    }
+  }
+
+  // ┌─ test_depositCapacity_ZeroBelowOneScaledShare ─────
+  function test_depositCapacity_ZeroBelowOneScaledShare() external {
+    for (uint256 i; i < 2; i++) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(i));
+      options.maxTotalSupply = 7;
+      options.annualInterestBips = 10_000;
+      options.commitmentFeeBips = 5_000;
+      MatrixCell memory cell = _cell(options, uint96(i));
+      _deposit(stack, cell, MatrixAlice, 2);
+      vm.warp(cell.deployedAt + 365 days);
+
+      // one scaled share now costs 2 underlying units on the standard market and 1.5 on the undrawn revolver.
+      uint256 capacity = options.maxTotalSupply - cell.market.totalSupply();
+      _fundAndApprove(stack, cell, MatrixAlice, 6);
+      vm.prank(MatrixAlice);
+      assertEq(cell.market.depositUpTo(5), capacity, 'full cap gap accepted');
+      assertEq(cell.market.totalSupply(), 6, 'one unit below cap');
+      assertEq(_assertReads(cell, false).liquidity.maximumDeposit, 0, 'sub-share capacity');
+      vm.prank(MatrixAlice);
+      vm.expectRevert(IMarketEventsAndErrors.NullMintAmount.selector);
+      cell.market.depositUpTo(2);
+
+      vm.prank(MatrixBorrower);
+      cell.market.setMaxTotalSupply(8);
+      uint256 quoted = _assertReads(cell, false).liquidity.maximumDeposit;
+      assertEq(quoted, 2, 'first usable deposit');
+      uint256 scaledBefore = cell.market.scaledBalanceOf(MatrixAlice);
+      vm.prank(MatrixAlice);
+      cell.market.deposit(quoted);
+      assertEq(cell.market.scaledBalanceOf(MatrixAlice), scaledBefore + 1, 'quoted deposit mints one share');
     }
   }
 

@@ -115,6 +115,9 @@ library LifecycleOracle {
         _releaseFraction(p);
         p.state.pendingWithdrawalExpiry = 0;
         p.state.isDelinquent = p.state.liquidityRequired() > old.cash;
+        if (terms.date != 0 && expiry >= terms.date && !p.state.isClosed && old.cash >= p.state.totalDebts()) {
+          _close(p, old.cash, expiry);
+        }
       }
       if (p.closedAt != 0) break;
     }

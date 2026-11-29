@@ -95,9 +95,10 @@ library MarketStateLib {
   }
 
   // ┌─ maximumDeposit ─────
-  /// @dev return remaining normalized deposit capacity, floored at zero.
+  /// @dev return the remaining normalized deposit capacity, or zero if it can't mint one scaled share.
   function maximumDeposit(MarketState memory state) internal pure returns (uint256) {
-    return uint256(state.maxTotalSupply).satSub(state.totalSupply());
+    uint256 capacity = uint256(state.maxTotalSupply).satSub(state.totalSupply());
+    return capacity * RAY < state.scaleFactor ? 0 : capacity;
   }
 
   // ░░▒▒▓▓██ [ SHARE CONVERSION ] ─────────────────────────────────────────────

@@ -274,13 +274,11 @@ Hook access state is reconstructed from three related families:
 - `AccountBlockedFromDeposits`, `AccountUnblockedFromDeposits`, and
   `AccountMadeFirstDeposit` own hook-local lender state.
 
-Removing a provider does not emit synthetic revocations or delete every stored
-credential. Effective access still depends on:
-
-- Current provider attachment.
-- TTL.
-- Credential timestamp.
-- Hook-local blocking state.
+On v2.5 hooks, `RoleProviderRemoved` voids grants cached from that attachment
+without emitting a revocation per lender. After re-attachment, count only
+`AccountAccessGranted` logs that follow the new `RoleProviderAdded` in log
+order. `RoleProviderUpdated` keeps the attachment. Apply the current TTL,
+credential timestamp, and hook-local block when deriving access.
 
 For v2.5, only `AccessListRoleProviderFactory` is part of the supported
 provider-factory surface:
@@ -362,11 +360,12 @@ before the date. Do not require a borrower reserve-update event to detect it.
 reason field and does not mean the market closed. Neither a repayment-date
 event nor a default event replaces the existing withdrawal-batch events.
 
-`MarketClosed` serves both manual and automatic closure. Automatic closure
-can be effective at an earlier repayment date when checkpointed funding was
-already sufficient. Preserve event timestamps separately from the emitting
-block time, and continue applying logs in their original order. A reverting
-action records no event, even if its state calculation reached a boundary.
+`MarketClosed` serves both manual and automatic closure. For automatic closure,
+its timestamp can be the repayment date or a batch expiry during repayment if
+checkpointed assets covered all debts at that boundary. Preserve event timestamps
+separately from the emitting block time, and continue applying logs in their
+original order. A reverting action records no event, even if its state calculation
+reached a boundary.
 
 Scheduled automatic closure does not call the hook. In particular, periodic
 hook closure/cancellation events need not accompany the market's event;

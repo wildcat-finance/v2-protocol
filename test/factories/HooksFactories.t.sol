@@ -38,6 +38,7 @@ pragma solidity 0.8.25;
 //  test_deployMarket_RejectsIdentityHookSaltAndBlacklistAcrossFactories()
 //  test_deployMarket_EnforcesMetadataFeesAndUniqueSaltAcrossFactories()
 //  test_deployMarket_ExistingHookSurvivesTemplateDisableAcrossFactories()
+//  test_deployMarket_BubblesInvalidRepaymentTermsAcrossFactories()
 //  test_deployMarket_RejectsStoredInitcodeHashMismatchAcrossFactories()
 //  test_deployMarketAndHooks_RejectsIdentityTemplateAndDisableAcrossFactories()
 //  test_deployMarketAndHooks_RejectsSaltAndFeeMismatchAcrossFactories()
@@ -839,6 +840,25 @@ contract HooksFactoriesTest is TestKernel {
       assertTrue(fixture.archController.isRegisteredMarket(market));
       assertEq(factory.getMarketsForHooksTemplateCount(fixture.firstTemplate), 1);
       assertEq(factory.getMarketsForHooksInstanceCount(hooksInstance), 1);
+    }
+  }
+
+  // ┌─ test_deployMarket_BubblesInvalidRepaymentTermsAcrossFactories ─────
+  function test_deployMarket_BubblesInvalidRepaymentTermsAcrossFactories() external {
+    Fixture memory fixture = _newFixture();
+    fixture.archController.registerBorrower(address(this));
+    FeeConfig memory noFees;
+    IHooksFactory[2] memory factories = _factories(fixture);
+    for (uint256 i; i < factories.length; i++) {
+      IHooksFactory factory = factories[i];
+      _addTemplate(factory, fixture.firstTemplate, 'Open Term', noFees);
+      address hooksInstance = factory.deployHooksInstance(fixture.firstTemplate, '');
+      DeployMarketInputs memory parameters = _marketInputs(fixture, hooksInstance);
+      parameters.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
+      vm.warp(parameters.repaymentDate);
+
+      vm.expectRevert(IMarketEventsAndErrors.InvalidRepaymentTerms.selector);
+      _deployMarket(FactoryKind(i), factory, parameters, '', _marketSalt(address(this), 1), address(0), 0);
     }
   }
 

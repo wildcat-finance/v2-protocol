@@ -21,8 +21,8 @@ bool allowClosureBeforeTerm     // optional; defaults to false
 bool allowTermReduction         // optional; defaults to false
 ```
 
-The maturity can equal the creation timestamp. It cannot be in the past or more
-than 365 days after creation. Missing optional words decode as zero.
+Maturity can equal the creation timestamp or fall up to 730 days later.
+Missing optional words decode as zero.
 
 If the market has repayment terms, `repaymentDate` must be on or after maturity.
 These immutable terms are separate fields in `DeployMarketInputs`, not extra

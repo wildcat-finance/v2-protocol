@@ -107,6 +107,11 @@ been reached and their assets fully cover `totalDebts()`. Automatic closure
 pays the current batch; older unpaid batches can finish in bounded calls to
 `repayAndProcessUnpaidWithdrawalBatches(0, count)`.
 
+If a direct transfer fully funds a market in repayment, `closeMarket()` reverts
+with `MarketAlreadyClosed` even while `previousState().isClosed` is false.
+Anyone can record the closure with `updateState()`. The update must succeed
+by the repayment deadline for the transfer to count as timely funding.
+
 Automatic closure retains surplus assets in the market. After closure, the
 operational borrower can call `rescueTokens(asset)` to collect only
 `totalAssets() - totalDebts()`, including later donations. This preserves live
