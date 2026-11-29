@@ -192,6 +192,11 @@ asset's transfer succeeds. See [withdrawals](../protocol/withdrawals.md).
 
 ### Withdrawal compatibility
 
+If a v2.0 or v2.1 market reopens a batch, rounding can put a lender's share
+below `normalizedAmountWithdrawn`. The lens preserves that recorded amount
+and floors each remaining quote at zero. If only the funded share falls short,
+`normalizedAmountOwed` still includes the lender's unpaid claim.
+
 The active market ABI declares cumulative scaled withdrawal counters as
 `uint128`; v2.0/v2.1 and earlier v2.5 builds declare `uint104`. Queue admission
 caps successful scaled values at `uint104.max`, so they remain representable in
