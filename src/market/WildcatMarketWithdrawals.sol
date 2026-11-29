@@ -183,8 +183,8 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
   // ┌─ repayAndProcessUnpaidWithdrawalBatches ─────
   /// @notice repay if needed, then fund expired unpaid batches oldest first.
   ///
-  /// @dev stop at `maxBatches` or when liquidity runs out. zero repayment is valid even after closure,
-  ///      so existing liquidity can still fund batches in bounded calls.
+  /// @dev stop at `maxBatches` or when the oldest batch still has unfunded shares. zero repayment
+  ///      is valid even after closure, so existing liquidity can still fund batches in bounded calls.
   ///
   /// @param repayAmount underlying assets to transfer from the caller, or zero.
   /// @param maxBatches  upper bound on expired unpaid batches to process.
@@ -221,12 +221,13 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
 
     uint256 numBatches = MathUtils.min(maxBatches, _withdrawalData.unpaidBatches.length());
 
-    // newer batches wait until the head is fully funded.
+    // each payment funds as many scaled shares as the available assets and claim counter allow.
     uint256 i;
     while (i < numBatches && availableLiquidity > 0) {
-      uint256 normalizedAmountPaid = _processUnpaidWithdrawalBatch(state, availableLiquidity);
-
+      (uint256 normalizedAmountPaid, bool batchRemoved) = _processUnpaidWithdrawalBatch(state, availableLiquidity);
       availableLiquidity = availableLiquidity.satSub(normalizedAmountPaid);
+      if (!batchRemoved) break;
+
       unchecked {
         ++i;
       }
@@ -237,12 +238,15 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
 
   // ┌─ _processUnpaidWithdrawalBatch ─────
   /// @dev fund the oldest unpaid batch and remove it once fully funded. an empty queue reverts.
+  ///
+  /// @return normalizedAmountPaid underlying assets reserved for the batch by this payment.
+  /// @return batchRemoved         whether the queue advanced past this batch.
   function _processUnpaidWithdrawalBatch(
     MarketState memory state,
     uint256 availableLiquidity
   )
     internal
-    returns (uint256 normalizedAmountPaid)
+    returns (uint256 normalizedAmountPaid, bool batchRemoved)
   {
     uint32 expiry = _withdrawalData.unpaidBatches.first();
 
@@ -255,7 +259,8 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
 
     _withdrawalData.batches[expiry] = batch;
 
-    if (batch.scaledTotalAmount == batch.scaledAmountBurned) {
+    batchRemoved = batch.scaledTotalAmount == batch.scaledAmountBurned;
+    if (batchRemoved) {
       _withdrawalData.unpaidBatches.shift();
       emit_WithdrawalBatchClosed(expiry);
     }
