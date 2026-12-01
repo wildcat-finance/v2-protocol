@@ -243,8 +243,8 @@ and gets reclaimed.
   policy or call `hooks.addRoleProvider` directly.
 - Lowering `borrowerAllowance` below `usedSlots[borrower]` stops net new reservations without
   disrupting hooks that already hold an unreclaimed slot.
-- `setHooksFactory(hooksFactory, false)` blocks first authorizations and later ceiling increases
-  (`delta > 0`) for that factory, leaving existing slots active.
+- `setHooksFactory(hooksFactory, false)` blocks first authorizations and requests to raise the
+  ceiling (`delta > 0`) for that factory, leaving existing slots active.
 
 ### Hooks authorization, rotation, and closed-market reclamation
 
@@ -286,14 +286,18 @@ or ceiling increase. Closures on the target hooks instance offset the requested 
 closures on other hooks refund through their own records. First authorization still checks
 `borrowerAllowance` even when every requested slot is offset; an expansion only checks allowance if
 it adds net slots after those closures, so a borrower can reconcile an over-cap shared hooks
-instance even after an allowance cut. Any positive ceiling increase still requires an allowlisted
-hooks factory.
+instance even after an allowance cut. The hooks factory must still be allowlisted for a requested
+ceiling increase.
 
-Inline claims skip markets that were already reclaimed so a front-running reclaim can't break the
-attachment, whereas a standalone duplicate claim reverts with `MarketAlreadyReclaimed`. On a first
-authorization or ceiling increase, `HooksAuthorized` emits before the inline
-`ClosedMarketSlotReclaimed` events; attaching at the same ceiling can still process claims without
-emitting a new `HooksAuthorized`.
+Inline claims skip markets that were already reclaimed. A standalone duplicate reverts with
+`MarketAlreadyReclaimed`. If the deployed markets fit the current ceiling, a standalone reclaim
+on the same hooks refunds the slot. That claim can no longer offset a later ceiling increase
+inline. After an allowance cut, the increase can revert with `InsufficientAllowance` even though
+combining it with the reclaim would have succeeded.
+
+On first authorization or a requested ceiling increase, the factory emits `HooksAuthorized` before
+the inline `ClosedMarketSlotReclaimed` events. Attaching at the same ceiling can still process
+claims without a new `HooksAuthorized` for the target hooks.
 
 **Unused reservations.** `reduceUnusedSlots(hooksInstance, newApprovedMarketCount)` refunds unused
 slots above the deployed market count. The ceiling can't drop below the deployed count, and reducing
