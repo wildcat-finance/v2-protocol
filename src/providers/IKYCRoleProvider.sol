@@ -24,8 +24,8 @@ import './IKYCRoleProviderFactory.sol';
 /// @notice read-only, ownerless policy provider backed by `IKYCRegistry` and gated by
 ///         `IKYCRoleProviderFactory`.
 ///
-/// @dev `getCredential` and `validateCredential` require `msg.sender` to be an authorized hooks
-///      instance on `factory`. `meetsPolicy` stays ungated for offchain previews.
+/// @dev anyone can call `meetsPolicy`. `getCredential` and `validateCredential` return zero
+///      unless the calling hooks instance has an unreclaimed slot on `factory`.
 interface IKYCRoleProvider is IRoleProvider {
   // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
 
@@ -35,7 +35,8 @@ interface IKYCRoleProvider is IRoleProvider {
   /// @dev factory address can't be zero.
   error InvalidFactory();
 
-  /// @dev policy needs strictly ascending banks, non-empty disjoint masks, and at least one required bit.
+  /// @dev bank IDs must increase. each bank must test at least one bit and its masks can't overlap.
+  ///      the policy must require at least one bit across all banks.
   error InvalidPolicy();
 
   // ░░▒▒▓▓██ [ CONFIGURATION ] ────────────────────────────────────────────────
@@ -45,7 +46,7 @@ interface IKYCRoleProvider is IRoleProvider {
   function registry() external view returns (IKYCRegistry);
 
   // ┌─ factory ─────
-  /// @notice return the entitlement factory checked before issuing credentials.
+  /// @notice return the factory that checks the calling hooks instance's slot.
   function factory() external view returns (IKYCRoleProviderFactory);
 
   // ┌─ name ─────

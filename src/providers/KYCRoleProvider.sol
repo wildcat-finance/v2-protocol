@@ -26,8 +26,8 @@ import { IKYCRoleProviderFactory } from './IKYCRoleProviderFactory.sol';
 // ┌─ KYCRoleProvider ──────────────────────────────────────────────────────────
 /// @notice immutable, ownerless KYC policy provider shared across authorized Wildcat hooks.
 ///
-/// @dev stores the primary bank policy and `_hasExtraPolicies` as immutables so single-bank
-///      policies make zero storage reads on this contract. gates credentials on
+/// @dev the first bank and `_hasExtraPolicies` are immutable, so checking a single-bank policy
+///      needs no storage reads on this provider. issuing a credential also requires
 ///      `factory.isHooksAuthorized(msg.sender)`.
 contract KYCRoleProvider is IKYCRoleProvider {
   using SafeCastLib for uint256;
@@ -49,9 +49,9 @@ contract KYCRoleProvider is IKYCRoleProvider {
 
   // ┌─ constructor ─────
   /// @param registry_ shared `KYCRegistry` holding lender flag banks.
-  /// @param factory_  entitlement factory gating authorized calling hooks instances.
+  /// @param factory_  factory that checks whether the calling hooks instance has an unreclaimed slot.
   /// @param name_     human-readable policy label.
-  /// @param policies_ strictly ascending bank policies with disjoint masks and >= 1 required bit.
+  /// @param policies_ bank IDs in ascending order with disjoint masks and at least one required bit overall.
   constructor(
     IKYCRegistry registry_,
     IKYCRoleProviderFactory factory_,
@@ -94,18 +94,15 @@ contract KYCRoleProvider is IKYCRoleProvider {
   function policies() public view override returns (BankPolicy[] memory result) {
     uint256 extraLen = _extraPolicies.length;
     result = new BankPolicy[](extraLen + 1);
-    result[0] = BankPolicy({
-      bank: _primaryBank,
-      requiredMask: _primaryRequiredMask,
-      forbiddenMask: _primaryForbiddenMask
-    });
+    result[0] =
+      BankPolicy({ bank: _primaryBank, requiredMask: _primaryRequiredMask, forbiddenMask: _primaryForbiddenMask });
     for (uint256 i; i < extraLen; ++i) {
       result[i + 1] = _extraPolicies[i];
     }
   }
 
   // ┌─ meetsPolicy ─────
-  /// @notice report whether `account` satisfies this policy, independent of hooks auth.
+  /// @notice report whether `account` meets this policy. anyone can check.
   function meetsPolicy(address account) public view override returns (bool) {
     if (!_hasExtraPolicies) {
       return registry.meetsBank(account, _primaryBank, _primaryRequiredMask, _primaryForbiddenMask);
@@ -118,8 +115,8 @@ contract KYCRoleProvider is IKYCRoleProvider {
   // ┌─ getCredential ─────
   /// @notice return the current block timestamp for an eligible wallet on an authorized hooks instance.
   ///
-  /// @dev unauthorized callers get zero. reverts instead of wrapping if `block.timestamp` passes
-  ///      `type(uint32).max`.
+  /// @dev an unauthorized caller or an ineligible wallet gets zero. issuing a credential past
+  ///      `type(uint32).max` reverts.
   function getCredential(address account) public view override returns (uint32) {
     if (!factory.isHooksAuthorized(msg.sender)) return 0;
     return meetsPolicy(account) ? block.timestamp.toUint32() : 0;

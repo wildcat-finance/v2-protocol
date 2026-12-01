@@ -76,11 +76,11 @@ struct BitExpiryInput {
 }
 
 // ┌─ IKYCRegistry ─────────────────────────────────────────────────────────────
-/// @notice Wildcat-owned lender registry and paged 256-bit KYC flag cache.
+/// @notice Wildcat's lender registry. each account stores its KYC flags in 256-bit banks.
 ///
-/// @dev schema-agnostic and external-call-free. every bit is active-high (`1` = present, `0` =
-///      absent). required bits enforce optional per-bit `expiresAt`; forbidden bits ignore expiry
-///      so restrictions stay blocking until a keeper clears them.
+/// @dev the registry makes no external calls and assigns no meaning to individual bits.
+///      a set bit is present. required bits stay valid through their expiry timestamp.
+///      a forbidden bit blocks until a keeper clears it, even if its expiry has passed.
 interface IKYCRegistry is IManagedRoleProvider {
   // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
 
@@ -105,7 +105,11 @@ interface IKYCRegistry is IManagedRoleProvider {
 
   /// @notice emitted when a keeper sets or clears an optional per-bit expiry timestamp.
   event BitExpiryUpdated(
-    address indexed keeper, address indexed account, uint16 indexed bank, uint8 bit, uint40 expiresAt
+    address indexed keeper,
+    address indexed account,
+    uint16 indexed bank,
+    uint8 bit,
+    uint40 expiresAt
   );
 
   // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
@@ -159,7 +163,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   // ┌─ pruneUnverifiedLenders ─────
   /// @notice remove registered wallets whose banks are all zero.
   ///
-  /// @dev atomic batch: any unregistered wallet or wallet with nonzero flags reverts the call.
+  /// @dev one unregistered wallet or one set flag reverts the whole batch.
   function pruneUnverifiedLenders(address[] calldata accounts) external;
 
   // ░░▒▒▓▓██ [ FLAGS AND EXPIRIES ] ───────────────────────────────────────────
@@ -191,8 +195,8 @@ interface IKYCRegistry is IManagedRoleProvider {
   // ┌─ syncFlags ─────
   /// @notice apply bank replacements, masked bank updates, and per-bit expiries atomically.
   ///
-  /// @dev runs `replacements`, then `updates`, then `expiries`, so newly set bits can receive
-  ///      expiries in the same transaction without an unguarded block in between.
+  /// @dev replacements run first, then masked updates, then expiries. a keeper can grant a bit
+  ///      and set its expiry in the same transaction.
   function syncFlags(
     BankReplacement[] calldata replacements,
     BankUpdate[] calldata updates,
@@ -225,7 +229,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   function getExpiringMask(address account, uint16 bank) external view returns (uint256);
 
   // ┌─ getBitExpiry ─────
-  /// @notice return the active `expiresAt` for `(account, bank, bit)`, or zero if non-expiring or unset.
+  /// @notice return the bit's expiry timestamp, even if it has passed. an unset or non-expiring bit returns zero.
   function getBitExpiry(address account, uint16 bank, uint8 bit) external view returns (uint40);
 
   // ┌─ getNonZeroBankCount ─────

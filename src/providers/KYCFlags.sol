@@ -14,9 +14,9 @@ pragma solidity 0.8.25;
 // ┌─ KYCFlags ─────────────────────────────────────────────────────────────────
 /// @notice canonical Wildcat bit-bank constants for `KYCRegistry` and policy deployment.
 ///
-/// @dev `KYCRegistry` itself is schema-agnostic. every bit here is active-high (`1` = present,
-///      `0` = absent). bits `0..31` of `BankCore` are reserved for hard-stop restrictions so
-///      policies forbidding `MaskAllRestrictions` block future restriction bits automatically.
+/// @dev a set bit is present. the registry leaves the meaning of each bit to the policy.
+///      `BankCore` reserves bits `0..31` for restrictions. a policy that forbids
+///      `MaskAllRestrictions` also blocks any restriction assigned in that range later.
 library KYCFlags {
   // ░░▒▒▓▓██ [ BANKS ] ────────────────────────────────────────────────────────
 

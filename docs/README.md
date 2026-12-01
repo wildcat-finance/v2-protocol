@@ -8,6 +8,7 @@
 - [EIP-4626 Wrapper](./EIP-4626.md) - ERC-4626 wrapper for Wildcat market tokens
 - [Hooks](./hooks/Hooks.md)
     - [How hooks work](./hooks/How%20Hooks%20Work.md)
-    - [KYCRoleProvider](./hooks/kyc-role-provider.md) - bitmask-backed KYC registry, canonical policies, and borrower market entitlements
+    - [KYC role provider v2](./hooks/kyc-role-provider.md) - how hooks check lender flags and how borrowers reserve market slots
     - templates/
         - [Access Control Hooks](./hooks/templates/Access%20Control%20Hooks.md)
+- [KYC role provider v2 audit scope](./releases/kyc-role-provider-v2-audit-scope.md)
