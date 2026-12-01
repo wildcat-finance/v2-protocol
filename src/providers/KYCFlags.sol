@@ -14,9 +14,9 @@ pragma solidity 0.8.25;
 // ┌─ KYCFlags ─────────────────────────────────────────────────────────────────
 /// @notice canonical Wildcat bit-bank constants for `KYCRegistry` and policy deployment.
 ///
-/// @dev a set bit is present. the registry leaves the meaning of each bit to the policy.
-///      `BankCore` reserves bits `0..31` for restrictions. a policy that forbids
-///      `MaskAllRestrictions` also blocks any restriction assigned in that range later.
+/// @dev active-high: a set bit means present, and the registry leaves each bit's meaning to the
+///      policy. `BankCore` reserves bits `0..31` for restrictions, so any policy forbidding
+///      `MaskAllRestrictions` blocks new restrictions added in that range later.
 library KYCFlags {
   // ░░▒▒▓▓██ [ BANKS ] ────────────────────────────────────────────────────────
 
@@ -72,13 +72,13 @@ library KYCFlags {
   // ░░▒▒▓▓██ [ HELPERS ] ──────────────────────────────────────────────────────
 
   // ┌─ mask ─────
-  /// @notice return the single-bit mask for `bit` inside a 256-bit register bank.
+  /// @notice return the single-bit mask for `bit` inside a 256-bit bank.
   function mask(uint8 bit) internal pure returns (uint256) {
     return uint256(1) << bit;
   }
 
   // ┌─ bitId ─────
-  /// @notice pack `(bank, bit)` into the flat storage key used by sparse per-bit expiries.
+  /// @notice pack `(bank, bit)` into the storage key used for per-bit expiries.
   function bitId(uint16 bank, uint8 bit) internal pure returns (uint256) {
     return (uint256(bank) << 8) | uint256(bit);
   }

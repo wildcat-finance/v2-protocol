@@ -142,7 +142,7 @@ contract KYCRoleProviderMarketsTest is Test {
     registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
     asset.mint(lender, 10e18);
 
-    // Flow 1: deployMarketAndHooks with pre-deployed provider in `existingProviders`, then authorizeHooks.
+    // flow 1: deployMarketAndHooks with pre-deployed provider in `existingProviders`, then authorizeHooks.
     ExistingProviderInputs[] memory existing = new ExistingProviderInputs[](1);
     existing[0] = ExistingProviderInputs({ providerAddress: address(provider), timeToLive: 0 });
     bytes memory templateArgs = abi.encode(
@@ -185,7 +185,7 @@ contract KYCRoleProviderMarketsTest is Test {
     WildcatMarket(marketAddr).deposit(1e18);
     assertEq(WildcatMarket(marketAddr).scaledBalanceOf(lender), 1e18);
 
-    // Flow 2: deployHooksInstance -> pre-allocate 1 slot via createRoleProvider -> deployMarket (live at block 0).
+    // flow 2: deployHooksInstance -> pre-allocate 1 slot via createRoleProvider -> deployMarket (live at block 0).
     vm.prank(borrower);
     address hooks2 = hooksFactory.deployHooksInstance(hooksTemplate, '');
 

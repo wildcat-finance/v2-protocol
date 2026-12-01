@@ -1,9 +1,10 @@
 # KYCRoleProvider
 
-Keepers write lender flags to a shared registry. Each policy provider checks those flags
-and returns a credential only when the calling hooks have an unreclaimed market slot.
-Wallet addresses, flags, expiries, and events are public. Keep identity records and other
-PII offchain. The audit scope pins the feature source and the Sepolia deployment. [V2 audit scope](../releases/kyc-role-provider-v2-audit-scope.md)
+Keepers write lender flags to a shared registry, and each policy provider checks those flags and
+only returns a credential when the calling hooks instance still has an unreclaimed market slot.
+Wallet addresses, flags, expiries, and events are all public onchain, so keep identity records and
+other PII offchain. For the pinned feature source, seven-file review scope, and Sepolia deployment,
+see the [v2 audit scope](../releases/kyc-role-provider-v2-audit-scope.md).
 
 ## Architecture
 
@@ -20,78 +21,79 @@ flowchart LR
   Provider -->|"meetsBank / meetsPolicies"| Registry
 ```
 
-The three contracts have fixed code and use no proxies. The registry makes no external
-calls. Keepers reconcile upstream KYC data offchain, so a factory redeployment can reuse
-the same registry. The registry uses the same storage and checks on each chain.
+None of the three contracts are upgradeable or behind proxies, and the registry makes no external
+calls. Keepers reconcile upstream KYC data offchain, so redeploying the factory doesn't require
+replacing the registry, and the registry runs the same storage layout and checks on every chain.
 
-- The registry stores lender flags and optional expiries. [KYCRegistry](../../src/providers/KYCRegistry.sol)
-- The factory deploys policies, allowlists Wildcat hooks factories, and tracks borrower
-  allowances and slots reserved on each hooks instance. [KYCRoleProviderFactory](../../src/providers/KYCRoleProviderFactory.sol)
-- Each ownerless provider enforces one immutable `BankPolicy[]`. Its `IRoleProvider`
-  entrypoints are read-only. [KYCRoleProvider](../../src/providers/KYCRoleProvider.sol)
+- [`KYCRegistry`](../../src/providers/KYCRegistry.sol) stores lender flags and optional expiries.
+- [`KYCRoleProviderFactory`](../../src/providers/KYCRoleProviderFactory.sol) deploys policies,
+  allowlists Wildcat hooks factories, and tracks borrower allowances and per-hooks slot ceilings.
+- [`KYCRoleProvider`](../../src/providers/KYCRoleProvider.sol) is an ownerless, read-only
+  `IRoleProvider` enforcing one immutable `BankPolicy[]`.
 
 ## `KYCRegistry`
 
-A lender's flags are grouped into 256-bit banks. A set bit means present. A new
-wallet has zero flags, so it can't meet a policy that requires even one bit.
+A lender's flags live in 256-bit banks where a set bit means present. A fresh wallet starts at zero,
+so it can't satisfy any policy that requires a bit.
 
 ### Roles and keeper trust model
 
-The registry administrator appoints and removes keepers, can prune empty wallets,
-and hands off control in two steps. The administrator needs a keeper grant to write
-flags. [ManagedRoleProvider](../../src/providers/ManagedRoleProvider.sol) · [IManagedRoleProvider](../../src/access/IManagedRoleProvider.sol)
+The registry administrator appoints and removes keepers, can prune empty wallets, and hands off
+control in two steps via [`ManagedRoleProvider`](../../src/providers/ManagedRoleProvider.sol)
+([`IManagedRoleProvider`](../../src/access/IManagedRoleProvider.sol)). The administrator still needs
+a keeper grant to write flags.
 
-A keeper can write flags and expiries for any wallet and choose the `sourceId` on each
-bank-update event. Revoking a compromised keeper with `setKeeper(keeper, false)` stops
-new writes. There is no global pause or automatic rollback. A trusted keeper has to
-correct any bad data already written.
+A keeper can write flags and expiries for any wallet and set whatever `sourceId` it wants on each
+`BankUpdated` event. Revoking a compromised keeper with `setKeeper(keeper, false)` stops new writes,
+but there's no global pause or automatic rollback; a trusted keeper has to overwrite any bad data
+already onchain.
 
 ### Storage, banks, and sparse expiry
 
-- The registry keeps lenders in an OpenZeppelin `EnumerableSet.AddressSet`. Use
+- Registered lenders live in an OpenZeppelin `EnumerableSet.AddressSet`, readable via
   `isRegistered`, `getRegisteredLendersCount`, or the half-open page
   `getRegisteredLenders(start, end)`.
-- `_flags[account][bank]` holds a `uint256` word. A `uint16` bank ID gives each wallet
-  65,536 banks of 256 flags each.
-- `_expiring[account][bank]` marks the set bits that carry a timestamp. `_expiries`
-  stores each inclusive `uint40` timestamp under `(uint256(bank) << 8) | uint256(bit)`
-  for that wallet. A bit with no expiry, such as a Soma flag with no timestamp,
-  needs no expiry write.
-- `(_expiring[account][bank] & ~_flags[account][bank]) == 0`. Setting a nonzero expiry
-  on an unset bit reverts with `BitNotSet`. Clearing a flag drops its marker.
-  `getBitExpiry` then returns zero, even if its old timestamp is still in storage.
-  A later grant can't pick up that timestamp.
-- `_nonZeroBankCount[account]` lets the registry check whether the wallet can be
-  pruned without scanning all its banks.
+- `_flags[account][bank]` holds one `uint256` word per `uint16` bank ID, giving each wallet 65,536
+  banks of 256 flags.
+- `_expiring[account][bank]` marks the set bits that carry a timestamp, and `_expiries` stores each
+  inclusive `uint40` timestamp under `(uint256(bank) << 8) | uint256(bit)` for that wallet. Flags
+  with no expiry (such as Soma flags, which carry no timestamp) skip expiry writes altogether.
+- `_expiring` stays a subset of `_flags`: `(_expiring[account][bank] & ~_flags[account][bank]) == 0`.
+  Setting a nonzero expiry on an unset bit reverts with `BitNotSet`. Clearing a flag drops its
+  expiry marker so `getBitExpiry` returns zero even though the old timestamp may still sit in
+  storage, and a later grant can't revive it.
+- `_nonZeroBankCount[account]` lets the registry check whether a wallet is safe to prune without
+  scanning its banks.
 
 ### Registration and keeper writes
 
-A lender can call `register()` with zero flags. The first keeper write of any nonzero
-bank also registers the wallet, so the lender can skip a separate transaction. Both
-paths emit `LenderRegistered`. A keeper or the administrator can prune empty wallets
-with `pruneUnverifiedLenders(accounts)`. One wallet with a set flag reverts the whole
-batch with `LenderHasFlags`.
+A lender can opt in with `register()` at zero flags, or skip that transaction: the first keeper
+write of any nonzero bank auto-registers the wallet. Both paths emit `LenderRegistered`. A keeper
+or the administrator can prune empty wallets with `pruneUnverifiedLenders(accounts)`, though one
+unregistered wallet or one wallet with any flag still set reverts the whole batch
+(`LenderNotRegistered` or `LenderHasFlags`).
 
-`replaceBank` and `replaceBanks` overwrite each bank as one 256-bit word. Writing zero
-to an empty bank doesn't register the wallet. A bit that stays set keeps its expiry.
-When a bit clears, an indexer must drop its expiry on `BankUpdated`. There is no
-separate `BitExpiryUpdated` for that change.
+`replaceBank` and `replaceBanks` overwrite each bank as one 256-bit word, and writing zero to an
+empty bank doesn't register the wallet. Bits that stay set keep their expiry. When a bit clears,
+there's no separate `BitExpiryUpdated` event; indexers should drop that bit's expiry when handling
+`BankUpdated`.
 
-`updateBank` and `updateBanks` apply `(prev | setMask) & ~clearMask`. Overlapping
-masks revert with `OverlappingMasks`. `setBitExpiry` and `setBitExpiries` set an
-inclusive timestamp or clear it with zero. In `syncFlags(replacements, updates, expiries)`,
-replacements run first, then masked updates, then expiries. All three steps are atomic.
+`updateBank` and `updateBanks` compute `(prev | setMask) & ~clearMask` and revert with
+`OverlappingMasks` if the two masks share a bit. `setBitExpiry` and `setBitExpiries` write an
+inclusive expiry timestamp or clear it with zero. In `syncFlags(replacements, updates, expiries)`,
+replacements run first, then masked updates, then expiries, all atomically in one call.
 
-`hasBit` checks whether a bit is set. `hasActiveBit` also checks
-`block.timestamp <= expiresAt` when the bit has an expiry. `meetsBank` requires
-`(flags & requiredMask) == requiredMask` and `(flags & forbiddenMask) == 0`.
-It uses `LibBit.ffs` to walk only the bits in `_expiring & requiredMask`. A forbidden
-bit blocks until a keeper clears it. One call to `meetsPolicies` checks every bank.
+`hasBit` checks raw bit presence, while `hasActiveBit` also checks `block.timestamp <= expiresAt`
+when the bit is marked expiring. `meetsBank` requires `(flags & requiredMask) == requiredMask` and
+`(flags & forbiddenMask) == 0`, then uses `LibBit.ffs` to walk only the bits in
+`_expiring & requiredMask`; forbidden bits ignore expiry and keep blocking until a keeper clears
+them. `meetsPolicies` evaluates every bank in one call.
 
 ## Canonical Wildcat bit-spec (`KYCFlags`)
 
-Wildcat assigns the flag numbers. The registry and the policy contracts work with the
-masks supplied to them. [KYCFlags](../../src/providers/KYCFlags.sol)
+Wildcat defines the standard bit layout in [`KYCFlags`](../../src/providers/KYCFlags.sol). Neither
+the registry nor the policy contracts enforce this schema themselves; they just evaluate whatever
+masks they're given.
 
 ### Bank `0`: Core compliance flags (all active-high)
 
@@ -105,26 +107,25 @@ masks supplied to them. [KYCFlags](../../src/providers/KYCFlags.sol)
 
 ### Bank `1` and beyond
 
-Bank `1` (`BankCountries`) reserves one bit per ISO 3166-1 country or territory.
-The assignments fit in a 256-bit word. Set the country-to-bit table in `KYCFlags`
-before deploying the first country policy. A deployed policy's masks are immutable.
-Policies that don't use bank 1 never read it.
+Bank `1` (`BankCountries`) reserves one bit per ISO 3166-1 country or territory inside a single
+256-bit word. Lock in the country-to-bit table in `KYCFlags` before deploying the first country
+policy, because a deployed policy's masks can't change. Policies that don't reference bank 1 never
+read it.
 
-Banks `2..65535` are available for other jurisdictions, vendor-specific attestations,
-and custom flags. Adding a bank doesn't require redeploying the registry.
+Banks `2..65535` are open for other jurisdictions, vendor-specific attestations, and custom flags.
+Adding a bank doesn't require redeploying the registry.
 
 ### Forward-compatible restrictions and provenance
 
-Wildcat's official policies include `MaskAllRestrictions` (`0xFFFFFFFF`) in the
-bank 0 forbidden mask. A restriction assigned to any reserved bit in `4..31` then
-applies to existing policies using that mask. The administrator needs to include it
-when publishing a policy. The factory accepts custom masks.
+Wildcat's official policies put `MaskAllRestrictions` (`0xFFFFFFFF`) in bank 0's forbidden mask,
+so any restriction assigned to reserved bits `4..31` later automatically blocks wallets under
+existing policies. That's a publishing convention rather than a factory check; the factory accepts
+custom masks.
 
-Bank 0 combines flags from all sources. `MaskSourceSoma` and `MaskSourceWildcat`
-record which sources contributed data about the wallet. Neither records who attested
-to an individual tier. A policy that needs one vendor to attest to a specific tier
-can require the tier in a dedicated vendor bank (`2+`). Existing policies using the
-combined bank can accept a new source without a borrower migration.
+Bank 0 pools flags across sources. `MaskSourceSoma` and `MaskSourceWildcat` record which sources
+wrote to the wallet, not who attested to each individual tier. If a policy needs one specific vendor
+to vouch for a tier, put that tier in a dedicated vendor bank (`2+`). Keeping combined policies on
+bank 0 lets Wildcat add a new source later without migrating borrowers.
 
 ### Example canonical policies
 
@@ -136,17 +137,17 @@ combined bank can accept a new source without a borrower migration.
 
 ## Soma `SomaGuard` integration spec
 
-The keeper mapping uses `SomaGuard` v1.0.0 on Ethereum mainnet at
-`0x5fa5fE11DfEe13fb2a3E9c64D53d679bA1EDcF20`. The guard has fixed code.
-`ISOMA` at `0x0f3dc00189dbcd1d0c574e48031270cae04c4adf` holds the guard reference.
+The keeper mapping targets `SomaGuard` v1.0.0 on Ethereum mainnet at
+`0x5fa5fE11DfEe13fb2a3E9c64D53d679bA1EDcF20`. That guard contract isn't upgradeable; `ISOMA` at
+`0x0f3dc00189dbcd1d0c574e48031270cae04c4adf` holds the active guard reference.
 
-`SomaGuard.privileges(account)` returns a packed `bytes32`. A zero stored word reads
-as `DEFAULT_PRIVILEGES = uint256(2**64 - 1)` (`0x0000...0000_ffff_ffff_ffff_ffff`).
-Soma manages expiry by changing bits onchain. Neither the contract nor the API supplies
-an issuance or expiry timestamp to copy into the registry.
+`SomaGuard.privileges(account)` returns a packed `bytes32`, where a zero stored word reads as
+`DEFAULT_PRIVILEGES = uint256(2**64 - 1)` (`0x0000...0000_ffff_ffff_ffff_ffff`). Soma handles
+expiry by changing bits onchain; neither the contract nor the API exposes an issuance or expiry
+timestamp to mirror into the registry.
 
-The mapping below uses `GET https://whitelist.soma.finance/privileges` and
-`GET https://whitelist.soma.finance/decode/{hex}`. The keeper checks the schema before syncing.
+The table below comes from `GET https://whitelist.soma.finance/privileges` and
+`GET https://whitelist.soma.finance/decode/{hex}`, and the keeper checks that schema before syncing.
 
 | Soma bit | Soma polarity | Soma key | Wildcat Bank `0` mapping |
 | ---: | --- | --- | --- |
@@ -166,96 +167,89 @@ The mapping below uses `GET https://whitelist.soma.finance/privileges` and
 
 ### Deriving `BitVerified` and `BitSourceSoma` from Soma
 
-Soma has no standalone `verified` bit. Derive the two Wildcat flags independently.
+Soma has no standalone `verified` bit, so derive these two Wildcat flags independently:
 
-- Set `BitSourceSoma` (128) when `SomaGuard.privileges(wallet) != DEFAULT_PRIVILEGES`.
-  A restriction alone is enough to mark the source.
-- Set `BitVerified` (32) only when at least one tier (`trade | accredited | corporate`)
-  and exactly one jurisdiction (`countryUS ^ countryNonUS`) are set. A default wallet,
-  a wallet with restrictions alone, and a wallet with both country bits set all fail
-  that test. A missing tier or jurisdiction also fails.
+- Set `BitSourceSoma` (128) whenever `SomaGuard.privileges(wallet) != DEFAULT_PRIVILEGES`. A
+  restriction alone is enough to mark Soma as a source.
+- Set `BitVerified` (32) only when at least one tier (`trade | accredited | corporate`) and
+  exactly one jurisdiction (`countryUS ^ countryNonUS`) are set. A default wallet, a wallet with
+  restrictions alone, a wallet missing a tier or jurisdiction, or a wallet with both country bits
+  set all fail this check.
 
 ### Keeper arbitration and multi-chain sync
 
-The offchain keeper translates Soma data for each chain's registry. These are the
-keeper's rules on Ethereum, Plasma, Ink, or any other chain using the registry.
+The offchain keeper translates Soma state into each chain's registry (Ethereum, Plasma, Ink, or any
+other chain running `KYCRegistry`) under these rules:
 
-1. Before each sync, check `GET /privileges` against the expected `index` and `negation`
-   for every mapped key. If the schema changes, pause new grants, keep sending
-   restrictions, and alert ops.
-2. On each sweep, poll `SomaGuard.paused()` and watch `Paused` and `Unpaused` on
-   `SomaGuard` and `ISOMA`. `batchFetch()` still returns the wallet's word during a
-   global pause, and `batchUpdate` can still add restrictions. Keep syncing restrictions
-   and removals, pause new positive grants, and alert ops. Existing lenders keep their
-   other flags unless ops freezes them. Resume normal sync after the pause ends.
-   Alert ops if bit 255 appears on a lender wallet.
-3. Subscribe to `SomaGuard.BatchUpdate` and `SomaGuard.BatchUpdateSingle`. Reconcile
-   registered lenders with `SomaGuard.batchFetch(accounts)` and watch `ISOMA.SOMAUpgraded`
-   for a replacement guard.
-4. If `uint64(uint256(raw)) != type(uint64).max`, map cleared bits 0, 1, and 2 to
-   `BLACKLISTED`, `LOCKED`, and `PAUSED` respectively. A cleared bit in `3..63` sets
-   `UNKNOWN_RESTRICTION`. A locked or paused wallet can still have permission bits set.
-5. Merge grants from active sources with OR. Apply restrictions from every source
-   and set the corresponding `SOURCE_*` flags. If active sources disagree on
-   `COUNTRY_US` and `COUNTRY_NON_US`, clear `BitVerified` and alert ops. Use `syncFlags`
-   when a bit's supporting sources change. Set `expiresAt = 0` if any active source
-   grants the bit without expiry. Otherwise use the latest supporting expiry.
-   `replaceBank` alone keeps the previous expiry on bits that stay set.
-6. Reconcile billable Soma wallets offchain. Compare `KYCRegistry.getRegisteredLenders`
-   with `SomaGuard.batchFetch` and `MaskSourceSoma` to identify registered wallets
-   carrying Soma data.
+1. Before each sync, verify `GET /privileges` against the expected `index` and `negation` for every
+   mapped key. If the schema changes, pause new grants, keep pushing restrictions, and alert ops.
+2. On each sweep, poll `SomaGuard.paused()` and watch `Paused` and `Unpaused` on `SomaGuard` and
+   `ISOMA`. `batchFetch()` still returns wallet words during a global pause and `batchUpdate` can
+   still add restrictions, so keep syncing restrictions and removals while pausing new positive
+   grants and alerting ops. Existing lenders keep their other flags unless ops freezes them; resume
+   normal sync once the pause ends. Alert ops if bit 255 shows up on a lender wallet.
+3. Subscribe to `SomaGuard.BatchUpdate` and `SomaGuard.BatchUpdateSingle`, reconcile registered
+   lenders with `SomaGuard.batchFetch(accounts)`, and watch `ISOMA.SOMAUpgraded` for a replacement
+   guard.
+4. If `uint64(uint256(raw)) != type(uint64).max`, map cleared bits 0, 1, and 2 to `BLACKLISTED`,
+   `LOCKED`, and `PAUSED`, and map any cleared bit in `3..63` to `UNKNOWN_RESTRICTION`. A locked or
+   paused wallet can still have permission bits set.
+5. Merge grants across active sources with OR, apply restrictions from every source, and set the
+   corresponding `SOURCE_*` flags. If active sources disagree on `COUNTRY_US` and `COUNTRY_NON_US`,
+   clear `BitVerified` and alert ops. Use `syncFlags` when a bit's supporting sources change: set
+   `expiresAt = 0` if any active source grants the bit without expiry, or use the latest supporting
+   expiry otherwise (`replaceBank` alone keeps the previous expiry on bits that stay set).
+6. Reconcile billable Soma wallets offchain by comparing `KYCRegistry.getRegisteredLenders` against
+   `SomaGuard.batchFetch` and `MaskSourceSoma` to find registered wallets carrying Soma data.
 
 ## `KYCRoleProvider` and policy design
 
-Each provider is immutable, ownerless, and read-only (`isPullProvider == true`).
-It stores the first bank's ID and masks and `_hasExtraPolicies` as immutables.
-For a single bank, `meetsPolicy(account)` calls `registry.meetsBank` with no storage
-reads on the provider. For multiple banks, it reconstructs `policies()` from those
-immutables and `_extraPolicies`, then checks them in one call to `registry.meetsPolicies`.
+Each provider is immutable, ownerless, and read-only (`isPullProvider == true`). It stores the first
+bank's ID and masks along with `_hasExtraPolicies` as immutables, so single-bank `meetsPolicy(account)`
+calls go straight to `registry.meetsBank` with zero storage reads on the provider. Multi-bank policies
+reconstruct `policies()` from those immutables plus `_extraPolicies` and check them in one call to
+`registry.meetsPolicies`.
 
-Anyone can call `meetsPolicy` to check the lender. `getCredential(account)` and
-`validateCredential(account, data)` also check `factory.isHooksAuthorized(msg.sender)`.
-Both return zero for an unauthorized caller or an ineligible lender. On success they
-return `block.timestamp.toUint32()`. A timestamp above `type(uint32).max` reverts.
-The `data` payload doesn't affect the result.
+Anyone can call `meetsPolicy` to preview lender eligibility. `getCredential(account)` and
+`validateCredential(account, data)` also check `factory.isHooksAuthorized(msg.sender)`, returning
+zero for an unauthorized caller or an ineligible lender, and `block.timestamp.toUint32()` on success
+(reverting past `type(uint32).max`). `data` doesn't affect the result.
 
-`BaseAccessControls` accepts the first matching pull provider. To admit US accredited
-lenders or non-US lenders, attach both policies to the same hooks. The second policy
-uses no extra slot.
+Because `BaseAccessControls` accepts the first pull provider that returns a valid credential,
+admitting either US accredited lenders or non-US lenders is just attaching both policies to the same
+hooks instance. The second policy costs no extra slot.
 
 ## `KYCRoleProviderFactory` and entitlements
 
 ### Entitlement boundary and billing
 
-The factory tracks borrower market slots for Wildcat's official policies. Billing uses
-that record offchain. `KYCRegistry` and `meetsPolicy` are public reads, and indexers
-can read the `BankUpdated` events. A custom `IRoleProvider` can query the registry
-directly outside Wildcat's UI, SDK, and subgraph. Any restriction on that use in a
-borrower agreement is enforced offchain.
+The factory tracks borrower market slots for Wildcat's official policies, and billing reads that
+record offchain. `KYCRegistry` and `meetsPolicy` are public reads and `BankUpdated` events are
+public too, so a custom `IRoleProvider` could read the registry directly outside Wildcat's UI, SDK,
+and subgraph; any restriction against doing that sits in the borrower agreement offchain.
 
-`usedSlots[borrower]` counts unreclaimed market reservations across that borrower's
-hooks. Detaching the last KYC provider from an open market leaves the slot charged.
-Closing the market makes it eligible for reclamation.
+`usedSlots[borrower]` counts unreclaimed market reservations across all of that borrower's hooks.
+Detaching the last KYC provider from an open market leaves the slot charged until the market closes
+and gets reclaimed.
 
 ### Policy catalog and allowances
 
-- Only the factory administrator can call `deployRoleProvider(name, policies)`.
-  The provider requires a nonempty list in strictly increasing bank order. Each
-  bank must test at least one bit, its masks must be disjoint, and at least one
-  bank must require a bit. The factory deploys with CREATE2 and deduplicates by
-  `keccak256(abi.encode(policies))`. A different name doesn't create a new policy.
-- `setProviderAttachmentEnabled(provider, false)` lets clients filter the catalog
-  and blocks new attachments through `createRoleProvider`. Authorized hooks can
-  still use an attached policy or call `hooks.addRoleProvider` directly.
-- Lowering `borrowerAllowance` below `usedSlots[borrower]` stops net new reservations.
-  Hooks with unreclaimed slots can still get credentials.
-- `setHooksFactory(hooksFactory, false)` blocks first authorizations and later ceiling
-  increases (`delta > 0`) for that factory. It leaves existing slots active.
+- Only the factory administrator can call `deployRoleProvider(name, policies)`. Policies must be
+  non-empty with strictly increasing bank IDs; each bank must test at least one bit with disjoint
+  masks, and at least one bank must require a bit. Deployment uses CREATE2 and deduplicates on
+  `keccak256(abi.encode(policies))`, so renaming an existing policy won't deploy a second one.
+- `setProviderAttachmentEnabled(provider, false)` lets clients filter the catalog and blocks new
+  attachments through `createRoleProvider`, while authorized hooks can still use an already-attached
+  policy or call `hooks.addRoleProvider` directly.
+- Lowering `borrowerAllowance` below `usedSlots[borrower]` stops net new reservations without
+  disrupting hooks that already hold an unreclaimed slot.
+- `setHooksFactory(hooksFactory, false)` blocks first authorizations and later ceiling increases
+  (`delta > 0`) for that factory, leaving existing slots active.
 
 ### Hooks authorization, rotation, and closed-market reclamation
 
-The factory records who pays for a hooks instance and how much of its ceiling has
-already been reclaimed.
+The factory records who pays for a hooks instance and how much of its ceiling has already been
+reclaimed:
 
 ```solidity
 struct HooksAuthorization {
@@ -266,105 +260,102 @@ struct HooksAuthorization {
 }
 ```
 
-**Fresh credentials.** `isHooksAuthorized(hooksInstance)` is true while
-`approvedMarketCount > reclaimedMarketCount`. An allowance cut or an extra market
-on shared hooks leaves existing slots active. Reclaiming the last slot stops new
-credentials. The record still appears in `getBorrowerAuthorizedHooks`. Reserve another
-slot to resume issuance. The hooks' TTL controls any cached credentials. After closure,
-known lenders can still queue and collect their shares. A gated transfer to a new
-recipient who needs a fresh credential still requires an active slot.
+**Fresh credentials.** `isHooksAuthorized(hooksInstance)` stays true while
+`approvedMarketCount > reclaimedMarketCount`. An allowance cut or an extra market deployed onto
+shared hooks won't break existing slots, but reclaiming the last slot stops new credentials (the
+record stays in `getBorrowerAuthorizedHooks`, and reserving another slot resumes issuance). The
+hooks' TTL governs any cached credentials. After closure, known lenders can still queue withdrawals
+and claim their shares, though a gated transfer to a new recipient who needs a fresh credential
+still requires an active slot.
 
-**Shared hooks.** `getHooksOverage(hooksInstance)` reports the number of deployed
-markets above the recorded ceiling, including after all slots are reclaimed. It returns
-zero for hooks with no record or within their ceiling. `HooksFactory.deployMarket`
-doesn't call the KYC factory. The frontend should default to separate hooks for each
-KYC market, or check allowance before deploying onto shared hooks. Ops can reconcile
-shared hooks with market deployment events and `getHooksOverage`.
+**Shared hooks.** `getHooksOverage(hooksInstance)` reports how many deployed markets exceed the
+recorded ceiling, even after all slots are reclaimed; it returns zero if there's no record or
+deployed markets are within the ceiling. Because `HooksFactory.deployMarket` doesn't call the KYC
+factory, the frontend should default to separate hooks per KYC market or check allowance before
+deploying onto shared hooks. Ops can reconcile shared hooks from market deployment events and
+`getHooksOverage`.
 
 **Attaching a policy.** `hooks.createRoleProvider(kycFactory, ttl, abi.encode(KYCRoleProviderAttachInputs))`
-authorizes the calling hooks and returns an existing policy for `BaseAccessControls`
-to attach in the same transaction. Adding a second policy at the same ceiling consumes
-zero slots, even at the borrower's allowance limit. The ceiling must still cover the
-deployed markets. If there are more markets than slots, raise the ceiling before
-attaching through the factory.
+authorizes the calling hooks and returns an existing policy for `BaseAccessControls` to attach in
+the same transaction. Adding a second policy at the same ceiling uses zero slots even when the
+borrower is at their allowance cap, as long as the ceiling still covers every deployed market; if
+deployed markets exceed the ceiling, raise it before attaching through the factory.
 
-When `slotReclamationEnabled` is true, pass closed-market indices in
-`closedMarketsToReclaim` with an authorization or ceiling increase. Closures on the
-calling hooks offset the requested slots. A first authorization checks `borrowerAllowance`
-even if every requested slot is offset. On an increase, the factory checks allowance
-only if the increase adds slots after counting those closures. That lets a borrower
-reconcile a shared hook after an allowance cut. A positive ceiling increase still
-requires an allowlisted hooks factory.
+While `slotReclamationEnabled` is true, you can pass `closedMarketsToReclaim` with an authorization
+or ceiling increase. Closures on the target hooks instance offset the requested slots directly, and
+closures on other hooks refund through their own records. First authorization still checks
+`borrowerAllowance` even when every requested slot is offset; an expansion only checks allowance if
+it adds net slots after those closures, so a borrower can reconcile an over-cap shared hooks
+instance even after an allowance cut. Any positive ceiling increase still requires an allowlisted
+hooks factory.
 
-Inline claims skip markets already reclaimed, so someone reclaiming first can't
-break the attachment. A standalone duplicate claim reverts with `MarketAlreadyReclaimed`.
-On first authorization or a ceiling increase, `HooksAuthorized` precedes the inline
-`ClosedMarketSlotReclaimed` events. Attaching at the same ceiling can process claims
-without emitting a new authorization event for the attachment.
+Inline claims skip markets that were already reclaimed so a front-running reclaim can't break the
+attachment, whereas a standalone duplicate claim reverts with `MarketAlreadyReclaimed`. On a first
+authorization or ceiling increase, `HooksAuthorized` emits before the inline
+`ClosedMarketSlotReclaimed` events; attaching at the same ceiling can still process claims without
+emitting a new `HooksAuthorized`.
 
-**Unused reservations.** `reduceUnusedSlots(hooksInstance, newApprovedMarketCount)`
-returns unused slots to the borrower. The ceiling can't fall below the deployed market
-count. Reducing it to zero on empty hooks deletes the record.
+**Unused reservations.** `reduceUnusedSlots(hooksInstance, newApprovedMarketCount)` refunds unused
+slots above the deployed market count. The ceiling can't drop below the deployed count, and reducing
+an empty hooks instance to zero deletes its record.
 
-**Closed markets.** Anyone can call `reclaimClosedMarket(hooksInstance, marketIndex)`
-or `reclaimClosedMarkets(claims)` while reclamation is enabled. It starts enabled and
-the factory administrator can turn it off. The index must be below both the approved
-count and the deployed count. The factory gets the market address from the hooks
-factory and marks `closedMarketReclaimed[market]` before calling `market.updateState()`.
-That commits a v2.5 scheduled closure. If `market.isClosed()` is still false, the
-transaction reverts, including the mark.
+**Closed markets.** Anyone can call `reclaimClosedMarket(hooksInstance, marketIndex)` or
+`reclaimClosedMarkets(claims)` while reclamation is enabled (it starts enabled and the factory
+administrator can toggle it off). `marketIndex` must sit below both `approvedMarketCount` and the
+deployed market count. The factory looks up the market from the hooks factory, marks
+`closedMarketReclaimed[market]` before calling `market.updateState()` (which commits a v2.5
+scheduled closure), and reverts the whole call, mark included, if `market.isClosed()` is still false.
 
-A successful claim increments `reclaimedMarketCount`. Within the approved ceiling,
-it also decreases `usedSlots[auth.borrower]` by one and leaves `approvedMarketCount`
-alone. Above the ceiling, the next uncovered market takes the slot. The factory raises
-`approvedMarketCount` by one, leaves `usedSlots` unchanged, and emits `HooksAuthorized`
+A successful reclaim increments `reclaimedMarketCount`. When deployed markets are within the
+ceiling, it decrements `usedSlots[auth.borrower]` by one and leaves `approvedMarketCount` alone.
+When deployed markets exceed the ceiling, the next uncovered market absorbs that slot: the factory
+raises `approvedMarketCount` by one, leaves `usedSlots` unchanged, and emits `HooksAuthorized`
 before `ClosedMarketSlotReclaimed`.
 
-**Hooks-admin rotation.** If `hooks.borrower()` changes, the new hooks borrower or
-the factory administrator can call `migrateHooksBorrower(hooksInstance)`. The factory
-checks the new borrower's allowance, credits the old borrower, and charges the new one
-for `approvedMarketCount - reclaimedMarketCount`. Reclaimed slots stay in the record.
+**Hooks-admin rotation.** If `hooks.borrower()` changes, the new hooks borrower or the factory
+administrator can call `migrateHooksBorrower(hooksInstance)`. The factory checks the new borrower's
+allowance, credits the old borrower, and charges the new one for the unreclaimed slots
+(`approvedMarketCount - reclaimedMarketCount`); reclaimed slots stay on the record.
 
 ### Borrower flows
 
 | Situation | Calls in order | Slot effect |
 | --- | --- | --- |
-| Attach the first policy to an existing market | `hooks.createRoleProvider(kycFactory, ttl, inputs)` | Closed markets on the same hooks can offset the requested slots. Pass their indices in `closedMarketsToReclaim`. |
-| Attach a second policy, such as Reg D alongside Reg S | `hooks.addRoleProvider(provider2, ttl)` or `hooks.createRoleProvider(...)` | Uses no extra slot at the same ceiling. |
-| Deploy the market and hooks together | 1. `deployMarketAndHooks` with `existingProviders: [provider]`<br/>2. `kycFactory.authorizeHooks(hooksFactory, hooks, 1)` | The hooks factory registers the instance after its constructor runs. The provider returns zero until the second transaction. |
-| Reserve before deploying a market | 1. `deployHooksInstance`<br/>2. `hooks.createRoleProvider(...)` with `targetApprovedMarketCount = 1`<br/>3. `deployMarket` | The second call checks allowance. If it succeeds, the provider can issue credentials from market creation. |
-| Add a market to authorized shared hooks | 1. `kycFactory.authorizeHooks(hooksFactory, hooks, current + 1)`<br/>2. `deployMarket` | Raising the ceiling first keeps `getHooksOverage == 0`. Deploying first leaves live slots active, and `getHooksOverage` reports the excess. |
-| Move slots after a v2.5 hooks-admin transfer | `kycFactory.migrateHooksBorrower(hooks)` | The new hooks administrator or factory administrator can move the remaining slots so the new borrower can reserve more. |
+| Attach the first policy to an existing market | `hooks.createRoleProvider(kycFactory, ttl, inputs)` | Closed markets on the same hooks offset the requested slots if passed in `closedMarketsToReclaim`. |
+| Attach a second policy (e.g. Reg D alongside Reg S) | `hooks.addRoleProvider(provider2, ttl)` or `hooks.createRoleProvider(...)` | Uses no extra slot at the same ceiling. |
+| Deploy market and hooks together | 1. `deployMarketAndHooks` with `existingProviders: [provider]`<br/>2. `kycFactory.authorizeHooks(hooksFactory, hooks, 1)` | The hooks factory registers the instance after its constructor runs, so the provider returns zero until step 2. |
+| Reserve before deploying a market | 1. `deployHooksInstance`<br/>2. `hooks.createRoleProvider(...)` with `targetApprovedMarketCount = 1`<br/>3. `deployMarket` | Step 2 checks allowance; if it succeeds, the provider can issue credentials from market creation. |
+| Add a market to authorized shared hooks | 1. `kycFactory.authorizeHooks(hooksFactory, hooks, current + 1)`<br/>2. `deployMarket` | Raising the ceiling first keeps `getHooksOverage == 0`. Deploying first leaves live slots active and reports the excess in `getHooksOverage`. |
+| Move slots after a v2.5 hooks-admin transfer | `kycFactory.migrateHooksBorrower(hooks)` | The new hooks admin or factory admin moves remaining slots so the new borrower can reserve more. |
 
 ## Hook compatibility and TTL
 
 `BaseAccessControls` caches a lender's approval on each hooks instance through
-`credentialTimestamp + ttl`. With a positive TTL, a cached lender can still deposit
-after a flag clears or expires, or after the hooks lose their last slot. Default the
-frontend to `TTL = 0` for KYC policies. V2.0/v2.1 hooks can still reuse a zero-TTL
-approval at the same block timestamp (`block.timestamp <= lastApprovalTimestamp`).
-V2.5 hooks ask the pull provider again, even at the same timestamp.
+`credentialTimestamp + ttl`, so a positive TTL can let a cached lender keep depositing after a flag
+clears or expires, or after the hooks lose their last slot. Default the frontend to `TTL = 0` for
+KYC policies. Even at zero TTL, v2.0/v2.1 hooks can reuse an approval at the same block timestamp
+(`block.timestamp <= lastApprovalTimestamp`), while v2.5 hooks ask the pull provider again every
+time.
 
-A known lender can still receive market tokens, queue withdrawals, and claim under
-that market's rules after losing KYC eligibility. The market checks sanctions separately
-through `WildcatSanctionsSentinel`. The policy provider has no administrator who can
-revoke hooks credentials.
+Once a wallet is a known lender on a market, losing KYC eligibility doesn't stop it from receiving
+market tokens, queueing withdrawals, or claiming under that market's rules. Sanctions stay separate
+in `WildcatSanctionsSentinel`, and because policy providers are ownerless, no provider admin can
+revoke cached hooks credentials.
 
 | Surface | v2.0 / v2.1 | v2.5 |
 | --- | --- | --- |
 | `IRoleProvider` | The hooks instance calls the provider. | Same caller and interface. |
 | `HooksFactory` | `isHooksInstance`, `getMarketsForHooksInstanceCount`, `getMarketsForHooksInstance(hooks, start, end)` | Same getters. |
-| `IHooks.borrower()` | Immutable hooks borrower. | Alias for `administrator`. After rotation, use `migrateHooksBorrower` to change the account charged for slots. |
-| `IWildcatMarket.updateState()` and `isClosed()` | Reclamation updates the market before checking closure. | Same calls. The update commits any projected scheduled closure. |
+| `IHooks.borrower()` | Immutable hooks borrower. | Alias for `administrator`. After rotation, call `migrateHooksBorrower` to move slot accounting. |
+| `IWildcatMarket.updateState()` and `isClosed()` | Reclamation updates the market before checking closure. | Same calls; `updateState()` commits any projected scheduled closure. |
 
 ## Canonical build and verification
 
-Use Foundry `v1.8.3` and Solc `0.8.25` for both builds. The v2.0/v2.1 feature
-uses the `ir` profile with 50,000 optimizer runs. The Sepolia v2.5.10 release
-uses its own `deploy` profile with one optimizer run. Both target Cancun and
-compile via IR. The unoptimized `default` profile is for local tests.
+Both builds use Foundry `v1.8.3`, Solc `0.8.25`, Cancun, and `--via-ir`. The v2.0/v2.1 feature uses
+the `ir` profile (50,000 optimizer runs), while the Sepolia v2.5.10 release uses its own `deploy`
+profile (one optimizer run). The unoptimized `default` profile is for local tests.
 
-Build the v2.0/v2.1 artifacts from the audit checkout.
+Build the v2.0/v2.1 artifacts from the audit checkout:
 
 ```sh
 FOUNDRY_PROFILE=ir forge build --sizes \
@@ -379,7 +370,7 @@ FOUNDRY_PROFILE=ir forge build --sizes \
 | `KYCRoleProvider` | 2,989 B | 2,037 B |
 | `KYCRoleProviderFactory` | 23,492 B | 14,630 B |
 
-Run the five KYC suites in each feature-branch profile.
+Run the five KYC suites in both feature-branch profiles:
 
 ```sh
 FOUNDRY_PROFILE=default forge test --match-path 'test/providers/*.t.sol' --summary
@@ -388,9 +379,9 @@ FOUNDRY_PROFILE=ir forge test --match-path 'test/providers/*.t.sol' --summary
 
 ### Test both builds against v2.5
 
-From the audit checkout, create a disposable worktree at the source commit
-recorded for Sepolia. Supply the feature artifacts built above and the three
-test fixtures. The release checkout supplies its own contracts and libraries.
+From the audit checkout, create a disposable worktree at the Sepolia release commit and copy in the
+feature artifacts built above plus the three test fixtures (the release checkout supplies its own
+contracts and libraries):
 
 ```sh
 V25_CHECKOUT="$(mktemp -d)/v2-protocol"
@@ -406,10 +397,9 @@ for contract in KYCRegistry KYCRoleProvider KYCRoleProviderFactory; do
 done
 ```
 
-Build the release artifacts and run the same eight checks against each set.
-The fixtures verify the runtime bytecode and the constructor's immutable
-values, then exercise standard and revolving markets, including scheduled
-closure.
+Build the release artifacts and run the same eight tests against both artifact sets. The fixtures
+verify the runtime bytecode and constructor immutables, then exercise standard and revolving
+markets, including scheduled closure:
 
 ```sh
 cd "$V25_CHECKOUT"

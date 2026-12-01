@@ -39,7 +39,7 @@ pragma solidity 0.8.25;
 
 import '../access/IManagedRoleProvider.sol';
 
-/// @notice required and forbidden active-high bitmasks for one 256-bit register bank.
+/// @notice required and forbidden active-high bitmasks for one 256-bit bank.
 ///
 /// @param bank          16-bit bank index (`0` = core, `1` = countries, `2+` = extensions).
 /// @param requiredMask  bits that must all be set and unexpired.
@@ -50,7 +50,7 @@ struct BankPolicy {
   uint256 forbiddenMask;
 }
 
-/// @notice full-word replacement for one lender register bank.
+/// @notice full-word replacement for one lender bank.
 struct BankReplacement {
   address account;
   uint16 bank;
@@ -58,7 +58,7 @@ struct BankReplacement {
   uint8 sourceId;
 }
 
-/// @notice masked set/clear update for one lender register bank.
+/// @notice masked set/clear update for one lender bank.
 struct BankUpdate {
   address account;
   uint16 bank;
@@ -67,7 +67,7 @@ struct BankUpdate {
   uint8 sourceId;
 }
 
-/// @notice optional inclusive per-bit expiry (`expiresAt == 0` removes expiry).
+/// @notice optional inclusive per-bit expiry (`expiresAt == 0` clears the expiry).
 struct BitExpiryInput {
   address account;
   uint16 bank;
@@ -76,11 +76,11 @@ struct BitExpiryInput {
 }
 
 // ┌─ IKYCRegistry ─────────────────────────────────────────────────────────────
-/// @notice Wildcat's lender registry. each account stores its KYC flags in 256-bit banks.
+/// @notice Wildcat's lender registry, storing each account's KYC flags in 256-bit banks.
 ///
-/// @dev the registry makes no external calls and assigns no meaning to individual bits.
-///      a set bit is present. required bits stay valid through their expiry timestamp.
-///      a forbidden bit blocks until a keeper clears it, even if its expiry has passed.
+/// @dev makes no external calls and assigns no meaning to individual bits; a set bit means
+///      present. required bits stay valid through their expiry timestamp, while forbidden
+///      bits keep blocking until a keeper clears them, even past expiry.
 interface IKYCRegistry is IManagedRoleProvider {
   // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
 
@@ -93,7 +93,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   /// @notice emitted when an empty wallet is pruned from the registered lender set.
   event LenderRemoved(address indexed caller, address indexed account);
 
-  /// @notice emitted when a keeper writes a lender's 256-bit register bank.
+  /// @notice emitted when a keeper writes a lender's 256-bit bank.
   event BankUpdated(
     address indexed keeper,
     address indexed account,
@@ -103,7 +103,7 @@ interface IKYCRegistry is IManagedRoleProvider {
     uint8 sourceId
   );
 
-  /// @notice emitted when a keeper sets or clears an optional per-bit expiry timestamp.
+  /// @notice emitted when a keeper sets or clears a per-bit expiry timestamp.
   event BitExpiryUpdated(
     address indexed keeper,
     address indexed account,
@@ -129,7 +129,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   /// @dev `setMask` and `clearMask` can't share bits.
   error OverlappingMasks();
 
-  /// @dev can't attach a nonzero `expiresAt` to a bit that isn't currently set.
+  /// @dev can't set a nonzero `expiresAt` on a bit that isn't set.
   error BitNotSet();
 
   /// @dev wallet is already in the registered lender set.
@@ -138,7 +138,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   /// @dev wallet isn't in the registered lender set.
   error LenderNotRegistered();
 
-  /// @dev can't prune a wallet that still has nonzero flags in any bank.
+  /// @dev can't prune a wallet that still has flags set in any bank.
   error LenderHasFlags();
 
   /// @dev pagination `start` exceeds `end`.
@@ -169,19 +169,19 @@ interface IKYCRegistry is IManagedRoleProvider {
   // ░░▒▒▓▓██ [ FLAGS AND EXPIRIES ] ───────────────────────────────────────────
 
   // ┌─ replaceBank ─────
-  /// @notice overwrite one lender's 256-bit bank atomically, auto-registering if nonzero.
+  /// @notice overwrite one lender's 256-bit bank, auto-registering if nonzero.
   function replaceBank(BankReplacement calldata input) external;
 
   // ┌─ replaceBanks ─────
-  /// @notice overwrite a batch of lender register banks atomically.
+  /// @notice overwrite a batch of lender banks; any invalid entry reverts the whole call.
   function replaceBanks(BankReplacement[] calldata inputs) external;
 
   // ┌─ updateBank ─────
-  /// @notice set and clear disjoint bitmasks on one lender's bank atomically.
+  /// @notice set and clear disjoint bitmasks on one lender's bank.
   function updateBank(BankUpdate calldata input) external;
 
   // ┌─ updateBanks ─────
-  /// @notice apply a batch of masked bank updates atomically.
+  /// @notice apply a batch of masked bank updates; any invalid entry reverts the whole call.
   function updateBanks(BankUpdate[] calldata inputs) external;
 
   // ┌─ setBitExpiry ─────
@@ -189,13 +189,13 @@ interface IKYCRegistry is IManagedRoleProvider {
   function setBitExpiry(BitExpiryInput calldata input) external;
 
   // ┌─ setBitExpiries ─────
-  /// @notice set or clear a batch of per-bit expiries atomically.
+  /// @notice set or clear a batch of per-bit expiries; any invalid entry reverts the whole call.
   function setBitExpiries(BitExpiryInput[] calldata inputs) external;
 
   // ┌─ syncFlags ─────
-  /// @notice apply bank replacements, masked bank updates, and per-bit expiries atomically.
+  /// @notice apply bank replacements, masked bank updates, and per-bit expiries in one call.
   ///
-  /// @dev replacements run first, then masked updates, then expiries. a keeper can grant a bit
+  /// @dev runs replacements, then masked updates, then expiries, so a keeper can grant a bit
   ///      and set its expiry in the same transaction.
   function syncFlags(
     BankReplacement[] calldata replacements,
@@ -245,7 +245,7 @@ interface IKYCRegistry is IManagedRoleProvider {
   function hasActiveBit(address account, uint16 bank, uint8 bit) external view returns (bool);
 
   // ┌─ meetsBank ─────
-  /// @notice report whether `account` satisfies `requiredMask` (active) and `forbiddenMask` (absent) on `bank`.
+  /// @notice report whether `account` has all `requiredMask` bits active and all `forbiddenMask` bits clear on `bank`.
   function meetsBank(
     address account,
     uint16 bank,

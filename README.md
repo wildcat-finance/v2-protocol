@@ -4,8 +4,7 @@ Here's the code. Enjoy it.
 
 ### KYC role provider v2 audit
 
-The scope lists the seven files to review, their Sepolia deployment, and the tests for v2.0, v2.1, and v2.5.
-The provider spec covers lender flags, policy checks, and borrower market slots. [Audit scope](./docs/releases/kyc-role-provider-v2-audit-scope.md) · [Provider spec](./docs/hooks/kyc-role-provider.md)
+The [audit scope](./docs/releases/kyc-role-provider-v2-audit-scope.md) lists the seven Solidity files to review, their Sepolia deployment, and the test runs for v2.0, v2.1, and v2.5. For how lender flags, policy checks, and borrower market slots fit together, see the [provider spec](./docs/hooks/kyc-role-provider.md).
 
 For other bits and pieces:
 

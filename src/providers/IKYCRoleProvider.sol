@@ -35,8 +35,8 @@ interface IKYCRoleProvider is IRoleProvider {
   /// @dev factory address can't be zero.
   error InvalidFactory();
 
-  /// @dev bank IDs must increase. each bank must test at least one bit and its masks can't overlap.
-  ///      the policy must require at least one bit across all banks.
+  /// @dev bank IDs must be strictly increasing. each bank must test at least one bit with disjoint
+  ///      masks, and the policy must require at least one bit across all banks.
   error InvalidPolicy();
 
   // ░░▒▒▓▓██ [ CONFIGURATION ] ────────────────────────────────────────────────
@@ -46,7 +46,7 @@ interface IKYCRoleProvider is IRoleProvider {
   function registry() external view returns (IKYCRegistry);
 
   // ┌─ factory ─────
-  /// @notice return the factory that checks the calling hooks instance's slot.
+  /// @notice return the factory that gates calling hooks instances on an unreclaimed slot.
   function factory() external view returns (IKYCRoleProviderFactory);
 
   // ┌─ name ─────

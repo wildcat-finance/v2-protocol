@@ -51,7 +51,7 @@ contract KYCRoleProvider is IKYCRoleProvider {
   /// @param registry_ shared `KYCRegistry` holding lender flag banks.
   /// @param factory_  factory that checks whether the calling hooks instance has an unreclaimed slot.
   /// @param name_     human-readable policy label.
-  /// @param policies_ bank IDs in ascending order with disjoint masks and at least one required bit overall.
+  /// @param policies_ strictly ascending bank entries with disjoint, non-empty masks and at least one required bit.
   constructor(
     IKYCRegistry registry_,
     IKYCRoleProviderFactory factory_,

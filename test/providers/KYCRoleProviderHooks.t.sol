@@ -242,14 +242,14 @@ contract KYCRoleProviderHooksTest is Test {
   function test_unapprovedHooks_FailsClosedUntilAuthorized() external {
     _setFlags(NonUSLender, NonUSReq);
 
-    // borrower attaches shared provider directly without authorizing hooks -> still blocked.
+    // attaching the shared provider directly without authorizing hooks stays blocked.
     vm.prank(OpenBorrower);
     BaseAccessControls(address(openHooks)).addRoleProvider(address(nonUSProvider), 1 hours);
 
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     _deposit(openHooks, OpenMarket, NonUSLender, '');
 
-    // once authorized, the already-attached provider immediately starts returning credentials.
+    // once authorized, the already-attached provider starts returning credentials.
     vm.prank(OpenBorrower);
     factory.authorizeHooks(address(hooksFactory), address(openHooks), 1);
 
@@ -263,7 +263,7 @@ contract KYCRoleProviderHooksTest is Test {
     _setFlags(USAccreditedLender, USAccReq | KYCFlags.MaskSourceSoma);
     _setFlags(USRetailLender, KYCFlags.MaskVerified | KYCFlags.MaskRetail | KYCFlags.MaskCountryUS);
 
-    // attach both Reg S (Non-US) and Reg D (US Accredited) to one hooks instance -> 1 slot total.
+    // attaching both Reg S (Non-US) and Reg D (US Accredited) to one hooks instance still costs 1 slot total.
     _attachViaFactory(openHooks, OpenBorrower, address(nonUSProvider), 0, 1);
     _attachViaFactory(openHooks, OpenBorrower, address(usAccreditedProvider), 0, 1);
     assertEq(factory.usedSlots(OpenBorrower), 1);
@@ -274,7 +274,7 @@ contract KYCRoleProviderHooksTest is Test {
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     _deposit(openHooks, OpenMarket, USRetailLender, '');
 
-    // fixedHooks hasn't opted in yet, so Non-US cannot deposit there.
+    // fixedHooks hasn't opted in yet, so Non-US can't deposit there.
     vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
     _deposit(fixedHooks, FixedMarket, NonUSLender, '');
 

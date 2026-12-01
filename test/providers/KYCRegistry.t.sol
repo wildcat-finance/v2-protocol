@@ -235,7 +235,7 @@ contract KYCRegistryTest is Test {
     registry.pruneUnverifiedLenders(pair);
     assertTrue(registry.isRegistered(Alice));
 
-    // clearing only BankCore still leaves BankCountries nonzero -> pruning Bob stays blocked.
+    // clearing only BankCore still leaves BankCountries nonzero, so pruning Bob stays blocked.
     vm.prank(Keeper);
     registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCore, 0, KYCFlags.SourceSoma));
     assertEq(registry.getNonZeroBankCount(Bob), 1);
@@ -246,7 +246,7 @@ contract KYCRegistryTest is Test {
     vm.expectRevert(IKYCRegistry.LenderHasFlags.selector);
     registry.pruneUnverifiedLenders(bobOnly);
 
-    // clearing BankCountries drops count to 0 -> Bob can now be pruned.
+    // clearing BankCountries drops the count to 0, so Bob can now be pruned.
     vm.prank(Keeper);
     registry.replaceBank(BankReplacement(Bob, KYCFlags.BankCountries, 0, KYCFlags.SourceSoma));
     assertEq(registry.getNonZeroBankCount(Bob), 0);
@@ -271,7 +271,6 @@ contract KYCRegistryTest is Test {
 
   // ┌─ test_replaceBanks_AutoRegistersAndClearsStaleExpiries ─────
   function test_replaceBanks_AutoRegistersAndClearsStaleExpiries() external {
-    // non-keeper reverts; zero account reverts.
     vm.prank(Admin);
     vm.expectRevert(IKYCRegistry.CallerNotKeeper.selector);
     registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma));
@@ -280,7 +279,7 @@ contract KYCRegistryTest is Test {
     vm.expectRevert(IKYCRegistry.InvalidAccount.selector);
     registry.replaceBank(BankReplacement(address(0), KYCFlags.BankCore, KYCFlags.MaskVerified, KYCFlags.SourceSoma));
 
-    // writing 0 to an unregistered wallet must not pollute the registered lender set.
+    // writing 0 to an unregistered wallet shouldn't pollute the registered lender set.
     registry.replaceBank(BankReplacement(Carol, KYCFlags.BankCore, 0, KYCFlags.SourceSoma));
     assertFalse(registry.isRegistered(Carol));
     assertEq(registry.getNonZeroBankCount(Carol), 0);
@@ -310,7 +309,7 @@ contract KYCRegistryTest is Test {
     assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), 0);
     assertEq(registry.getBitExpiry(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited), 0);
 
-    // re-granting Accredited without expiry after the old expiry passed must stay active (no stale expiry revival).
+    // re-granting Accredited without an expiry after the old one passed must stay active, not revive the old timestamp.
     vm.warp(Start + 31 days);
     registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, aliceFlags, KYCFlags.SourceSoma));
     vm.stopPrank();
@@ -458,7 +457,7 @@ contract KYCRegistryTest is Test {
     // forbidden checks read `hasBit` / raw flags, staying blocked past expiry until cleared.
     assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
 
-    // explicitly clearing expiry (`expiresAt == 0`) makes the bit non-expiring again.
+    // setting `expiresAt` to 0 makes the bit non-expiring again.
     vm.prank(Keeper);
     registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitPaused, 0));
     assertEq(registry.getExpiringMask(Alice, KYCFlags.BankCore), 0);
@@ -510,7 +509,7 @@ contract KYCRegistryTest is Test {
 
     assertTrue(registry.meetsPolicies(Alice, policies));
 
-    // setting blockedCountry on Bank 1 fails the forbid-only bank check immediately.
+    // setting blockedCountry on Bank 1 fails the forbid-only bank check.
     vm.prank(Keeper);
     registry.updateBank(BankUpdate(Alice, KYCFlags.BankCountries, blockedCountry, 0, KYCFlags.SourceWildcat));
     assertFalse(registry.meetsPolicies(Alice, policies));

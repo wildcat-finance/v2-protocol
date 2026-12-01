@@ -54,9 +54,9 @@ import { ManagedRoleProvider } from './ManagedRoleProvider.sol';
 // ┌─ KYCRegistry ──────────────────────────────────────────────────────────────
 /// @notice store registered lenders and their 256-bit KYC flag banks.
 ///
-/// @dev keepers write upstream KYC data here. the registry makes no external calls. a set bit is present.
-///      flags without an expiry need no expiry writes. policy checks read timestamps only for expiring
-///      required bits. forbidden bits block until a keeper clears them.
+/// @dev makes no external calls; offchain keepers reconcile upstream KYC data here. a set bit
+///      means present. non-expiring flags skip expiry writes, and policy checks only read
+///      `_expiries` for expiring required bits; forbidden bits block until a keeper clears them.
 contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   using EnumerableSet for EnumerableSet.AddressSet;
 
@@ -110,7 +110,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   // ░░▒▒▓▓██ [ REGISTRATION ] ─────────────────────────────────────────────────
 
   // ┌─ register ─────
-  /// @notice register the calling wallet for keeper updates with zero flags.
+  /// @notice enroll `msg.sender` into the registered lender set with zero flags.
   ///
   /// @dev reverts if `msg.sender` is already registered. only keepers can write flags.
   function register() external override {
@@ -136,13 +136,13 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   // ░░▒▒▓▓██ [ FLAGS AND EXPIRIES ] ───────────────────────────────────────────
 
   // ┌─ replaceBank ─────
-  /// @notice overwrite one lender's 256-bit bank atomically, auto-registering if nonzero.
+  /// @notice overwrite one lender's 256-bit bank, auto-registering if nonzero.
   function replaceBank(BankReplacement calldata input) external override onlyKeeper {
     _writeBank(input.account, input.bank, input.flags, input.sourceId);
   }
 
   // ┌─ replaceBanks ─────
-  /// @notice overwrite a batch of lender register banks atomically.
+  /// @notice overwrite a batch of lender banks; any invalid entry reverts the whole call.
   function replaceBanks(BankReplacement[] calldata inputs) external override onlyKeeper {
     for (uint256 i; i < inputs.length; ++i) {
       BankReplacement calldata input = inputs[i];
@@ -151,13 +151,13 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ updateBank ─────
-  /// @notice set and clear disjoint bitmasks on one lender's bank atomically.
+  /// @notice set and clear disjoint bitmasks on one lender's bank.
   function updateBank(BankUpdate calldata input) external override onlyKeeper {
     _updateBank(input);
   }
 
   // ┌─ updateBanks ─────
-  /// @notice apply a batch of masked bank updates atomically.
+  /// @notice apply a batch of masked bank updates; any invalid entry reverts the whole call.
   function updateBanks(BankUpdate[] calldata inputs) external override onlyKeeper {
     for (uint256 i; i < inputs.length; ++i) {
       _updateBank(inputs[i]);
@@ -186,7 +186,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
 
       _flags[account][bank] = newFlags;
 
-      // drop the marker when the flag clears so a later grant can't revive the old expiry.
+      // clearing a flag leaves its old timestamp in `_expiries`; drop the marker so a later grant can't revive it.
       uint256 prevExpiring = _expiring[account][bank];
       uint256 nextExpiring = prevExpiring & newFlags;
       if (nextExpiring != prevExpiring) _expiring[account][bank] = nextExpiring;
@@ -202,7 +202,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ setBitExpiries ─────
-  /// @notice set or clear a batch of per-bit expiries atomically.
+  /// @notice set or clear a batch of per-bit expiries; any invalid entry reverts the whole call.
   function setBitExpiries(BitExpiryInput[] calldata inputs) external override onlyKeeper {
     for (uint256 i; i < inputs.length; ++i) {
       _setBitExpiry(inputs[i]);
@@ -217,7 +217,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
     uint256 key = (uint256(input.bank) << 8) | uint256(input.bit);
 
     if (input.expiresAt != 0) {
-      // only set flags can carry an expiry.
+      // keep `_expiring` a subset of `_flags` so an unset bit can't carry a latent expiry.
       if ((_flags[input.account][input.bank] & bitMask) == 0) revert BitNotSet();
       _expiring[input.account][input.bank] |= bitMask;
       _expiries[input.account][key] = input.expiresAt;
@@ -233,9 +233,9 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ syncFlags ─────
-  /// @notice apply bank replacements, masked bank updates, and per-bit expiries atomically.
+  /// @notice apply bank replacements, masked bank updates, and per-bit expiries in one call.
   ///
-  /// @dev replacements run first, then masked updates, then expiries. a keeper can grant a bit
+  /// @dev runs replacements, then masked updates, then expiries, so a keeper can grant a bit
   ///      and set its expiry in the same transaction.
   function syncFlags(
     BankReplacement[] calldata replacements,
@@ -294,7 +294,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ getBitExpiry ─────
-  /// @dev clearing a flag can leave its old timestamp in storage. only expose it while its expiry marker is set.
+  /// @dev clearing a flag leaves its old timestamp in `_expiries`; gate reads on `_expiring`.
   function getBitExpiry(address account, uint16 bank, uint8 bit) external view override returns (uint40) {
     if ((_expiring[account][bank] & (uint256(1) << bit)) == 0) return 0;
     return _expiries[account][(uint256(bank) << 8) | uint256(bit)];
@@ -306,7 +306,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
   }
 
   // ┌─ hasBit ─────
-  /// @dev an expired restriction still counts as present until a keeper clears the bit.
+  /// @dev ignores expiry, so expired restrictions still read as set until a keeper clears them.
   function hasBit(address account, uint16 bank, uint8 bit) external view override returns (bool) {
     return (_flags[account][bank] & (uint256(1) << bit)) != 0;
   }
@@ -360,7 +360,7 @@ contract KYCRegistry is IKYCRegistry, ManagedRoleProvider {
     if ((flags & forbiddenMask) != 0) return false;
     if (requiredMask == 0) return true;
 
-    // skip expiry reads when no required bit on this bank carries an `expiresAt`.
+    // only required bits expire; forbidden bits were already checked raw above.
     uint256 expiringRequired = _expiring[account][bank] & requiredMask;
     if (expiringRequired == 0) return true;
 

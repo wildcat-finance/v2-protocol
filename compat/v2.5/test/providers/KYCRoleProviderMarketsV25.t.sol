@@ -80,7 +80,7 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     assertEq(kycFactory.usedSlots(MatrixBorrower), 0, 'slot returned');
     KYCMarketLifecycle.checkClosedMarketTransfers(vm, cell.market, kycFactory);
 
-    // closure persists even after 30 days of elapsed time.
+    // closure stays committed 30 days later.
     vm.warp(uint256(options.repaymentDate) + 30 days);
     assertTrue(cell.market.isClosed(), 'stays closed');
   }

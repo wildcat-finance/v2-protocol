@@ -286,7 +286,7 @@ contract KYCRoleProviderTest is Test {
     );
     assertTrue(nonUSProvider.meetsPolicy(Alice));
 
-    // a future restriction bit (e.g. bit 7 in 0..31) blocks already-deployed policies automatically.
+    // any future restriction bit in 0..31 (like bit 7) blocks already-deployed policies.
     vm.prank(Keeper);
     registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.mask(7), 0, KYCFlags.SourceWildcat));
     assertFalse(nonUSProvider.meetsPolicy(Alice));
@@ -339,7 +339,7 @@ contract KYCRoleProviderTest is Test {
     vm.prank(address(authorizedHooks));
     assertEq(usAccreditedProvider.getCredential(Alice), 0);
 
-    // keeper refreshes Accredited expiry -> credentials resume immediately.
+    // refreshing Accredited's expiry resumes credentials.
     vm.prank(Keeper);
     registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 180 days));
     vm.prank(address(authorizedHooks));
@@ -395,7 +395,7 @@ contract KYCRoleProviderTest is Test {
     registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCountries, sgMask, KYCFlags.SourceWildcat));
     vm.stopPrank();
 
-    // missing customBank NDA bit -> fails.
+    // missing customBank NDA bit fails.
     assertFalse(multiProvider.meetsPolicy(Alice));
 
     vm.prank(Keeper);
@@ -422,7 +422,7 @@ contract KYCRoleProviderTest is Test {
     vm.expectRevert(abi.encodeWithSignature('Panic(uint256)', 0x11));
     nonUSProvider.getCredential(Alice);
 
-    // ineligible wallet and unauthorized hooks still return zero cleanly past uint32 max.
+    // ineligible wallets and unauthorized hooks still return zero past uint32 max.
     vm.prank(address(authorizedHooks));
     assertEq(nonUSProvider.getCredential(Bob), 0);
     vm.prank(address(unauthorizedHooks));

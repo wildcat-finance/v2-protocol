@@ -91,7 +91,7 @@ interface IKYCHooksFactory {
 }
 
 // ┌─ IKYCHooksInstance ────────────────────────────────────────────────────────
-/// @dev v2.0/v2.1 hooks expose their borrower here. v2.5 hooks use `borrower()` as an alias for `administrator`.
+/// @dev v2.0/v2.1 hooks expose their borrower here; v2.5 hooks alias `borrower()` to `administrator`.
 interface IKYCHooksInstance {
   // ┌─ borrower ─────
   function borrower() external view returns (address);
@@ -111,7 +111,7 @@ interface IKYCMarket {
 /// @notice deploy Wildcat KYC policies and track each borrower's market slots.
 ///
 /// @dev attaching another policy to the same hooks uses no extra slot. cutting `borrowerAllowance`
-///      limits new slots. hooks with an unreclaimed slot can still obtain credentials.
+///      only caps new slots; hooks with an unreclaimed slot can still get credentials.
 contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider, ReentrancyGuard {
   using EnumerableSet for EnumerableSet.AddressSet;
   using SafeCastLib for uint256;
@@ -202,7 +202,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   /// @notice deploy one canonical `KYCRoleProvider` for strictly ascending, disjoint bank policies.
   ///
   /// @dev the provider constructor rejects invalid masks or bank order with `InvalidPolicy()`.
-  ///      an existing `BankPolicy[]` reverts with `PolicyAlreadyDeployed()`, even under a different name.
+  ///      a duplicate `BankPolicy[]` reverts with `PolicyAlreadyDeployed()`, even under a different name.
   function deployRoleProvider(
     string calldata name,
     BankPolicy[] calldata policies
@@ -260,7 +260,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   /// @notice authorize `msg.sender` and return an existing canonical policy for `BaseAccessControls`
   ///         to attach in one transaction.
   ///
-  /// @dev the hooks already checked their borrower or administrator. this call reuses a deployed policy.
+  /// @dev deploys nothing; trusts the calling hooks instance to have already gated its borrower or admin.
   function createRoleProvider(bytes calldata data) external override nonReentrant returns (address provider) {
     KYCRoleProviderAttachInputs memory inputs = abi.decode(data, (KYCRoleProviderAttachInputs));
     if (!_roleProviders.contains(inputs.provider)) revert UnknownRoleProvider();
@@ -289,9 +289,9 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   // ┌─ authorizeHooks ─────
   /// @notice reclaim optional closed markets, then authorize `hooksInstance` or raise its ceiling.
   ///
-  /// @dev skip claims someone already reclaimed. closures on these hooks offset the slot charge.
-  ///      first authorization checks the borrower's allowance even at zero net cost. an expansion
-  ///      checks allowance only if it adds slots after those closures.
+  /// @dev skips claims already reclaimed. closures on these hooks offset the slot charge.
+  ///      first authorization checks borrower allowance even at zero net slots; an expansion
+  ///      only checks allowance when net slots increase after those closures.
   function authorizeHooks(
     address hooksFactory,
     address hooksInstance,
@@ -354,7 +354,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     // indexers need the hooks record before they can apply its reclaim events.
     emit HooksAuthorized(hooksFactory, hooksInstance, borrower, 0, targetApprovedMarketCount);
 
-    // closures on these hooks offset their first charge. other closures go through their own slot records.
+    // closures on these hooks offset their first charge; other hooks go through their own slot records.
     uint32 preClosedCount =
       _reclaimInlineMarkets(hooksFactory, hooksInstance, borrower, currentMarkets, closedMarketsToReclaim);
 
@@ -392,7 +392,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     address currentHooksBorrower = IKYCHooksInstance(hooksInstance).borrower();
     uint32 delta = targetApprovedMarketCount - auth.approvedMarketCount;
     if (delta == 0) {
-      // the ceiling already covers this policy. still process any closed markets supplied with the call.
+      // ceiling isn't changing, so skip factory and allowance checks; still process any closed-market claims.
       if (
         !viaHooksCallback && msg.sender != currentHooksBorrower && msg.sender != auth.borrower
           && msg.sender != administrator
@@ -422,7 +422,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
       targetApprovedMarketCount
     );
 
-    // only closures on these hooks offset this increase directly.
+    // only closures on these hooks offset delta directly; other hooks refund through their own records.
     uint32 closedOnHooks =
       _reclaimInlineMarkets(hooksFactory, hooksInstance, auth.borrower, deployedMarkets, closedMarketsToReclaim);
 
@@ -477,7 +477,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   /// @notice refund pre-allocated slots above the hooks instance's deployed market count.
   ///
   /// @dev can't drop below `getMarketsForHooksInstanceCount`, so deployed and reclaimed markets stay
-  ///      inside `approvedMarketCount`. reducing to zero clears an empty hook's record.
+  ///      inside `approvedMarketCount`. reducing to zero clears the record on empty hooks.
   function reduceUnusedSlots(address hooksInstance, uint32 newApprovedMarketCount) external override nonReentrant {
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
     if (auth.approvedMarketCount == 0) revert HooksNotAuthorized();
@@ -503,8 +503,8 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   // ┌─ migrateHooksBorrower ─────
   /// @notice rebind a hooks instance's pinned allowance owner to its current `borrower()` after rotation.
   ///
-  /// @dev the new `hooks.borrower()` or the factory administrator can move the slots.
-  ///      credit the old borrower and charge the new one only for `approvedMarketCount - reclaimedMarketCount`.
+  /// @dev callable by the new `hooks.borrower()` or factory administrator. credits the old borrower
+  ///      and charges the new one only for unreclaimed slots (`approvedMarketCount - reclaimedMarketCount`).
   function migrateHooksBorrower(address hooksInstance) external override nonReentrant {
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
     if (auth.approvedMarketCount == 0) revert HooksNotAuthorized();
@@ -530,14 +530,15 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   // ┌─ reclaimClosedMarket ─────
   /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
   ///
-  /// @dev within the ceiling, a reclaim reduces `usedSlots`. above it, the factory raises
-  ///      `approvedMarketCount` by one to cover the next market. the borrower's slot stays charged.
+  /// @dev refunds `usedSlots` when deployed markets are within `approvedMarketCount`. if the hooks
+  ///      are over their ceiling, raises `approvedMarketCount` by one to cover the next market and
+  ///      leaves `usedSlots` unchanged.
   function reclaimClosedMarket(address hooksInstance, uint256 marketIndex) external override nonReentrant {
     _reclaimClosedMarket(hooksInstance, marketIndex, true);
   }
 
   // ┌─ reclaimClosedMarkets ─────
-  /// @notice reclaim a batch of closed markets atomically.
+  /// @notice reclaim a batch of closed markets; any invalid claim reverts the whole call.
   function reclaimClosedMarkets(ClosedMarketClaim[] calldata claims) external override nonReentrant {
     for (uint256 i; i < claims.length; ++i) {
       _reclaimClosedMarket(claims[i].hooksInstance, claims[i].marketIndex, true);
@@ -562,7 +563,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
 
     ++_hooksAuthorizations[hooksInstance].reclaimedMarketCount;
     if (currentMarkets > auth.approvedMarketCount) {
-      // the next uncovered market takes this slot. the borrower's total stays the same.
+      // the next uncovered market absorbs this slot, so `usedSlots` stays unchanged.
       uint32 nextApproved = auth.approvedMarketCount + 1;
       _hooksAuthorizations[hooksInstance].approvedMarketCount = nextApproved;
       emit HooksAuthorized(auth.hooksFactory, hooksInstance, auth.borrower, auth.approvedMarketCount, nextApproved);
@@ -596,10 +597,10 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
       return address(0);
     }
 
-    // mark before calling the market so a callback can't count the claim twice. an open market reverts the mark.
+    // mark before calling the market so a callback can't reclaim twice; an open market reverts the mark.
     closedMarketReclaimed[market] = true;
 
-    // v2.5 can report a scheduled closure before it is stored. commit it before crediting the slot.
+    // v2.5 can project a scheduled closure before it's stored; commit it before crediting the slot.
     IKYCMarket(market).updateState();
     if (!IKYCMarket(market).isClosed()) revert MarketNotClosed();
   }
@@ -616,7 +617,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   // ┌─ getHooksOverage ─────
   /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
   ///
-  /// @dev returns zero for hooks without a slot record or with a deployed count within their recorded ceiling.
+  /// @dev returns zero if the hooks have no slot record or deployed markets don't exceed the ceiling.
   function getHooksOverage(address hooksInstance) external view override returns (uint256) {
     HooksAuthorization memory auth = _hooksAuthorizations[hooksInstance];
     if (auth.approvedMarketCount == 0) return 0;

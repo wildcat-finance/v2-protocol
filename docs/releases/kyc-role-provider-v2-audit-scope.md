@@ -1,12 +1,15 @@
 # KYC role provider v2 audit scope
 
-KYC v2 replaces the membership list. Keepers set lender flags, each provider checks one
-immutable policy, and the factory tracks how many market slots a borrower has reserved.
-The review covers seven Solidity files.
+KYC v2 replaces the v1 membership list with bitmask-backed lender flags. Keepers write flags to a
+shared registry, each provider evaluates one immutable policy against it, and the factory tracks
+how many market slots each borrower has reserved.
 
-`audit/kyc-role-provider-v2` starts at `feat/kyc-v2` commit `02e527322eb067feddd12c4e836ab7140d791ac5`.
-The feature diff starts at `develop` commit `91ce3715de0bc622f390a469199db39cbf0013a7`.
-Pin the final report to the full audit-branch SHA you reviewed. [Feature diff](https://github.com/wildcat-finance/v2-protocol/compare/91ce3715de0bc622f390a469199db39cbf0013a7...02e527322eb067feddd12c4e836ab7140d791ac5)
+Seven Solidity files (765 nSLOC) are in scope. For the full design and operational details, see
+the [provider spec](../hooks/kyc-role-provider.md).
+
+- **Audit branch:** `audit/kyc-role-provider-v2` (branched from `feat/kyc-v2` at `02e527322eb067feddd12c4e836ab7140d791ac5`)
+- **Feature diff:** [`develop` (`91ce3715`) -> `feat/kyc-v2` (`02e52732`)](https://github.com/wildcat-finance/v2-protocol/compare/91ce3715de0bc622f390a469199db39cbf0013a7...02e527322eb067feddd12c4e836ab7140d791ac5)
+- **Report target:** pin the final report to the full audit-branch commit SHA you reviewed
 
 ## Contracts in scope
 
@@ -14,20 +17,21 @@ Pin the final report to the full audit-branch SHA you reviewed. [Feature diff](h
 | --- | --- | ---: | ---: | ---: |
 | [IKYCRegistry.sol](../../src/providers/IKYCRegistry.sol) | Registry interface and bank types | 262 | 91 | 56 |
 | [IKYCRoleProvider.sol](../../src/providers/IKYCRoleProvider.sol) | Policy provider interface | 65 | 14 | 9 |
-| [IKYCRoleProviderFactory.sol](../../src/providers/IKYCRoleProviderFactory.sol) | Factory interface and slot types | 371 | 123 | 81 |
+| [IKYCRoleProviderFactory.sol](../../src/providers/IKYCRoleProviderFactory.sol) | Factory interface and slot types | 372 | 123 | 81 |
 | [KYCFlags.sol](../../src/providers/KYCFlags.sol) | Flag schema and bit identifiers | 85 | 38 | 38 |
 | [KYCRegistry.sol](../../src/providers/KYCRegistry.sol) | Lender flags and expiries | 376 | 216 | 189 |
 | [KYCRoleProvider.sol](../../src/providers/KYCRoleProvider.sol) | Policy checks and credentials | 130 | 69 | 69 |
-| [KYCRoleProviderFactory.sol](../../src/providers/KYCRoleProviderFactory.sol) | Policy deployment, hooks authorization, and slot accounting | 683 | 424 | 323 |
-| **Total** | **7 files, 3 deployable contracts** | **1,972** | **975** | **765** |
+| [KYCRoleProviderFactory.sol](../../src/providers/KYCRoleProviderFactory.sol) | Policy deployment, hooks auth, and slot accounting | 684 | 424 | 323 |
+| **Total** | **7 files, 3 deployable contracts** | **1,974** | **975** | **765** |
 
-V2 reuses the `KYCRoleProvider` name. The other six files are new. The registry and factory
-inherit the two-step admin handoff from `ManagedRoleProvider` and `IManagedRoleProvider`.
-Those two files are identical to their v1 versions. [V1 audit scope](https://github.com/wildcat-finance/v2-protocol/blob/25c94d78e1ce13f4b02404d6099828a273f53d81/docs/releases/kyc-role-provider-audit-scope.md)
+V2 reuses the `KYCRoleProvider` filename; the other six files are new. `KYCRegistry` and
+`KYCRoleProviderFactory` inherit two-step admin handoff from `ManagedRoleProvider` and
+`IManagedRoleProvider`, which haven't changed since the
+[v1 audit scope](https://github.com/wildcat-finance/v2-protocol/blob/25c94d78e1ce13f4b02404d6099828a273f53d81/docs/releases/kyc-role-provider-audit-scope.md).
 
-Physical SLOC excludes blank lines and comments. The v1 counting tool also collapses multiline
-headers for nSLOC. Line wrapping accounts for the difference between the feature commit
-(757 nSLOC) and this checkout (765). Run the count from the repository root.
+Physical SLOC drops blanks and comments. `solidity-code-metrics@0.0.28` (same tool as v1) also
+collapses multiline headers for nSLOC; line wrapping accounts for the difference between the feature
+commit (757) and this checkout (765):
 
 ```sh
 npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/providers/*KYC*.sol
@@ -35,54 +39,82 @@ npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/provi
 
 ## Review focus
 
-- **Lender flags.** Self-registration grants no flags. Only keepers can write them or set expiries.
-  A required bit stays valid through its expiry timestamp. A forbidden bit blocks until a keeper clears it.
-  Clearing a flag drops its expiry marker, so a later grant can't revive the old timestamp.
-  A wallet can be pruned only when every bank is empty.
-- **Policies.** Bank IDs must increase. Each bank must test at least one bit, and its required and
-  forbidden masks can't overlap. The policy must require at least one bit overall. Its ID is
-  `keccak256(abi.encode(policies))`, so changing the display name doesn't create a second policy.
-  A lender must pass every bank in one provider. On hooks with two providers, either provider can approve the lender.
-- **Credentials.** Anyone can call `meetsPolicy(account)`. Both credential entrypoints return zero
-  unless the lender qualifies and the calling hooks have `approvedMarketCount > reclaimedMarketCount`.
-  A successful lookup returns the current timestamp as a checked `uint32`. Reclaiming the last slot
-  stops new credentials. A first authorization fully offset by closed markets grants none.
-- **Borrower allowances.** The factory verifies new hooks through an allowlisted hooks factory and
-  records the borrower who pays for the slots. Across that borrower's hooks, `usedSlots` must equal
-  the sum of approved slots minus reclaimed slots. Multiple policies share the same ceiling.
-  A migration moves only the unreclaimed slots and checks the new borrower's allowance.
-- **Closed markets.** The factory looks up the market by index, calls `updateState()`, then checks
-  `isClosed()`. Each market can be reclaimed once. If the hooks exceed their ceiling, a standalone
-  reclaim covers the next excess market and leaves the borrower's `usedSlots` unchanged.
-  `getHooksOverage` reports the excess. An allowance cut or removal of a hooks factory leaves
-  existing slots active. Disabling a policy blocks new attachments through `createRoleProvider`.
+### Lender flags (`KYCRegistry`)
+
+- Self-registration via `register()` grants no flags; only keepers can write flags or set expiries.
+- Required bits stay valid through their expiry timestamp (`block.timestamp <= expiresAt`).
+  Forbidden bits ignore expiry and keep blocking until a keeper clears them.
+- Clearing a flag drops its expiry marker so a later grant can't revive an old timestamp.
+- A wallet can only be pruned once every bank is empty.
+
+### Policies (`KYCRoleProvider`, `KYCRoleProviderFactory`)
+
+- Bank IDs must be strictly increasing, each bank must test at least one bit with disjoint required
+  and forbidden masks, and the policy needs at least one required bit overall.
+- Policies deduplicate on `keccak256(abi.encode(policies))`, so changing the display name won't
+  deploy a second contract.
+- A lender must pass every bank inside one provider. On hooks with two providers attached, either
+  provider can approve the lender.
+
+### Credentials (`KYCRoleProvider`)
+
+- Anyone can call `meetsPolicy(account)`.
+- `getCredential` and `validateCredential` return zero unless the lender qualifies and the calling
+  hooks instance has an unreclaimed slot (`approvedMarketCount > reclaimedMarketCount`).
+- Valid lookups return `block.timestamp` as a checked `uint32` (reverting past `type(uint32).max`).
+- Reclaiming the last slot stops new credentials, and a first authorization fully offset by closed
+  markets grants none.
+
+### Borrower allowances (`KYCRoleProviderFactory`)
+
+- New hooks are verified through an allowlisted hooks factory, and the factory pins the borrower
+  paying for those slots.
+- Across each borrower's hooks, `usedSlots` must equal the sum of
+  `approvedMarketCount - reclaimedMarketCount`.
+- Multiple policies attached to the same hooks share one slot ceiling.
+- Migrating a hooks borrower moves only the unreclaimed slots and checks the new borrower's
+  allowance.
+
+### Closed markets and reclamation (`KYCRoleProviderFactory`)
+
+- Reclamation looks up the market by index, calls `updateState()`, then checks `isClosed()`.
+  Each market can only be reclaimed once.
+- When deployed markets exceed the ceiling, a standalone reclaim rolls that slot onto the next
+  uncovered market and leaves `usedSlots` unchanged; `getHooksOverage` reports the excess.
+- Cutting an allowance or removing a hooks factory leaves existing slots active. Disabling a policy
+  only blocks new attachments through `createRoleProvider`.
 
 ## Trust and integration boundaries
 
-The registry and factory each have their own administrator. The registry administrator appoints
-keepers and needs a keeper grant to write flags. A keeper can change any lender's flags and
-chooses the `sourceId` recorded in the event. Addresses, flags, expiries, and updates are public.
-Identity records, upstream attestations, keeper software, and billing are outside this review.
+### Roles and public data
 
-The hooks borrower or administrator chooses providers and their credential TTLs. A positive TTL
-can keep a cached approval valid after a lender loses a flag or the hooks lose their last slot.
-With zero TTL, v2.0/v2.1 hooks can reuse an approval at the same block timestamp. V2.5 hooks
-ask the provider again. Known lenders can still receive market tokens, queue withdrawals, and
-claim under that market's rules. The market handles sanctions separately. [Hook compatibility and TTL](../hooks/kyc-role-provider.md#hook-compatibility-and-ttl)
+- **Separate admins:** the registry and factory have independent administrators. The registry admin
+  appoints keepers, but still needs a keeper grant to write flags.
+- **Trusted keepers:** a keeper can modify any lender's flags and picks the `sourceId` emitted on
+  `BankUpdated`.
+- **Public state:** wallet addresses, flags, expiries, and events are all public onchain. Identity
+  records, upstream attestations, keeper services, and billing are outside this review.
 
-The factory counts slots for its own providers. Other providers can read the public registry
-directly. The factory trusts allowlisted Wildcat hooks factories to identify their hooks and
-markets, and each market to report closure after updating its state. These existing contracts,
-shared libraries, third-party dependencies, tests, deployment tooling, and apps are outside the seven-file scope.
+### Hook caching and known lenders
+
+- The hooks borrower or admin chooses which providers to attach and what TTL to set. A positive TTL
+  lets a cached approval outlive a cleared flag or a reclaimed last slot.
+- At zero TTL, v2.0/v2.1 hooks can still reuse an approval within the same block timestamp; v2.5
+  hooks re-query the provider every time.
+- Once a lender is known on a market, losing KYC doesn't block receiving market tokens, queueing
+  withdrawals, or claiming under that market's rules. Sanctions stay separate on the market. See
+  [hook compatibility and TTL](../hooks/kyc-role-provider.md#hook-compatibility-and-ttl).
+
+### Out of scope
+
+- **Custom providers:** the factory only tracks slots for its own providers; any custom provider
+  can read `KYCRegistry` directly.
+- **Trusted Wildcat dependencies:** the factory trusts allowlisted hooks factories to identify
+  their hooks and markets, and trusts each market to report closure accurately after `updateState()`.
+- **Everything outside the seven files:** existing protocol contracts, shared libraries, third-party
+  dependencies, tests, deploy tooling, and apps are out of scope.
 
 ## Sepolia deployment
-
-To reproduce Sepolia, use release commit `02955b151f19f2b6487b90e720f81cabd6e8adca` and
-its `deploy` profile. The seven audit files differ from the feature and release sources only in
-comments and line wrapping. Compiling them with the release's pinned dependencies and settings
-reproduces the creation and runtime bytecode of all three contracts.
-The feature checkout uses a different `SafeCastLib`, so copying the optimizer settings alone
-produces different provider and factory bytecode. [Release compiler settings](https://github.com/wildcat-finance/v2-protocol/blob/02955b151f19f2b6487b90e720f81cabd6e8adca/foundry.toml) · [Deployment inventory](https://github.com/wildcat-finance/v2-protocol/blob/576741f4bd6cb4eb5fc32a286d77fd0c2e259650/deployments/sepolia/v2.5.10.json)
 
 | Contract | Sepolia address | Deployment block |
 | --- | --- | ---: |
@@ -90,13 +122,26 @@ produces different provider and factory bytecode. [Release compiler settings](ht
 | `KYCRoleProviderFactory` | `0xA658f9c41a93BE2B2e75C0C759c6ee42777515E8` | 12,236,619 |
 | `KYCRoleProvider` (first policy) | `0x22dD0601025292623e6bf3A98C5F3c82F3c02793` | 12,241,817 |
 
-The registry and factory creation transactions match the release bytecode and encoded constructor
-arguments. The factory deployed the first policy later. At each deployment block, the onchain
-runtime matches the release build with its constructor immutables filled in. [Release receipts](https://github.com/wildcat-finance/v2-protocol/blob/576741f4bd6cb4eb5fc32a286d77fd0c2e259650/deployments/sepolia/receipts-v2.5.10.json) · [First policy transaction](https://sepolia.etherscan.io/tx/0x012ac16530891699a2c51717ed309a71c794c671e0f409b1c811a99b050a5ab9)
+- **Reproducing the build:** check out release commit `02955b151f19f2b6487b90e720f81cabd6e8adca`
+  and compile with its `deploy` profile
+  ([compiler settings](https://github.com/wildcat-finance/v2-protocol/blob/02955b151f19f2b6487b90e720f81cabd6e8adca/foundry.toml),
+  [deployment inventory](https://github.com/wildcat-finance/v2-protocol/blob/576741f4bd6cb4eb5fc32a286d77fd0c2e259650/deployments/sepolia/v2.5.10.json)).
+- **Source equivalence:** the seven audit files differ from the feature and release sources only in
+  comments and line wrapping. Compiling them with the release's pinned dependencies and settings
+  reproduces creation and runtime bytecode for all three contracts.
+- **Dependency gotcha:** don't just copy the optimizer settings onto this checkout. The feature
+  branch uses a different `SafeCastLib`, which changes provider and factory bytecode.
+- **Onchain match:** the registry and factory creation transactions in the
+  [release receipts](https://github.com/wildcat-finance/v2-protocol/blob/576741f4bd6cb4eb5fc32a286d77fd0c2e259650/deployments/sepolia/receipts-v2.5.10.json)
+  match the release bytecode and constructor args; the factory deployed the
+  [first policy](https://sepolia.etherscan.io/tx/0x012ac16530891699a2c51717ed309a71c794c671e0f409b1c811a99b050a5ab9)
+  later. At each deployment block, onchain runtime matches the release build with its constructor
+  immutables filled in.
 
 ## Build and test
 
-Use Foundry `v1.8.3` and Solc `0.8.25`. From the audit checkout, initialize the pinned dependencies and run the KYC suites in both profiles. [Foundry setup](../../TESTS.md)
+Requires Foundry `v1.8.3` and Solc `0.8.25` (see [Foundry setup](../../TESTS.md)). From the audit
+checkout, initialize submodules and run the KYC suites in both profiles:
 
 ```sh
 git submodule update --init --recursive
@@ -113,6 +158,10 @@ FOUNDRY_PROFILE=ir forge test --match-path 'test/providers/*.t.sol' --summary
 | [KYCRoleProviderMarketsTest](../../test/providers/KYCRoleProviderMarkets.t.sol) | v2.0/v2.1 open- and fixed-term markets and slot reuse | 4 |
 | **Total** | **No failures or skips in either profile** | **56** |
 
-The v2.5 run uses the Sepolia release source in a local EVM. Five hooks tests and three market
-tests exercise standard and revolving markets. All eight passed with the feature `ir` artifacts
-and again with the release `deploy` artifacts. [Reproduction steps](../hooks/kyc-role-provider.md#test-both-builds-against-v25) · [v2.5 market tests](../../compat/v2.5/test/providers/KYCRoleProviderMarketsV25.t.sol)
+### v2.5 compatibility
+
+Five hooks tests and three
+[v2.5 market tests](../../compat/v2.5/test/providers/KYCRoleProviderMarketsV25.t.sol) run against the
+Sepolia release source in a local EVM, covering standard and revolving markets. All eight passed
+with the feature `ir` artifacts and again with the release `deploy` artifacts; see the
+[reproduction steps](../hooks/kyc-role-provider.md#test-both-builds-against-v25) to run both sets.
