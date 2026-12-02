@@ -1003,7 +1003,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   function _commitAutomaticClosure(uint256 timestamp) internal {
     _onCloseMarket();
     emit_AnnualInterestAndReserveRatioBipsUpdated(
-      borrower(), _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
+      msg.sender, _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
     );
     emit_MarketClosed(borrower(), timestamp);
   }
