@@ -41,6 +41,7 @@ pragma solidity 0.8.25;
 //
 //  WITHDRAWALS AND CLOSURE
 //  test_PeriodicQueueInRepayment()
+//  test_AutomaticClosureAttributesRateUpdateToCaller()
 //  test_AutomaticClosureLeavesFullyBackedFifoForBoundedProcessing()
 //  test_PeriodicViewsObserveAutomaticClosureAndRetireProposal()
 //  test_AutomaticClosureWithdrawalViewMatchesExecutionBeforeOriginalExpiry()
@@ -553,6 +554,36 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     vm.warp(uint256(expiry) + 1);
     assertEq(cell.market.executeWithdrawal(MatrixAlice, expiry), 200e18, 'allocated claim collectible');
     assertFalse(cell.market.isClosed(), 'unpaid debt remains open');
+  }
+
+  // ┌─ test_AutomaticClosureAttributesRateUpdateToCaller ─────
+  function test_AutomaticClosureAttributesRateUpdateToCaller() public {
+    for (uint256 model; model < 2; ++model) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
+      options.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(1 + model));
+      _authorize(stack, cell, MatrixAlice);
+
+      // the deposit checkpoints enough surplus to cover interest through the repayment date.
+      stack.asset.mint(address(cell.market), 1e18);
+      _deposit(stack, cell, MatrixAlice, 1_000e18);
+
+      vm.warp(uint256(options.repaymentDate) + 1 hours);
+      assertFalse(cell.market.previousState().isClosed, 'stored market open');
+      vm.expectEmit(address(cell.market));
+      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(
+        MatrixCaller,
+        options.annualInterestBips,
+        0,
+        options.reserveRatioBips,
+        10_000
+      );
+      vm.expectEmit(address(cell.market));
+      emit IMarketEventsAndErrors.MarketClosed(MatrixBorrower, options.repaymentDate);
+      vm.prank(MatrixCaller);
+      cell.market.updateState();
+      assertTrue(cell.market.previousState().isClosed, 'closure committed');
+    }
   }
 
   // ┌─ test_AutomaticClosureLeavesFullyBackedFifoForBoundedProcessing ─────
