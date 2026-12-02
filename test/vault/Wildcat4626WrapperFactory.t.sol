@@ -256,6 +256,8 @@ contract Wildcat4626WrapperFactoryTest is TestKernel {
     Fixture memory incompleteFixture = _newFixture();
     address incompletePolicy = _deployCode('test/mocks/WrapperMocks.sol:IncompleteWrapperTransferPolicyMock');
     incompleteFixture.market.setHooksAddress(incompletePolicy);
+    address factory = address(incompleteFixture.factory);
+    address wrapper = vm.computeCreateAddress(factory, vm.getNonce(factory));
     vm.expectRevert(
       abi.encodeWithSelector(
         Wildcat4626WrapperFactory.UnsupportedMarketTransferPolicy.selector,
@@ -268,18 +270,22 @@ contract Wildcat4626WrapperFactoryTest is TestKernel {
     assertEq(disabledFixture.factory.wrapperForMarket(address(disabledFixture.market)), address(0));
     assertEq(missingFixture.factory.wrapperForMarket(address(missingFixture.market)), address(0));
     assertEq(incompleteFixture.factory.wrapperForMarket(address(incompleteFixture.market)), address(0));
+    assertEq(incompleteFixture.market.registeredWrapper(), address(0));
+    assertFalse(incompleteFixture.market.isNukeProtected(wrapper));
+    assertEq(wrapper.code.length, 0);
   }
 
   // ┌─ test_wrapperCapacityFailsClosedWhenRecipientPolicyBreaksOrDenies ─────
   function test_wrapperCapacityFailsClosedWhenRecipientPolicyBreaksOrDenies() external {
     Fixture memory fixture = _newFixture();
-    Wildcat4626Wrapper wrapper = Wildcat4626Wrapper(fixture.factory.createWrapper(address(fixture.market)));
-    assertTrue(wrapper.maxDeposit(Borrower) > 0, 'initial deposit capacity');
-    assertTrue(wrapper.maxMint(Borrower) > 0, 'initial mint capacity');
-
     fixture.market.setTransferPolicy(false, false, false);
+    Wildcat4626Wrapper wrapper = Wildcat4626Wrapper(fixture.factory.createWrapper(address(fixture.market)));
     assertEq(wrapper.maxDeposit(Borrower), 0, 'denied deposit capacity');
     assertEq(wrapper.maxMint(Borrower), 0, 'denied mint capacity');
+
+    fixture.market.setTransferPolicy(false, true, false);
+    assertTrue(wrapper.maxDeposit(Borrower) > 0, 'allowed deposit capacity');
+    assertTrue(wrapper.maxMint(Borrower) > 0, 'allowed mint capacity');
 
     fixture.market.setTransferPolicy(false, true, true);
     assertEq(wrapper.maxDeposit(Borrower), 0, 'broken deposit capacity');
