@@ -345,7 +345,11 @@ diverge.
 - The factory deploys and records the wrapper, requests permanent nuke protection
   through the market's factory, then calls `market.registerWrapper(wrapper)`.
   The market factory must have approved this wrapper factory. Existing deposits
-  do not prevent registration. All wrapper-creation steps are atomic.
+  do not prevent registration.
+- The factory then checks recipient policy for the registered wrapper. The
+  built-in hooks skip credential lookups for that address. A custom hook can
+  return `false` and the wrapper still deploys. If the query reverts, the
+  deployment and both registrations revert with it.
 - Registration is one-time. The factory emits
   `WrapperDeployed(market, wrapper)`.
 
