@@ -9,10 +9,18 @@ pragma solidity 0.8.25;
 //  FIXTURE
 //  _newFixture(...)
 //  _newFixture(...)
+//  _newFixture(...)
 //  _marketArtifact(...)
 //  _flag(...)
 //  _deposit(...)
 //  _fundAndApprove(...)
+//
+//  CALLBACK VIEWS
+//  _marketWithPendingWithdrawal(...)
+//  test_depositCallbackReadsCurrentCapacity()
+//  depositAndReadCapacity(...)
+//  test_repaymentCallbacksReadEffectiveClosure()
+//  test_closeMarketRepaymentCallbackSeesIncomingAssets()
 //
 //  LENDER DISPATCH
 //  test_depositEntrypoints_DispatchExactCalldata(...)
@@ -104,6 +112,18 @@ contract HookDispatchTest is TestKernel {
 
   // ┌─ _newFixture ─────
   function _newFixture(HooksConfig enabledFlags, bool revolving) internal returns (Fixture memory fixture) {
+    return _newFixture(enabledFlags, revolving, 0);
+  }
+
+  // ┌─ _newFixture ─────
+  function _newFixture(
+    HooksConfig enabledFlags,
+    bool revolving,
+    uint32 repaymentDate
+  )
+    internal
+    returns (Fixture memory fixture)
+  {
     HookDispatchArchControllerMock archController =
       HookDispatchArchControllerMock(_deployCode('test/mocks/HookDispatchMocks.sol:HookDispatchArchControllerMock'));
     HookDispatchBorrowerRegistryMock registry = HookDispatchBorrowerRegistryMock(
@@ -144,7 +164,7 @@ contract HookDispatchTest is TestKernel {
       hooks: enabledFlags.setHooksAddress(address(fixture.hooks)),
       borrowerPrincipal: Borrower,
       borrowerIdentityRegistry: address(registry),
-      repaymentDate: 0,
+      repaymentDate: repaymentDate,
       repaymentPeriod: 0
     });
     fixture.factory.setMarketParameters(parameters);
@@ -175,6 +195,78 @@ contract HookDispatchTest is TestKernel {
     fixture.asset.mint(account, amount);
     vm.prank(account);
     fixture.asset.approve(address(fixture.market), amount);
+  }
+
+  // ░░▒▒▓▓██ [ CALLBACK VIEWS ] ───────────────────────────────────────────────
+
+  // ┌─ _marketWithPendingWithdrawal ─────
+  function _marketWithPendingWithdrawal(bool revolving, uint32 repaymentDate)
+    internal
+    returns (Fixture memory fixture)
+  {
+    fixture = _newFixture(_flag(Bit_Enabled_Deposit).setFlag(Bit_Enabled_Repay), revolving, repaymentDate);
+    _deposit(fixture, Lender, 8);
+    vm.startPrank(Borrower);
+    fixture.market.borrow(8);
+    fixture.market.setAnnualInterestAndReserveRatioBips(2_500, 0);
+    vm.stopPrank();
+    vm.warp(vm.getBlockTimestamp() + 365 days);
+    vm.prank(Lender);
+    fixture.market.queueFullWithdrawal();
+  }
+
+  // ┌─ test_depositCallbackReadsCurrentCapacity ─────
+  function test_depositCallbackReadsCurrentCapacity() external {
+    for (uint256 model; model < 2; ++model) {
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, 0);
+      fixture.asset.mint(address(fixture.market), 3);
+      uint256 capacity = fixture.market.maximumDeposit();
+      _fundAndApprove(fixture, address(this), 10);
+      uint256 afterDeposit = this.depositAndReadCapacity(fixture.market, 10);
+      assertEq(fixture.hooks.capacityOnDeposit(), capacity, 'capacity during deposit');
+      assertEq(afterDeposit, fixture.market.maximumDeposit(), 'capacity after deposit');
+      assertTrue(afterDeposit < capacity, 'deposit consumed capacity');
+    }
+  }
+
+  // ┌─ depositAndReadCapacity ─────
+  /// @dev keep both calls in one transaction under Foundry isolation.
+  function depositAndReadCapacity(WildcatMarket market, uint256 amount) external returns (uint256) {
+    market.deposit(amount);
+    return market.maximumDeposit();
+  }
+
+  // ┌─ test_repaymentCallbacksReadEffectiveClosure ─────
+  function test_repaymentCallbacksReadEffectiveClosure() external {
+    for (uint256 model; model < 2; ++model) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 365 days);
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, date);
+      uint256 shortfall = fixture.market.totalDebts() - fixture.market.totalAssets();
+      _fundAndApprove(fixture, Borrower, shortfall);
+      vm.prank(Borrower);
+      fixture.market.repay(3);
+      assertFalse(fixture.hooks.closedOnRepay(), 'partial repayment');
+      assertTrue(fixture.market.previousState().withdrawalRemainder > 0, 'payment carried a fraction');
+      vm.prank(Borrower);
+      fixture.market.repayAndProcessUnpaidWithdrawalBatches(shortfall - 3, 1);
+      assertTrue(fixture.hooks.closedOnRepay(), 'fully funded during repayment');
+      assertTrue(fixture.market.previousState().isClosed, 'closure committed');
+    }
+  }
+
+  // ┌─ test_closeMarketRepaymentCallbackSeesIncomingAssets ─────
+  function test_closeMarketRepaymentCallbackSeesIncomingAssets() external {
+    for (uint256 model; model < 2; ++model) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 365 days);
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, date);
+      fixture.asset.mint(address(fixture.market), 3);
+      _fundAndApprove(fixture, Borrower, fixture.market.totalDebts() - fixture.market.totalAssets());
+      assertFalse(fixture.market.isClosed(), 'shortfall before final repayment');
+      vm.prank(Borrower);
+      fixture.market.closeMarket();
+      assertTrue(fixture.hooks.closedOnRepay(), 'final repayment covered the shortfall');
+      assertTrue(fixture.market.previousState().isClosed, 'closure committed');
+    }
   }
 
   // ░░▒▒▓▓██ [ LENDER DISPATCH ] ──────────────────────────────────────────────

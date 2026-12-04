@@ -189,8 +189,10 @@ Important boundaries:
 
 - `onQueueWithdrawal` sees a new `pendingWithdrawalExpiry`, but not the new
   amount in the account, batch, or market totals.
-- Repayment assets arrive before `onRepay`. Repayment accounting happens after
-  the hook.
+- `onDeposit` can read `maximumDeposit()` before the market mints the new shares.
+- Repayment assets arrive before `onRepay`. If they fully fund a market in
+  scheduled repayment, `isClosed()` already returns true in the hook.
+  Repayment accounting finishes after the hook returns.
 - `onSetAnnualInterestAndReserveRatioBips` can replace its two proposed values.
   Ordinary callbacks can reject an action but cannot replace arguments.
 - The periodic APR-reduction path returns one APR. The market keeps its current
