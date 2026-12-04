@@ -53,6 +53,7 @@ pragma solidity 0.8.25;
 //  _calculateBaseInterest(...)
 //
 //  BATCH FUNDING
+//  _checkpointedPendingBatch(...)
 //  _commitTransitionBatch(...)
 //  _closeOrQueueWithdrawalBatch(...)
 //  _payTransitionBatch(...)
@@ -181,6 +182,10 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   bytes32 internal immutable PACKED_SYMBOL_WORD_1;
 
   // ░░▒▒▓▓██ [ MARKET STATE ] ─────────────────────────────────────────────────
+
+  /// @dev four transient words for the pending batch paired with the stored market state.
+  ///      first four bytes of keccak256("wildcat.market.checkpointedWithdrawalBatch").
+  uint256 private constant _CHECKPOINTED_BATCH_SLOT = 0x39bd5948;
 
   MarketState internal _state;
 
@@ -762,7 +767,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     bool expiryPending = state.hasPendingExpiredBatch();
     if (state.pendingWithdrawalExpiry != 0) {
       next.batchExpiry = state.pendingWithdrawalExpiry;
-      next.batch = _withdrawalData.batches[next.batchExpiry];
+      next.batch = _checkpointedPendingBatch(next.batchExpiry);
     }
     while (true) {
       uint256 target = block.timestamp;
@@ -857,11 +862,37 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
 
+  // ┌─ _checkpointedPendingBatch ─────
+  /// @dev callback views replay from `_state`. use the batch from that same checkpoint until
+  ///      the market writes the matching totals.
+  function _checkpointedPendingBatch(uint32 expiry) private view returns (WithdrawalBatch memory batch) {
+    uint256 totalPlusOne;
+    assembly ('memory-safe') {
+      totalPlusOne := tload(_CHECKPOINTED_BATCH_SLOT)
+    }
+    if (totalPlusOne == 0) return _withdrawalData.batches[expiry];
+
+    assembly ('memory-safe') {
+      mstore(batch, sub(totalPlusOne, 1))
+      mstore(add(batch, 0x20), tload(add(_CHECKPOINTED_BATCH_SLOT, 1)))
+      mstore(add(batch, 0x40), tload(add(_CHECKPOINTED_BATCH_SLOT, 2)))
+      mstore(add(batch, 0x60), tload(add(_CHECKPOINTED_BATCH_SLOT, 3)))
+    }
+  }
+
   // ┌─ _commitTransitionBatch ─────
   function _commitTransitionBatch(LifecycleTransition memory next, bool expired) internal {
     uint32 expiry = next.batchExpiry;
     WithdrawalBatch memory previous = _withdrawalData.batches[expiry];
     WithdrawalBatch memory batch = next.batch;
+
+    // adding one to the uint128 total distinguishes an empty batch from an inactive snapshot.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, add(mload(previous), 1))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 1), mload(add(previous, 0x20)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 2), mload(add(previous, 0x40)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 3), mload(add(previous, 0x60)))
+    }
     if (batch.scaledAmountBurned != previous.scaledAmountBurned) {
       uint128 paid = batch.normalizedAmountPaid - previous.normalizedAmountPaid;
       emit_Transfer(address(this), _runtimeConstant(address(0)), paid);
@@ -1110,6 +1141,11 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       }
     }
     _state.withdrawalRemainder = state.withdrawalRemainder;
+
+    // the next call in this transaction can read the batch from storage again.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, 0)
+    }
     emit_StateUpdated(state.scaleFactor, isDelinquent);
   }
 

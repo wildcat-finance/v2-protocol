@@ -65,6 +65,7 @@ pragma solidity 0.8.25;
 import { IHooks } from 'src/access/IHooks.sol';
 import { HooksTemplate } from 'src/IHooksFactory.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
+import { WildcatMarketConfig } from 'src/market/WildcatMarketConfig.sol';
 import { MarketParameters } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { INukeProtectionMarket } from 'src/interfaces/INukeProtectionMarket.sol';
 
@@ -233,6 +234,8 @@ contract HookDispatchFactoryMock {
 // ┌─ HookDispatchMock ─────────────────────────────────────────────────────────
 contract HookDispatchMock {
   bytes[] internal _calls;
+  uint256 public capacityOnDeposit;
+  bool public closedOnRepay;
   bool internal _replaceAprAndReserveRatio;
   uint16 internal _annualInterestBips;
   uint16 internal _reserveRatioBips;
@@ -249,6 +252,7 @@ contract HookDispatchMock {
     external
   {
     _calls.push(abi.encodeWithSelector(IHooks.onDeposit.selector, lender, scaledAmount, intermediateState, extraData));
+    capacityOnDeposit = WildcatMarketConfig(msg.sender).maximumDeposit();
   }
 
   // ┌─ onTransfer ─────
@@ -323,6 +327,7 @@ contract HookDispatchMock {
     external
   {
     _calls.push(abi.encodeWithSelector(IHooks.onRepay.selector, normalizedAmount, intermediateState, extraData));
+    closedOnRepay = WildcatMarketConfig(msg.sender).isClosed();
   }
 
   // ┌─ onCloseMarket ─────
