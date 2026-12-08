@@ -60,6 +60,8 @@ contract LifecycleScenariosTest is LifecycleFixture {
   // ┌─ testFuzz_deadlineCureIsInclusive ─────
   function testFuzz_deadlineCureIsInclusive(uint8 cell, bool late, bool process, uint8 updates) external {
     uint256 i = uint256(cell) % MatrixSize;
+    // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+    lifecycle.fund(i, 0, 2, false);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
     uint256 deadline = market.repaymentDeadline();
     vm.warp(deadline + (late ? 1 : 0));
@@ -81,6 +83,8 @@ contract LifecycleScenariosTest is LifecycleFixture {
   function test_oneWeiShortDoesNotCloseAndSameTimestampCureCounts() external {
     uint256 snapshot = vm.snapshot();
     for (uint256 i; i < MatrixSize; ++i) {
+      // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+      lifecycle.fund(i, 0, 2, false);
       WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
       vm.warp(market.repaymentDeadline());
       lifecycle.checkpoint(i);
@@ -100,6 +104,8 @@ contract LifecycleScenariosTest is LifecycleFixture {
   // ┌─ testFuzz_lateDonationCannotRewriteFunding ─────
   function testFuzz_lateDonationCannotRewriteFunding(uint8 cell, bool beforeDeadline) external {
     uint256 i = uint256(cell) % MatrixSize;
+    // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+    lifecycle.fund(i, 0, 2, false);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
     uint256 deadline = market.repaymentDeadline();
     vm.warp(deadline + (beforeDeadline ? 0 : 1));
@@ -121,12 +127,12 @@ contract LifecycleScenariosTest is LifecycleFixture {
     uint256 date = WildcatMarket(lifecycle.marketAt(2)).repaymentDate();
     // propose after the first window so execution is ready during repayment, not expired.
     vm.warp(date - 22 days);
-    lifecycle.proposeAprReduction(500);
+    lifecycle.proposeAprReduction(2_500);
     vm.warp(date + 8 days);
     for (uint256 i; i < MatrixSize; ++i) {
       lifecycle.probeAdmission(i);
-      lifecycle.changeApr(i, 900, 0);
-      lifecycle.changeApr(i, 1_100, 1);
+      lifecycle.changeApr(i, 4_500, 0);
+      lifecycle.changeApr(i, 5_500, 1);
     }
     lifecycle.executeAprReduction();
     for (uint256 i = 2; i < MatrixSize; i += 3) {
@@ -138,7 +144,7 @@ contract LifecycleScenariosTest is LifecycleFixture {
     for (uint256 i; i < MatrixSize; ++i) {
       WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
       assertEq(market.reserveRatioBips(), 10_000, 'reserve floor');
-      assertEq(market.annualInterestBips(), 1_000, 'underfunded APR unchanged');
+      assertEq(market.annualInterestUnits(), 5_000, 'underfunded APR unchanged');
     }
     _assertLifecycle();
   }
@@ -167,7 +173,11 @@ contract LifecycleScenariosTest is LifecycleFixture {
     lifecycle.queueFullWithdrawal(0);
     lifecycle.advance(1, 1, 0);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(3));
-    lifecycle.fund(3, 2, 2, true);
+    // Partially pay the expired batch first, keeping its unpaid shares and fractional carry live.
+    lifecycle.fund(3, 0, 2, true);
+    assertTrue(market.previousState().withdrawalRemainder > 0, 'partial allocation retains its fraction');
+    // Fund to one unit short without releasing the fraction by finishing the batch.
+    lifecycle.fund(3, 2, 0, true);
     assertFalse(market.previousState().isClosed, 'allocation does not discard carried debt');
     assertEq(market.totalDebts(), market.totalAssets() + 1);
     lifecycle.fund(3, 1, 0, false);
@@ -216,6 +226,8 @@ contract LifecycleScenariosTest is LifecycleFixture {
     lifecycle.drawAvailable();
     uint256 snapshot = vm.snapshot();
     for (uint256 i; i < MatrixSize; ++i) {
+      // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+      lifecycle.fund(i, 0, 2, false);
       WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
       uint256 deadline = market.repaymentDeadline();
       vm.warp(deadline - 1 days);

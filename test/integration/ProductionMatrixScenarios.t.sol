@@ -154,8 +154,8 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
 
         if (options.marketKind == MatrixMarketKind.Revolving) {
           assertEq(
-            IWildcatMarketRevolving(address(cell.market)).commitmentFeeBips(),
-            options.commitmentFeeBips,
+            IWildcatMarketRevolving(address(cell.market)).commitmentFeeUnits(),
+            options.commitmentFeeUnits,
             'commitment fee'
           );
         }
@@ -485,10 +485,10 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
 
       vm.warp(cell.deployedAt + 10 days);
       vm.prank(MatrixBorrower);
-      hooks.proposeAnnualInterestBips(address(cell.market), 800);
+      hooks.proposeAnnualInterestUnits(address(cell.market), 4_000);
       (PendingAprChange memory pending, uint32 responseStart, uint32 responseEnd) =
         hooks.getPendingAprChange(address(cell.market));
-      assertEq(pending.annualInterestBips, 800, 'pending APR');
+      assertEq(pending.annualInterestUnits, 4_000, 'pending APR');
       assertEq(responseStart, cell.deployedAt + options.firstWindowDelay, 'response start');
       assertEq(
         responseEnd, cell.deployedAt + options.firstWindowDelay + options.withdrawalWindowDuration, 'response end'
@@ -508,7 +508,7 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       vm.warp(responseEnd);
       vm.prank(MatrixCaller);
       cell.market.executePendingAnnualInterestBipsReduction();
-      assertEq(cell.market.annualInterestBips(), 800, 'executed APR');
+      assertEq(cell.market.annualInterestUnits(), 4_000, 'executed APR');
       (pending,,) = hooks.getPendingAprChange(address(cell.market));
       assertEq(pending.proposalTimestamp, 0, 'proposal cleared');
     }
@@ -523,20 +523,21 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
     PeriodicTermHooks expiredHooks = PeriodicTermHooks(address(expired.hooks));
     vm.warp(expired.deployedAt + 10 days);
     vm.prank(MatrixBorrower);
-    expiredHooks.proposeAnnualInterestBips(address(expired.market), 800);
+    expiredHooks.proposeAnnualInterestUnits(address(expired.market), 4_000);
     (, uint32 responseStart,) = expiredHooks.getPendingAprChange(address(expired.market));
     vm.warp(uint256(responseStart) + options.periodDuration * expiredHooks.AprReductionProposalValidityPeriods());
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalExpired.selector);
     expired.market.executePendingAnnualInterestBipsReduction();
-    assertEq(expired.market.annualInterestBips(), options.annualInterestBips, 'expired APR');
+    assertEq(expired.market.annualInterestUnits(), options.annualInterestUnits, 'expired APR');
 
     MatrixCell memory increased = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, 61);
     PeriodicTermHooks increasedHooks = PeriodicTermHooks(address(increased.hooks));
     vm.warp(increased.deployedAt + 10 days);
     vm.prank(MatrixBorrower);
-    increasedHooks.proposeAnnualInterestBips(address(increased.market), 800);
+    increasedHooks.proposeAnnualInterestUnits(address(increased.market), 4_000);
     vm.prank(MatrixBorrower);
-    increased.market.setAnnualInterestAndReserveRatioBips(options.annualInterestBips + 100, options.reserveRatioBips);
+    increased.market
+      .setAnnualInterestUnitsAndReserveRatioBips(options.annualInterestUnits + 100, options.reserveRatioBips);
     (PendingAprChange memory pending,,) = increasedHooks.getPendingAprChange(address(increased.market));
     assertEq(pending.proposalTimestamp, 0, 'increase cancellation');
     vm.expectRevert(PeriodicTermPolicy.NoPendingAprChange.selector);
@@ -546,7 +547,7 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
     PeriodicTermHooks closedHooks = PeriodicTermHooks(address(closed.hooks));
     vm.warp(closed.deployedAt + 10 days);
     vm.prank(MatrixBorrower);
-    closedHooks.proposeAnnualInterestBips(address(closed.market), 800);
+    closedHooks.proposeAnnualInterestUnits(address(closed.market), 4_000);
     _close(closed);
     (pending,,) = closedHooks.getPendingAprChange(address(closed.market));
     assertEq(pending.proposalTimestamp, 0, 'close cancellation');
@@ -564,10 +565,10 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       address hooks = factory.deployHooksInstance(stack.hooksTemplates[i % 3], '');
       // APR validation belongs to updates. these bounds would reject the creation values.
       vm.prank(MatrixBorrower);
-      AprValidationPolicy(hooks).setValidationBounds(1_001, 1_999);
+      AprValidationPolicy(hooks).setValidationBounds(5_005, 1_999);
       MatrixCell memory cell =
         _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(300 + i), _replacementConfig(hooks));
-      assertEq(cell.market.annualInterestBips(), 1_000, 'creation APR');
+      assertEq(cell.market.annualInterestUnits(), 5_000, 'creation APR');
       assertEq(cell.market.reserveRatioBips(), 2_000, 'creation reserves');
       assertEq(AprReplacementPolicy(hooks).lastSelectedApr(address(cell.market)), 0, 'no creation update');
       assertEq(factory.getHooksTemplateForInstance(hooks), cell.hooksTemplate, 'replacement template');
@@ -581,17 +582,17 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       _borrow(cell, cell.market.borrowableAssets());
       bytes32 beforeState = keccak256(abi.encode(cell.market.previousState()));
 
-      _setAprBounds(cell, 1_100, 3_332);
+      _setAprBounds(cell, 5_500, 3_332);
       vm.prank(MatrixBorrower);
       vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(3_333)));
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
       assertEq(AprReplacementPolicy(hooks).lastSelectedApr(address(cell.market)), 0, 'validation rolls back selection');
       assertEq(keccak256(abi.encode(cell.market.previousState())), beforeState, 'validation rolls back market');
 
-      _setAprBounds(cell, 1_100, 3_333);
+      _setAprBounds(cell, 5_500, 3_333);
       vm.prank(MatrixBorrower);
       vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForNewLiquidityRatio.selector);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
       assertEq(
         AprReplacementPolicy(hooks).lastSelectedApr(address(cell.market)), 0, 'core rejection rolls back selection'
       );
@@ -599,14 +600,20 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
 
       _repay(cell, 20_000e18);
       vm.expectEmit(address(cell.hooks));
-      emit AprReplacementPolicy.AprDefaultSelected(address(cell.market), 1_100, 3_333);
+      emit AprReplacementPolicy.AprDefaultSelected(address(cell.market), 5_500, 3_333);
       vm.expectEmit(address(cell.market));
-      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(MatrixBorrower, 1_000, 1_100, 2_000, 3_333);
+      emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(
+        MatrixBorrower,
+        5_000,
+        5_500,
+        2_000,
+        3_333
+      );
       vm.prank(MatrixBorrower);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
-      assertEq(cell.market.annualInterestBips(), 1_100, 'effective APR stored');
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
+      assertEq(cell.market.annualInterestUnits(), 5_500, 'effective APR stored');
       assertEq(cell.market.reserveRatioBips(), 3_333, 'effective reserves stored');
-      assertEq(AprReplacementPolicy(hooks).lastSelectedApr(address(cell.market)), 1_100, 'selection committed');
+      assertEq(AprReplacementPolicy(hooks).lastSelectedApr(address(cell.market)), 5_500, 'selection committed');
       assertEq(stack.asset.balanceOf(address(cell.market)), 40_000e18, 'APR update moves no assets');
     }
   }
@@ -632,11 +639,11 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       _borrow(cell, cell.market.borrowableAssets());
       vm.startPrank(MatrixBorrower);
       hooks.seedTemporaryReserve(address(cell.market), TemporaryReserveRatio(1_200, 1_500, uint32(cell.deployedAt + 1)));
-      hooks.proposeAnnualInterestBips(address(cell.market), 800);
+      hooks.proposeAnnualInterestUnits(address(cell.market), 4_000);
       vm.stopPrank();
       (, uint32 responseStart, uint32 responseEnd) = hooks.getPendingAprChange(address(cell.market));
       bytes32 temporaryReserve = _temporaryReserveHash(cell);
-      _setAprBounds(cell, 801, 10_000);
+      _setAprBounds(cell, 4_005, 10_000);
       vm.warp(responseStart);
       vm.prank(MatrixAlice);
       uint32 expiry = cell.market.queueFullWithdrawal();
@@ -656,23 +663,23 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       // payment is required; claiming is not. the proposal stays blocked by the changed APR floor.
       assertTrue(cell.market.getAvailableWithdrawalAmount(MatrixAlice, expiry) > 0, 'paid claim remains unexecuted');
       _assertReductionRejection(
-        cell, dedicated, abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(800))
+        cell, dedicated, abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(4_000))
       );
-      _setAprBounds(cell, 800, 1_999);
+      _setAprBounds(cell, 4_000, 1_999);
       _assertReductionRejection(
         cell, dedicated, abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(2_000))
       );
-      _setAprBounds(cell, 800, 2_000);
+      _setAprBounds(cell, 4_000, 2_000);
 
       MarketState memory state = cell.market.currentState();
       uint256 assets = stack.asset.balanceOf(address(cell.market));
       vm.expectEmit(address(cell.hooks));
-      emit PeriodicTermPolicy.AnnualInterestBipsReductionExecuted(address(cell.market), 800);
+      emit PeriodicTermPolicy.AnnualInterestUnitsReductionExecuted(address(cell.market), 4_000);
       vm.expectEmit(address(cell.market));
-      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(
+      emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(
         dedicated ? MatrixCaller : MatrixBorrower,
-        1_000,
-        800,
+        5_000,
+        4_000,
         2_000,
         2_000
       );
@@ -681,7 +688,7 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       assertTrue(success, 'restored bounds permit execution');
       assertEq(result.length, 0, 'market execution has no return payload');
       if (dedicated) _assertDedicatedCallData(cell, state);
-      assertEq(cell.market.annualInterestBips(), 800, 'proposed APR stored');
+      assertEq(cell.market.annualInterestUnits(), 4_000, 'proposed APR stored');
       assertEq(cell.market.reserveRatioBips(), 2_000, 'both routes keep current reserves');
       assertEq(hooks.lastSelectedApr(address(cell.market)), 0, 'neither route selects replacement reserves');
       assertEq(_temporaryReserveHash(cell), temporaryReserve, 'neither route expires temporary reserves');
@@ -710,33 +717,33 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       _deposit(stack, cell, MatrixAlice, AliceDeposit);
       PeriodicAprReplacementHooks hooks = PeriodicAprReplacementHooks(address(cell.hooks));
       vm.prank(MatrixBorrower);
-      hooks.proposeAnnualInterestBips(address(cell.market), 800);
+      hooks.proposeAnnualInterestUnits(address(cell.market), 4_000);
       bytes32 proposal = _pendingAprHash(cell);
       vm.prank(MatrixBorrower);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_000, 0);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 0);
       assertEq(_pendingAprHash(cell), proposal, 'equality retains proposal');
       assertEq(cell.market.reserveRatioBips(), 3_333, 'equality applies replacement reserves');
-      assertEq(hooks.lastSelectedApr(address(cell.market)), 1_000, 'equality recorded');
+      assertEq(hooks.lastSelectedApr(address(cell.market)), 5_000, 'equality recorded');
 
-      _setAprBounds(cell, 1_101, 10_000);
+      _setAprBounds(cell, 5_505, 10_000);
       bytes32 state = keccak256(abi.encode(cell.market.previousState()));
       vm.prank(MatrixBorrower);
-      vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(1_100)));
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
+      vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(5_500)));
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
       assertEq(_pendingAprHash(cell), proposal, 'rejected increase restores cancellation');
       assertEq(keccak256(abi.encode(cell.market.previousState())), state, 'rejected increase restores market');
-      assertEq(hooks.lastSelectedApr(address(cell.market)), 1_000, 'rejected increase restores prior selection');
-      _setAprBounds(cell, 1_100, 3_333);
+      assertEq(hooks.lastSelectedApr(address(cell.market)), 5_000, 'rejected increase restores prior selection');
+      _setAprBounds(cell, 5_500, 3_333);
       vm.expectEmit(address(cell.hooks));
-      emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(address(cell.market));
+      emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(address(cell.market));
       vm.expectEmit(address(cell.hooks));
-      emit AprReplacementPolicy.AprDefaultSelected(address(cell.market), 1_100, 3_333);
+      emit AprReplacementPolicy.AprDefaultSelected(address(cell.market), 5_500, 3_333);
       vm.prank(MatrixBorrower);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
       (PendingAprChange memory pending,,) = hooks.getPendingAprChange(address(cell.market));
       assertEq(pending.proposalTimestamp, 0, 'accepted increase cancels proposal');
-      assertEq(cell.market.annualInterestBips(), 1_100, 'increased APR stored');
-      assertEq(hooks.lastSelectedApr(address(cell.market)), 1_100, 'increase recorded');
+      assertEq(cell.market.annualInterestUnits(), 5_500, 'increased APR stored');
+      assertEq(hooks.lastSelectedApr(address(cell.market)), 5_500, 'increase recorded');
     }
   }
 
@@ -775,7 +782,9 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
   {
     bytes memory data = dedicated
       ? abi.encodeWithSelector(cell.market.executePendingAnnualInterestBipsReduction.selector)
-      : abi.encodeWithSelector(cell.market.setAnnualInterestAndReserveRatioBips.selector, uint16(800), uint16(7_777));
+      : abi.encodeWithSelector(
+        cell.market.setAnnualInterestUnitsAndReserveRatioBips.selector, uint16(4_000), uint16(7_777)
+      );
     vm.prank(dedicated ? MatrixCaller : MatrixBorrower);
     return address(cell.market).call(bytes.concat(data, hex'deadbeef'));
   }
@@ -845,11 +854,11 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       _deposit(stack, cell, MatrixBob, BobDeposit);
       _approveBorrower(stack, cell, AliceDeposit + BobDeposit);
       vm.prank(MatrixBorrower);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_100, 0);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 0);
       _borrow(cell, cell.market.borrowableAssets());
       if (options.hooksKind == MatrixHooksKind.PeriodicTerm) {
         vm.prank(MatrixBorrower);
-        PeriodicTermPolicy(address(cell.hooks)).proposeAnnualInterestBips(address(cell.market), 800);
+        PeriodicTermPolicy(address(cell.hooks)).proposeAnnualInterestUnits(address(cell.market), 4_000);
       }
       uint32 expiry = _queueClosingBatch(cell);
       vm.warp(cell.deployedAt + 2 days + 1);
@@ -864,25 +873,25 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
         );
       }
       // closeMarket forces APR zero and 100% reserves. this example deliberately permits it.
-      _setAprBounds(cell, 1_200, 3_333);
+      _setAprBounds(cell, 6_000, 3_333);
       uint256 marketAssets = stack.asset.balanceOf(address(cell.market));
       uint256 borrowerAssets = stack.asset.balanceOf(MatrixBorrower);
       uint256 shortfall = cell.market.currentState().totalDebts() - marketAssets;
       vm.expectEmit(address(cell.market));
       emit IMarketEventsAndErrors.DebtRepaid(MatrixBorrower, shortfall);
       vm.expectEmit(address(cell.market));
-      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(MatrixBorrower, 1_100, 0, 3_333, 10_000);
+      emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(MatrixBorrower, 5_500, 0, 3_333, 10_000);
       vm.expectEmit(address(cell.market));
       emit IMarketEventsAndErrors.MarketClosed(MatrixBorrower, vm.getBlockTimestamp());
       _close(cell);
       assertTrue(cell.market.isClosed(), 'replacement market closed');
-      assertEq(cell.market.annualInterestBips(), 0, 'core closure APR');
+      assertEq(cell.market.annualInterestUnits(), 0, 'core closure APR');
       assertEq(cell.market.reserveRatioBips(), 10_000, 'core closure reserves');
       assertEq(stack.asset.balanceOf(MatrixBorrower), borrowerAssets - shortfall, 'borrower funded closure');
       assertEq(stack.asset.balanceOf(address(cell.market)), marketAssets + shortfall, 'market received closure debt');
       assertEq(
         AprReplacementPolicy(address(cell.hooks)).lastSelectedApr(address(cell.market)),
-        1_100,
+        5_500,
         'closure skips APR selection'
       );
       assertEq(cell.market.previousState().scaledPendingWithdrawals, 0, 'closure funded all withdrawals');
@@ -951,7 +960,7 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       _deposit(stack, cell, MatrixAlice, AliceDeposit);
       _approveBorrower(stack, cell, AliceDeposit);
       _borrow(cell, 50_000e18);
-      _setAprBounds(cell, 1_001, 1_999);
+      _setAprBounds(cell, 5_005, 1_999);
       vm.prank(MatrixBorrower);
       if (!allowReduction) vm.expectRevert(FixedTermPolicy.TermReductionDisabled.selector);
       hooks.setFixedTermEndTime(address(cell.market), term - 1 days);
@@ -1397,8 +1406,8 @@ contract ProductionMatrixScenariosTest is ProductionMatrixFixture {
       assertEq(data.borrowerPrincipal, MatrixBorrower, 'principal');
       assertEq(data.borrowerIdentityRegistry, address(stack.registry), 'identity registry');
       bool revolving = options.marketKind == MatrixMarketKind.Revolving;
-      assertEq(data.commitmentFeeBips.isPresent, revolving, 'commitment fee presence');
-      assertEq(data.commitmentFeeBips.value, revolving ? 200 : 0, 'commitment fee');
+      assertEq(data.commitmentFeeUnits.isPresent, revolving, 'commitment fee presence');
+      assertEq(data.commitmentFeeUnits.value, revolving ? 1_000 : 0, 'commitment fee');
       assertEq(data.drawnAmount.isPresent, revolving, 'drawn amount presence');
       assertEq(data.drawnAmount.value, 0, 'initial drawn amount');
       if (options.hooksKind == MatrixHooksKind.PeriodicTerm) {

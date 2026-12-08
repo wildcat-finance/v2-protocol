@@ -752,6 +752,23 @@ function buildHandoff({
   const releaseAddress = (key) =>
     releaseContractsByKey.get(`${key}_${release}`).address;
   const generations = factoryGenerations(inventory, release);
+  const abiChanges = [...ABI_CHANGES_SINCE_V2];
+  const v25 = /^v2\.5\.(\d+)(?:$|-)/.exec(release);
+  if (v25 && Number(v25[1]) >= 11) {
+    abiChanges.push({
+      component: "V2.5.11 nominal interest rates",
+      artifactNames: ["src/market/WildcatMarket.sol:WildcatMarket", "src/access/PeriodicTermHooks.sol:PeriodicTermHooks"],
+      changed: [
+        "Market and factory APR fields and hook callback rates use uint16 annualInterestUnits (20 ppm per unit). The v2.5 MarketState layout is preserved.",
+        "DeployMarketInputs ends with annualInterestUnits, changing the deployMarket, deployMarketAndHooks and onCreateMarket selectors. MarketDeploymentConfig and RevolvingMarketDeployed encode their nominal rate as uint16 and have new topics.",
+        "acceptBorrowerTransferWithLimits(uint256,uint256,uint256) takes its rate ceiling in 20 ppm units. Full v2.5 lens reads include pendingAnnualInterestUnits.",
+        "Revolving marketData uses (uint8(2), uint16 commitmentFeeUnits). The commitmentFeeUnits() getter replaces commitmentFeeBips().",
+        "The market update event is AnnualInterestUnitsAndReserveRatioBipsUpdated. Periodic rate proposals, execution and cancellation use the AnnualInterestUnitsReduction events.",
+      ],
+      added: [],
+      removed: [],
+    });
+  }
 
   return {
     schemaVersion: HANDOFF_SCHEMA_VERSION,
@@ -799,7 +816,7 @@ function buildHandoff({
       canonicalVsLive:
         "Canonical means the generation selected for new deployments and current aliases. Live means an older generation that remains indexed for its existing markets. Retired generations stay recorded but are excluded from indexing.",
     },
-    abiChangesSinceDeployedV2: ABI_CHANGES_SINCE_V2,
+    abiChangesSinceDeployedV2: abiChanges,
   };
 }
 

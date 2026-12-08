@@ -257,7 +257,7 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     parameters.wrapperFactory = address(fixture.wrapperFactory);
     parameters.maxTotalSupply = type(uint104).max;
     parameters.protocolFeeBips = 1_000;
-    parameters.annualInterestBips = 1_000;
+    parameters.annualInterestUnits = 5_000;
     parameters.delinquencyFeeBips = 1_000;
     parameters.withdrawalBatchDuration = 1 days;
     parameters.reserveRatioBips = 2_000;
@@ -281,7 +281,7 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     inputs.namePrefix = 'Wildcat ';
     inputs.symbolPrefix = 'WC';
     inputs.maxTotalSupply = type(uint104).max;
-    inputs.annualInterestBips = 1_000;
+    inputs.annualInterestUnits = 5_000;
     inputs.delinquencyFeeBips = 1_000;
     inputs.withdrawalBatchDuration = 1 days;
     inputs.reserveRatioBips = 2_000;

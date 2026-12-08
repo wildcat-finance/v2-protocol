@@ -37,9 +37,8 @@ library FeeMath {
     pure
     returns (uint256 baseInterestRay)
   {
-    baseInterestRay = MathUtils.calculateLinearInterestFromBips(
-      state.annualInterestBips, timestamp - state.lastInterestAccruedTimestamp
-    );
+    baseInterestRay = uint256(state.annualInterestUnits).rateUnitsToRay()
+      * (timestamp - state.lastInterestAccruedTimestamp) / SECONDS_IN_365_DAYS;
   }
 
   // ░░▒▒▓▓██ [ PROTOCOL FEES ] ────────────────────────────────────────────────
@@ -47,6 +46,9 @@ library FeeMath {
   // ┌─ applyProtocolFee ─────
   /// @dev accrue the protocol's fee on base interest without increasing lender balances.
   ///
+  ///      Each of the three half-up products rounds by at most half its output unit.
+  ///      For scaled supply Q and opening index I, their combined fee rounding is at most
+  ///      0.5 + Q/(2*RAY) * (1 + I/RAY) underlying atoms per segment. Sum over segments.
   /// @return protocolFee normalized fee added to `state.accruedProtocolFees`.
   function applyProtocolFee(
     MarketState memory state,

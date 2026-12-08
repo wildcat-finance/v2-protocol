@@ -180,6 +180,7 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
     address[] memory markets = new address[](1);
     markets[0] = address(market);
     MarketLiveDataV2_5 memory current = live.getMarketsLiveDataV2(markets)[0];
+    assertEq(current.annualInterestUnits, full.annualInterestBips * 5, 'full/live legacy rate units');
     assertEq(current.coverageLiquidity, full.coverageLiquidity, 'full/live coverage parity');
     assertEq(current.totalAssets, full.totalAssets, 'full/live asset parity');
     assertEq(current.isDelinquent, full.isDelinquent, 'full/live delinquency parity');

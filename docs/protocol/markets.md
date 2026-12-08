@@ -28,7 +28,7 @@ Markets are configured with the following values:
 - `protocolFeeBips`: the protocol's fraction of base lender interest, charged
   on top. The revolving market's base includes its commitment fee; delinquency
   fees are excluded.
-- `annualInterestBips`: the borrower-set base interest rate paid to lenders
+- `annualInterestUnits`: the borrower-set base interest rate paid to lenders
 - `delinquencyFeeBips`: the additional lender rate charged after the delinquency
   grace period, or immediately during underfunded scheduled repayment
 - `withdrawalBatchDuration`: the length of a withdrawal cycle
@@ -49,19 +49,20 @@ v2.5 has two market implementations sharing the behavior described here:
 
 ### Standard
 
-`WildcatMarket` accrues `annualInterestBips` on the full supply.
+`WildcatMarket` accrues `annualInterestUnits` on the full supply.
 
 ### Revolving
 
 `WildcatMarketRevolving` supports revolving credit facilities. Lenders earn:
 
 ```text
-commitmentFee
-+ annualInterestBips * min(drawnAmount, totalSupply) / totalSupply
+commitmentFeeUnits
++ annualInterestUnits * min(drawnAmount, totalSupply) / totalSupply
 ```
 
-The commitment fee is fixed at deployment and applies to the full supply. APR
-only applies to the drawn portion.
+Both coefficients use 20 ppm per unit over a 365-day year. The commitment fee
+is fixed at deployment and applies to the full supply. APR applies to the
+drawn portion.
 
 Borrows and explicit repayments reconcile `drawnAmount` against outstanding
 debt. A raw underlying transfer is a donation. It adds liquidity but does not

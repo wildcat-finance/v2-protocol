@@ -42,7 +42,7 @@ pragma solidity 0.8.25;
 //  CONFIGURATION AND SANCTIONS DISPATCH
 //  test_setMaxTotalSupply_DispatchesExactCalldata(...)
 //  test_setProtocolFeeBips_DispatchesExactCalldata(...)
-//  test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues(...)
+//  test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues(...)
 //  test_nukeFromOrbit_DispatchesEnabledCallbacksAndIsolatesQueueExtraData(...)
 //
 //  CALLDATA ASSERTIONS
@@ -154,7 +154,7 @@ contract HookDispatchTest is TestKernel {
       wrapperFactory: address(0x4626),
       maxTotalSupply: 1_000_000e18,
       protocolFeeBips: 0,
-      annualInterestBips: 0,
+      annualInterestUnits: 0,
       delinquencyFeeBips: 0,
       withdrawalBatchDuration: WithdrawalBatchDuration,
       reserveRatioBips: 0,
@@ -208,7 +208,7 @@ contract HookDispatchTest is TestKernel {
     _deposit(fixture, Lender, 8);
     vm.startPrank(Borrower);
     fixture.market.borrow(8);
-    fixture.market.setAnnualInterestAndReserveRatioBips(2_500, 0);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(12_500, 0);
     vm.stopPrank();
     vm.warp(vm.getBlockTimestamp() + 365 days);
     vm.prank(Lender);
@@ -648,7 +648,7 @@ contract HookDispatchTest is TestKernel {
     _callMarket(
       fixture.market,
       Borrower,
-      abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 2500, 0)
+      abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 12_500, 0)
     );
     vm.warp(vm.getBlockTimestamp() + 365 days);
     _callMarket(
@@ -658,16 +658,19 @@ contract HookDispatchTest is TestKernel {
 
     // derive the post-payment callback state independently, including its final word.
     MarketState memory expected = fixture.market.previousState();
-    assertEq(expected.scaleFactor, (5 * RAY) / 4);
+    uint128 carry = uint128(uint256(expected.scaleFactor) * 3 % RAY);
+    assertTrue(carry > 0);
     expected.scaledTotalSupply = 1;
     expected.scaledPendingWithdrawals = 0;
     expected.normalizedUnclaimedWithdrawals = 3;
-    expected.withdrawalRemainder = uint128((3 * RAY) / 4);
+    expected.withdrawalRemainder = carry;
+    expected.isDelinquent = expected.liquidityRequired() > 3;
     _callMarket(fixture.market, Borrower, _append(abi.encodeWithSelector(WildcatMarket.repay.selector, 3), extraData));
     _assertCall(fixture.hooks, 0, abi.encodeWithSelector(IHooks.onRepay.selector, 3, expected, extraData));
-    assertEq(fixture.market.previousState().withdrawalRemainder, (3 * RAY) / 4);
+    assertEq(fixture.market.previousState().withdrawalRemainder, carry);
 
     expected = fixture.market.currentState();
+    expected.isDelinquent = expected.liquidityRequired() > fixture.market.totalAssets() + 1;
     _callMarket(
       fixture.market,
       Borrower,
@@ -738,26 +741,27 @@ contract HookDispatchTest is TestKernel {
     assertEq(disabled.hooks.callCount(), 0);
   }
 
-  // ┌─ test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues ─────
-  function test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues(bytes memory extraData) external {
+  // ┌─ test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues ─────
+  function test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues(bytes memory extraData) external {
     Fixture memory fixture = _newFixture(_flag(Bit_Enabled_SetAnnualInterestAndReserveRatioBips));
-    fixture.hooks.setAnnualInterestAndReserveRatioBips(800, 300);
+    fixture.hooks.setAnnualInterestUnitsAndReserveRatioBips(4_000, 300);
     MarketState memory expectedState = fixture.market.currentState();
     _callMarket(
       fixture.market,
       Borrower,
       _append(
-        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 700, 200), extraData
+        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 3_500, 200),
+        extraData
       )
     );
     _assertCall(
       fixture.hooks,
       0,
       abi.encodeWithSelector(
-        IHooks.onSetAnnualInterestAndReserveRatioBips.selector, uint16(700), uint16(200), expectedState, extraData
+        IHooks.onSetAnnualInterestAndReserveRatioBips.selector, uint16(3_500), uint16(200), expectedState, extraData
       )
     );
-    assertEq(fixture.market.annualInterestBips(), 800);
+    assertEq(fixture.market.annualInterestUnits(), 4_000);
     assertEq(fixture.market.reserveRatioBips(), 300);
 
     Fixture memory disabled = _newFixture(EmptyHooksConfig);
@@ -765,11 +769,12 @@ contract HookDispatchTest is TestKernel {
       disabled.market,
       Borrower,
       _append(
-        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 700, 200), extraData
+        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 3_500, 200),
+        extraData
       )
     );
     assertEq(disabled.hooks.callCount(), 0);
-    assertEq(disabled.market.annualInterestBips(), 700);
+    assertEq(disabled.market.annualInterestUnits(), 3_500);
     assertEq(disabled.market.reserveRatioBips(), 200);
   }
 

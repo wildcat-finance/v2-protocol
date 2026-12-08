@@ -53,7 +53,10 @@ pragma solidity 0.8.25;
 //  _calculateTransition(...)
 //  _accrueTransition(...)
 //  _updateScaleFactorAndFees(...)
-//  _calculateBaseInterest(...)
+//  _nextAccrualEnd(...)
+//  _crossedBoundary(...)
+//  _accruedInterest(...)
+//  _interestTerms(...)
 //
 //  BATCH FUNDING
 //  _checkpointedPendingBatch(...)
@@ -103,6 +106,7 @@ pragma solidity 0.8.25;
 //  _runtimeConstant(...)
 // ═════
 
+import { FixedPointMathLib } from 'solady/utils/FixedPointMathLib.sol';
 import '../ReentrancyGuard.sol';
 import '../spherex/SphereXProtectedRegisteredBase.sol';
 import '../interfaces/IMarketEventsAndErrors.sol';
@@ -215,6 +219,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     // and zero a second copy just to change the return type.
     MarketParameters memory parameters = _getMarketParameters.asReturnsMarketParameters()();
     if (parameters.borrower == address(0)) revert InvalidBorrower();
+    if (parameters.annualInterestUnits > RATE_SCALE) revertWithSelector(AnnualInterestUnitsTooHigh_ErrorSelector);
     uint256 date = parameters.repaymentDate;
     uint256 period = parameters.repaymentPeriod;
     // both terms came from uint32 fields, so evaluating date + period eagerly cannot overflow.
@@ -238,7 +243,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       // slots 1 and 2 start at zero. only initialize the nonzero state slots.
       uint256 maxTotalSupply = parameters.maxTotalSupply;
       uint256 reserveRatioBips = parameters.reserveRatioBips;
-      uint256 annualInterestBips = parameters.annualInterestBips;
+      uint256 annualInterestUnits = parameters.annualInterestUnits;
       uint256 protocolFeeBips = parameters.protocolFeeBips;
 
       assembly {
@@ -255,14 +260,14 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
         // [4:8] | lastInterestAccruedTimestamp
         // [8:22] | scaleFactor = 1e27
         // [22:24] | reserveRatioBips
-        // [24:26] | annualInterestBips
+        // [24:26] | annualInterestUnits
         // [26:28] | protocolFeeBips
         // [28:32] | timeDelinquent = 0
 
         let slot3 :=
           or(
             or(or(shl(0xc0, timestamp()), shl(0x50, RAY)), shl(0x40, reserveRatioBips)),
-            or(shl(0x30, annualInterestBips), shl(0x20, protocolFeeBips))
+            or(shl(0x30, annualInterestUnits), shl(0x20, protocolFeeBips))
           )
 
         sstore(add(_state.slot, 3), slot3)
@@ -471,11 +476,11 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   // ┌─ acceptBorrowerTransferWithLimits ─────
   /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
   ///
-  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in basis points.
+  /// @param maxAnnualInterestUnits cap on the nominal annual lender rate, in units of 20 ppm.
   /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
   /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
   function acceptBorrowerTransferWithLimits(
-    uint16 maxAnnualInterestBips,
+    uint256 maxAnnualInterestUnits,
     uint256 maxNetDebt,
     uint256 maxTotalDebts
   )
@@ -492,7 +497,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     _calculateTransition(next, assets, _runtimeConstant(1) != 0);
     uint256 debts = next.state.totalDebts();
     if (
-      next.state.annualInterestBips > maxAnnualInterestBips || debts > maxTotalDebts
+      next.state.annualInterestUnits > maxAnnualInterestUnits || debts > maxTotalDebts
         || debts.satSub(assets) > maxNetDebt
     ) {
       revertWithSelector(BorrowerTransferLimitsExceeded_ErrorSelector);
@@ -805,7 +810,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       if (datePending.and(date < target)) target = date;
       if (deadlinePending.and(deadline < target)) target = deadline;
       if (expiryPending.and(next.batchExpiry < target)) target = next.batchExpiry;
-      _accrueTransition(next, target);
+      _accrueTransition(next, target, historicalAssets);
       if (datePending.and(target == date)) {
         datePending = false;
         if (!state.isClosed) {
@@ -850,51 +855,167 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     ) {
       _previewAutomaticClosure(next, currentAssets, block.timestamp);
     }
+    state.isDelinquent = state.liquidityRequired() > currentAssets;
   }
 
   // ┌─ _accrueTransition ─────
-  function _accrueTransition(LifecycleTransition memory next, uint256 timestamp) internal view {
+  function _accrueTransition(LifecycleTransition memory next, uint256 timestamp, uint256 assets) internal view {
     MarketState memory state = next.state;
-    next.lifecycle.accrueGraceTrackerDefault(state, timestamp, delinquencyGracePeriod);
     if (timestamp == state.lastInterestAccruedTimestamp) return;
 
-    // LifecycleTransition already allocated four records. fill the next slot in place.
+    // Keep one event per lifecycle interval. Express each piece's interest against its opening index.
     LifecycleAccrual memory a = next.accruals[next.accrualCount++];
     a.from = state.lastInterestAccruedTimestamp;
     a.to = timestamp.toUint32();
-    (a.baseInterestRay, a.delinquencyFeeRay, a.protocolFee) = _updateScaleFactorAndFees(state, timestamp);
+    uint256 openingScale = state.scaleFactor;
+    while (state.lastInterestAccruedTimestamp < timestamp) {
+      (uint256 end, AccrualRates memory rates) = _nextAccrualEnd(state, timestamp, assets);
+      next.lifecycle.accrueGraceTrackerDefault(state, end, delinquencyGracePeriod);
+      state.updateTimeDelinquentAndGetPenaltyTime(delinquencyGracePeriod, end - state.lastInterestAccruedTimestamp);
+      uint256 scale = state.scaleFactor;
+      (uint256 interest, uint256 lateFee, uint256 fee) = _updateScaleFactorAndFees(state, end, rates);
+      a.baseInterestRay += MathUtils.mulDiv(scale, interest, openingScale);
+      a.delinquencyFeeRay += MathUtils.mulDiv(scale, lateFee, openingScale);
+      a.protocolFee += fee;
+      state.isDelinquent = state.liquidityRequired() > assets;
+    }
     a.scaleFactor = state.scaleFactor;
+  }
+
+  struct AccrualRates {
+    uint256 base;
+    uint256 spread;
+    uint256 drawnRay;
+    uint256 supplyRay;
+    uint256 penalty;
+  }
+
+  function _nextAccrualEnd(
+    MarketState memory state,
+    uint256 timestamp,
+    uint256 assets
+  )
+    private
+    view
+    returns (uint256 end, AccrualRates memory rates)
+  {
+    end = timestamp;
+    if (delinquencyFeeBips != 0) {
+      uint256 grace = delinquencyGracePeriod;
+      uint256 untilSwitch =
+        state.isDelinquent ? grace.satSub(state.timeDelinquent) : uint256(state.timeDelinquent).satSub(grace);
+      if (state.isDelinquent && untilSwitch != 0) {
+        // Repayment already applies the penalty throughout an underfunded interval.
+        uint256 date = repaymentDate();
+        if (date != 0 && state.lastInterestAccruedTimestamp >= date) untilSwitch = 0;
+      }
+      if (untilSwitch != 0) end = MathUtils.min(end, state.lastInterestAccruedTimestamp + untilSwitch);
+      if (state.isDelinquent ? untilSwitch == 0 : untilSwitch != 0) {
+        rates.penalty = uint256(delinquencyFeeBips).bipToRay();
+      }
+    }
+
+    (uint256 supplyRate, uint256 drawn) = _interestTerms(state);
+    // Compare integer principal to the exact supply, before rounding to underlying atoms.
+    uint256 supplyRay = uint256(state.scaledTotalSupply) * state.scaleFactor;
+    bool drawCapped = drawn > supplyRay / RAY && state.annualInterestUnits != 0;
+    rates.base = supplyRate;
+    if (drawCapped) {
+      // While supply is below drawn principal the spread applies to every lender share.
+      rates.base += uint256(state.annualInterestUnits).rateUnitsToRay();
+    } else if (drawn != 0 && state.annualInterestUnits != 0) {
+      rates.spread = uint256(state.annualInterestUnits).rateUnitsToRay();
+      rates.drawnRay = drawn * RAY; // bounded by supplyRay on this branch
+      rates.supplyRay = supplyRay;
+    }
+    uint256 cap = drawCapped ? drawn : 0;
+    if ((!state.isDelinquent || drawCapped) && _crossedBoundary(state, end, assets, cap, rates)) {
+      // With fixed cash and rates, supply and required reserves grow monotonically.
+      uint256 low = uint256(state.lastInterestAccruedTimestamp) + 1;
+      while (low < end) {
+        uint256 mid = (low + end) / 2;
+        if (_crossedBoundary(state, mid, assets, cap, rates)) end = mid;
+        else low = mid + 1;
+      }
+    }
+  }
+
+  function _crossedBoundary(
+    MarketState memory state,
+    uint256 end,
+    uint256 assets,
+    uint256 cap,
+    AccrualRates memory rates
+  )
+    private
+    pure
+    returns (bool)
+  {
+    if (cap == 0 && (state.scaledTotalSupply == 0 || rates.base + rates.spread + rates.penalty == 0)) return false;
+    uint256 elapsed = end - state.lastInterestAccruedTimestamp;
+    // Above the draw cap, the initial all-supply rate can overstate a long interval.
+    // exp(16) already exceeds the uint112 index range from its initial value of one ray.
+    if (cap != 0 && (rates.base + rates.penalty) * elapsed >= 16 * RAY * SECONDS_IN_365_DAYS) return true;
+    (uint256 scale, uint256 base,) = _accruedInterest(state.scaleFactor, elapsed, rates);
+    if (cap != 0 && (scale > type(uint112).max || uint256(state.scaledTotalSupply) * scale / RAY >= cap)) return true;
+    if (state.isDelinquent) return false;
+    // Only fees and index affect the projected reserve requirement. Restore both after each probe.
+    uint112 openingScale = state.scaleFactor;
+    uint128 openingFees = state.accruedProtocolFees;
+    if (state.protocolFeeBips != 0) state.applyProtocolFee(base);
+    state.scaleFactor = scale.toUint112();
+    bool crossed = state.liquidityRequired() > assets;
+    state.scaleFactor = openingScale;
+    state.accruedProtocolFees = openingFees;
+    return crossed;
   }
 
   // ┌─ _updateScaleFactorAndFees ─────
   function _updateScaleFactorAndFees(
     MarketState memory state,
-    uint256 timestamp
+    uint256 timestamp,
+    AccrualRates memory rates
   )
-    internal
-    view
+    private
+    pure
     returns (uint256 baseInterestRay, uint256 delinquencyFeeRay, uint256 protocolFee)
   {
-    baseInterestRay = _calculateBaseInterest(state, timestamp);
-    if (state.protocolFeeBips > 0) protocolFee = state.applyProtocolFee(baseInterestRay);
-    uint256 timeDelta = timestamp - state.lastInterestAccruedTimestamp;
-    uint256 penaltyTime = state.updateTimeDelinquentAndGetPenaltyTime(delinquencyGracePeriod, timeDelta);
-    uint256 date = repaymentDate();
-    if ((date != 0).and(state.lastInterestAccruedTimestamp >= date).and(state.isDelinquent)) {
-      penaltyTime = timeDelta;
-    }
-    if ((penaltyTime > 0).and(delinquencyFeeBips > 0)) {
-      delinquencyFeeRay = MathUtils.calculateLinearInterestFromBips(delinquencyFeeBips, penaltyTime);
-    }
-    uint256 scale = state.scaleFactor;
-    state.scaleFactor = (scale + scale.rayMul(baseInterestRay + delinquencyFeeRay)).toUint112();
+    uint256 scale;
+    (scale, baseInterestRay, delinquencyFeeRay) =
+      _accruedInterest(state.scaleFactor, timestamp - state.lastInterestAccruedTimestamp, rates);
+    if (state.protocolFeeBips != 0) protocolFee = state.applyProtocolFee(baseInterestRay);
+    state.scaleFactor = scale.toUint112();
     state.lastInterestAccruedTimestamp = timestamp.toUint32();
   }
 
-  // ┌─ _calculateBaseInterest ─────
-  /// @dev revolving markets override only the base rate; fees and penalty timing stay shared.
-  function _calculateBaseInterest(MarketState memory state, uint256 timestamp) internal view virtual returns (uint256) {
-    return state.calculateBaseInterest(timestamp);
+  function _accruedInterest(
+    uint256 openingScale,
+    uint256 elapsed,
+    AccrualRates memory rates
+  )
+    private
+    pure
+    returns (uint256 scale, uint256 baseInterestRay, uint256 delinquencyFeeRay)
+  {
+    uint256 rate = rates.base + rates.penalty;
+    uint256 x = rate * elapsed / SECONDS_IN_365_DAYS;
+    uint256 fixedInterest;
+    if (rates.drawnRay != 0) {
+      // Keep the interval rounding before weighting by utilization. Either ray product can exceed 128 bits.
+      fixedInterest =
+        FixedPointMathLib.fullMulDiv(rates.spread * elapsed / SECONDS_IN_365_DAYS, rates.drawnRay, rates.supplyRay);
+    }
+    uint256 growth = MathUtils.mulDiv(x + fixedInterest, MathUtils.compoundingMultiplier(x), RAY);
+    // The fixed draw earns simple spread. Only the base share of subsequent supply interest is fee-bearing.
+    baseInterestRay =
+      rates.penalty == 0 ? growth : fixedInterest + MathUtils.mulDiv(growth - fixedInterest, rates.base, rate);
+    delinquencyFeeRay = growth - baseInterestRay;
+    scale = openingScale + MathUtils.mulDiv(openingScale, growth, RAY);
+  }
+
+  /// @dev Annual supply rate in ray and fixed drawn principal earning the utilization spread.
+  function _interestTerms(MarketState memory state) internal view virtual returns (uint256, uint256) {
+    return (uint256(state.annualInterestUnits).rateUnitsToRay(), 0);
   }
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
@@ -1076,8 +1197,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   ///      never give an arbitrary hook a veto over the scheduled obligation.
   function _commitAutomaticClosure(uint256 timestamp) internal {
     _onCloseMarket();
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      msg.sender, _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      msg.sender, _state.annualInterestUnits, 0, _state.reserveRatioBips, 10_000
     );
     emit_MarketClosed(borrower(), timestamp);
   }
@@ -1105,10 +1226,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     // a direct transfer can exceed uint152. saturate instead of bricking every state write.
     // the uint104/uint112/uint128 accounting fields keep every payable liability below uint152,
     // so saturation preserves the economically relevant balance.
-    uint256 checkpointedTotalAssets;
-    if ((state.pendingWithdrawalExpiry != 0).or(repaymentDate() != 0)) {
-      checkpointedTotalAssets = MathUtils.min(currentTotalAssets, type(uint152).max);
-    }
+    uint256 checkpointedTotalAssets = MathUtils.min(currentTotalAssets, type(uint152).max);
 
     {
       bool isClosed = state.isClosed;
@@ -1156,7 +1274,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     {
       uint256 timeDelinquent = state.timeDelinquent;
       uint256 protocolFeeBips = state.protocolFeeBips;
-      uint256 annualInterestBips = state.annualInterestBips;
+      uint256 annualInterestUnits = state.annualInterestUnits;
       uint256 reserveRatioBips = state.reserveRatioBips;
       uint256 scaleFactor = state.scaleFactor;
       uint256 lastInterestAccruedTimestamp = state.lastInterestAccruedTimestamp;
@@ -1166,7 +1284,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
         // [4:8] | state.lastInterestAccruedTimestamp
         // [8:22] | state.scaleFactor
         // [22:24] | state.reserveRatioBips
-        // [24:26] | state.annualInterestBips
+        // [24:26] | state.annualInterestUnits
         // [26:28] | protocolFeeBips
         // [28:32] | state.timeDelinquent
         let slot3 :=
@@ -1175,7 +1293,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
             or(
               or(
                 or(or(shl(0xc0, lastInterestAccruedTimestamp), shl(0x50, scaleFactor)), shl(0x40, reserveRatioBips)),
-                or(shl(0x30, annualInterestBips), shl(0x20, protocolFeeBips))
+                or(shl(0x30, annualInterestUnits), shl(0x20, protocolFeeBips))
               ),
               timeDelinquent
             )
@@ -1193,9 +1311,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _checkpointedTotalAssets ─────
-  /// @dev last asset balance committed while a current batch existed or repayment terms were enabled.
-  ///      the uint152 value uses spare high bits in state slots zero and three; MarketState layout
-  ///      and the hook ABI stay unchanged.
+  /// @dev last asset balance committed at a market action.
+  ///      stored in the spare high bits of state slots zero and three.
   function _checkpointedTotalAssets() internal view returns (uint256 value) {
     assembly {
       value := or(shr(0x88, sload(_state.slot)), shl(0x78, shr(0xe0, sload(add(_state.slot, 3)))))

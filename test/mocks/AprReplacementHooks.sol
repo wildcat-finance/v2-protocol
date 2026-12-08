@@ -85,7 +85,7 @@ contract OpenAprReplacementHooks is OpenTransferPolicy, AprReplacementPolicy {
 
   // ┌─ _applyDefaultAprUpdate ─────
   function _applyDefaultAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     MarketState calldata
   )
     internal
@@ -96,9 +96,12 @@ contract OpenAprReplacementHooks is OpenTransferPolicy, AprReplacementPolicy {
     _requireHookedMarket(msg.sender);
     // replacing this helper also replaces its bounds check. keep the existing APR range explicit.
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
-    return _selectAprUpdate(annualInterestBips);
+    return _selectAprUpdate(annualInterestUnits);
   }
 
   // ┌─ _checkAprChange ─────
@@ -149,7 +152,7 @@ contract FixedAprReplacementHooks is FixedTransferPolicy, AprReplacementPolicy {
 
   // ┌─ _applyDefaultAprUpdate ─────
   function _applyDefaultAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     MarketState calldata
   )
     internal
@@ -160,9 +163,12 @@ contract FixedAprReplacementHooks is FixedTransferPolicy, AprReplacementPolicy {
     _requireHookedMarket(msg.sender);
     // replacing this helper also replaces its bounds check. keep the existing APR range explicit.
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
-    return _selectAprUpdate(annualInterestBips);
+    return _selectAprUpdate(annualInterestUnits);
   }
 
   // ┌─ _checkAprChange ─────
@@ -214,7 +220,7 @@ contract PeriodicAprReplacementHooks is PeriodicTransferPolicy, AprReplacementPo
 
   // ┌─ _applyDefaultAprUpdate ─────
   function _applyDefaultAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     MarketState calldata
   )
     internal
@@ -223,9 +229,12 @@ contract PeriodicAprReplacementHooks is PeriodicTransferPolicy, AprReplacementPo
   {
     // replacing this helper also replaces its bounds check. keep the existing APR range explicit.
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
-    return _selectAprUpdate(annualInterestBips);
+    return _selectAprUpdate(annualInterestUnits);
   }
 
   // ┌─ _checkAprChange ─────

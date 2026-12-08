@@ -1,5 +1,8 @@
 # Protocol-fee rounding review
 
+V2.5.11 supersedes this review's checkpoint-dependent lender interest model.
+Protocol fees still round per accrual segment. [Current fee bound](./known-issues.md#protocol-fees)
+
 Status: characterization and design discussion; no production remediation.
 Observed 2026-09-29 against source
 `7b7db0e7517401da002239470a8aff3802e3c646`.

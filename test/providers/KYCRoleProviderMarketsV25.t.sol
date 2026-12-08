@@ -50,7 +50,7 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
       _deployKYCStack(activeHooksFactory);
 
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Standard);
-    options.annualInterestBips = 1_000;
+    options.annualInterestUnits = 5_000;
     options.repaymentDate = uint32(vm.getBlockTimestamp() + 10 days);
     MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, 99);
 
@@ -118,8 +118,8 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     uint32[2] memory ttls = [uint32(0), uint32(1 hours)];
     for (uint256 i; i <= uint256(MatrixHooksKind.PeriodicTerm); ++i) {
       MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind(i), kind);
-      options.annualInterestBips = 0;
-      options.commitmentFeeBips = 0;
+      options.annualInterestUnits = 0;
+      options.commitmentFeeUnits = 0;
       for (uint256 j; j < ttls.length; ++j) {
         MatrixCell memory cell =
           _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(i * ttls.length + j));

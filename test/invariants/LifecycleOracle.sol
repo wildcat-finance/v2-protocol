@@ -21,6 +21,7 @@ pragma solidity 0.8.25;
 //  preview(...)
 // ═════
 
+import { FixedPointMathLib } from 'solady/utils/FixedPointMathLib.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
 import { MathUtils, RAY, HALF_RAY } from 'src/libraries/MathUtils.sol';
 import { WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
@@ -37,7 +38,7 @@ library LifecycleOracle {
     uint256 period;
     uint256 grace;
     uint256 penaltyBips;
-    uint256 commitmentBips;
+    uint256 commitmentUnits;
     bool revolving;
   }
 
@@ -71,6 +72,7 @@ library LifecycleOracle {
     pure
     returns (Preview memory p)
   {
+    uint256 initialFees = old.state.accruedProtocolFees;
     p.state = old.state;
     p.batch = old.batch;
     p.defaultedAt = old.defaultedAt;
@@ -100,7 +102,7 @@ library LifecycleOracle {
     for (uint256 i; i < 4; ++i) {
       uint256 at = boundaries[i];
       if (i != 0 && at == boundaries[i - 1]) continue;
-      _accrue(p, terms, old.drawn, at);
+      _accrue(p, terms, old.drawn, at, old.cash);
       if (crossesDate && at == terms.date && !p.state.isClosed) {
         p.dateReached = true;
         p.state.reserveRatioBips = 10_000;
@@ -126,47 +128,148 @@ library LifecycleOracle {
     if (terms.date != 0 && timestamp >= terms.date && !p.state.isClosed) {
       if (liveCash >= p.state.totalDebts()) _close(p, liveCash, timestamp);
     }
+    p.state.isDelinquent = p.state.liquidityRequired() > liveCash;
+    p.fees = p.state.accruedProtocolFees - initialFees;
   }
 
   // ┌─ _accrue ─────
-  function _accrue(Preview memory p, Terms memory t, uint256 drawn, uint256 at) private pure {
+  function _accrue(Preview memory p, Terms memory t, uint256 drawn, uint256 at, uint256 cash) private pure {
+    MarketState memory s = p.state;
+    if (at == s.lastInterestAccruedTimestamp) return;
+    if (!s.isDelinquent && _shortAt(s, t, drawn, at, cash)) {
+      uint256 low = uint256(s.lastInterestAccruedTimestamp) + 1;
+      uint256 high = at;
+      while (low < high) {
+        uint256 mid = (low + high) / 2;
+        if (_shortAt(s, t, drawn, mid, cash)) high = mid;
+        else low = mid + 1;
+      }
+      _accrueKnownStatus(p, t, drawn, low);
+      s.isDelinquent = true;
+    }
+    _accrueKnownStatus(p, t, drawn, at);
+  }
+
+  function _shortAt(
+    MarketState memory s,
+    Terms memory t,
+    uint256 drawn,
+    uint256 at,
+    uint256 cash
+  )
+    private
+    pure
+    returns (bool)
+  {
+    Preview memory trial;
+    trial.state = abi.decode(abi.encode(s), (MarketState));
+    _accrueKnownStatus(trial, t, drawn, at);
+    return trial.state.liquidityRequired() > cash;
+  }
+
+  function _accrueKnownStatus(Preview memory p, Terms memory t, uint256 drawn, uint256 at) private pure {
     MarketState memory s = p.state;
     uint256 from = s.lastInterestAccruedTimestamp;
     uint256 elapsed = at - from;
-    bool repayment = t.date != 0 && from >= t.date;
     if (elapsed == 0) return;
-
-    uint256 base = MathUtils.calculateLinearInterestFromBips(s.annualInterestBips, elapsed);
-    if (t.revolving) {
-      uint256 supply = s.totalSupply();
-      if (s.isClosed || supply == 0) {
-        base = 0;
-      } else {
-        base = MathUtils.calculateLinearInterestFromBips(t.commitmentBips, elapsed)
-          + MathUtils.mulDiv(base, MathUtils.min(drawn, supply), supply);
-      }
-    }
-    uint256 fee =
-      uint256(s.scaledTotalSupply).rayMul(uint256(s.scaleFactor).rayMul(uint256(s.protocolFeeBips).bipMul(base)));
-    s.accruedProtocolFees += uint128(fee);
-    p.fees += fee;
-    uint256 penalized;
+    uint256 active;
     if (s.isDelinquent) {
-      penalized = repayment ? elapsed : elapsed.satSub(t.grace.satSub(s.timeDelinquent));
+      if (t.penaltyBips != 0) {
+        active = t.date != 0 && from >= t.date ? elapsed : elapsed.satSub(t.grace.satSub(s.timeDelinquent));
+      }
       s.timeDelinquent += uint32(elapsed);
-      // Judge the updated tracker, then work back to its threshold-crossing timestamp.
-      // The reference keeps no separate default clock or cure/reset state.
       uint256 threshold = t.grace + 90 days;
       if (!s.isClosed && p.defaultedAt == 0 && s.timeDelinquent > threshold) {
         p.defaultedAt = at - (s.timeDelinquent - threshold);
       }
+      _grow(s, t, drawn, elapsed - active, 0);
+      _grow(s, t, drawn, active, t.penaltyBips);
     } else {
-      penalized = MathUtils.min(elapsed, uint256(s.timeDelinquent).satSub(t.grace));
+      if (t.penaltyBips != 0) active = MathUtils.min(elapsed, uint256(s.timeDelinquent).satSub(t.grace));
       s.timeDelinquent = uint32(uint256(s.timeDelinquent).satSub(elapsed));
+      _grow(s, t, drawn, active, t.penaltyBips);
+      _grow(s, t, drawn, elapsed - active, 0);
     }
-    uint256 penalty = MathUtils.calculateLinearInterestFromBips(t.penaltyBips, penalized);
-    s.scaleFactor += uint112(uint256(s.scaleFactor).rayMul(base + penalty));
     s.lastInterestAccruedTimestamp = uint32(at);
+  }
+
+  function _grow(
+    MarketState memory s,
+    Terms memory t,
+    uint256 drawn,
+    uint256 secondsElapsed,
+    uint256 penaltyBips
+  )
+    internal
+    pure
+  {
+    if (secondsElapsed == 0) return;
+    uint256 supply = uint256(s.scaledTotalSupply) * s.scaleFactor / RAY;
+    if (t.revolving && !s.isClosed && supply != 0 && drawn > supply && s.annualInterestUnits != 0) {
+      // Invert the capped growth curve before applying the fixed-principal portion.
+      uint256 rate = (t.commitmentUnits + s.annualInterestUnits + penaltyBips * 5).rateUnitsToRay();
+      uint256 end = secondsElapsed;
+      if (_reachesDraw(s, rate, end, drawn)) {
+        uint256 low = 1;
+        while (low < end) {
+          uint256 mid = (low + end) / 2;
+          if (_reachesDraw(s, rate, mid, drawn)) end = mid;
+          else low = mid + 1;
+        }
+      }
+      _growSegment(s, t, drawn, end, penaltyBips);
+      secondsElapsed -= end;
+    }
+    if (secondsElapsed != 0) _growSegment(s, t, drawn, secondsElapsed, penaltyBips);
+  }
+
+  function _reachesDraw(MarketState memory s, uint256 rate, uint256 elapsed, uint256 drawn)
+    private
+    pure
+    returns (bool)
+  {
+    uint256 x = rate * elapsed / 365 days;
+    if (x >= 16 * RAY) return true;
+    uint256 growth = MathUtils.mulDiv(x, MathUtils.compoundingMultiplier(x), RAY);
+    uint256 index = s.scaleFactor + MathUtils.mulDiv(s.scaleFactor, growth, RAY);
+    return index > type(uint112).max || uint256(s.scaledTotalSupply) * index / RAY >= drawn;
+  }
+
+  function _growSegment(
+    MarketState memory s,
+    Terms memory t,
+    uint256 drawn,
+    uint256 secondsElapsed,
+    uint256 penaltyBips
+  )
+    private
+    pure
+  {
+    uint256 baseUnits = s.annualInterestUnits;
+    uint256 fixedInterest;
+    if (t.revolving) {
+      uint256 supply = uint256(s.scaledTotalSupply) * s.scaleFactor / RAY;
+      baseUnits = s.isClosed || supply == 0 ? 0 : t.commitmentUnits;
+      if (supply != 0 && !s.isClosed) {
+        if (drawn > supply) {
+          baseUnits += s.annualInterestUnits;
+        } else {
+          uint256 intervalSpread = uint256(s.annualInterestUnits).rateUnitsToRay() * secondsElapsed / 365 days;
+          fixedInterest =
+            FixedPointMathLib.fullMulDiv(intervalSpread, drawn * RAY, uint256(s.scaledTotalSupply) * s.scaleFactor);
+        }
+      }
+    }
+    uint256 totalRate = baseUnits + penaltyBips * 5;
+    uint256 x = totalRate.rateUnitsToRay() * secondsElapsed / 365 days;
+    uint256 interest = MathUtils.mulDiv(x + fixedInterest, MathUtils.compoundingMultiplier(x), RAY);
+    uint256 feeBearing = interest;
+    if (penaltyBips != 0) {
+      feeBearing = fixedInterest + MathUtils.mulDiv(interest - fixedInterest, baseUnits, totalRate);
+    }
+    uint256 feeRay = uint256(s.protocolFeeBips).bipMul(feeBearing);
+    s.accruedProtocolFees += uint128(uint256(s.scaledTotalSupply).rayMul(uint256(s.scaleFactor).rayMul(feeRay)));
+    s.scaleFactor += uint112(MathUtils.mulDiv(s.scaleFactor, interest, RAY));
   }
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
@@ -216,7 +319,7 @@ library LifecycleOracle {
     p.state.isClosed = true;
     p.state.isDelinquent = false;
     p.state.timeDelinquent = 0;
-    p.state.annualInterestBips = 0;
+    p.state.annualInterestUnits = 0;
     p.state.reserveRatioBips = 10_000;
     p.closedAt = at;
   }

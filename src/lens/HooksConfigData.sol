@@ -17,6 +17,7 @@ pragma solidity 0.8.25;
 //  _kindForVersionHash(...)
 // ═════
 
+import './OptionalData.sol';
 import '../types/HooksConfig.sol';
 import '../access/IHooks.sol';
 import { HookedMarket as OpenTermHookedMarket, OpenTermHooks } from '../access/OpenTermHooks.sol';
@@ -107,7 +108,15 @@ library HooksConfigDataLib {
   /// @notice fill callback flags and supported typed configuration for `marketAddress`.
   ///
   /// @dev family-specific getters are strict once `version()` identifies a known implementation.
-  function fill(MarketHooksData memory data, address marketAddress) internal view {
+  function fill(
+    MarketHooksData memory data,
+    address marketAddress,
+    uint256 rateScale
+  )
+    internal
+    view
+    returns (uint256 pendingUnits)
+  {
     WildcatMarket market = WildcatMarket(marketAddress);
     HooksConfig encodedHooksConfig = market.hooks();
     data.hooksAddress = encodedHooksConfig.hooksAddress();
@@ -145,7 +154,7 @@ library HooksConfigDataLib {
       data.withdrawalWindowDuration = hookedMarket.withdrawalWindowDuration;
       data.periodicTermClosed = hookedMarket.isClosed;
       data.periodicWithdrawalWindowOpen = hooks.isWithdrawalWindowOpen(marketAddress);
-      _fillPendingAprChange(data.pendingAprChange, data.hooksAddress, marketAddress);
+      pendingUnits = _fillPendingAprChange(data.pendingAprChange, data.hooksAddress, marketAddress, rateScale);
     }
   }
 
@@ -177,10 +186,12 @@ library HooksConfigDataLib {
   function _fillPendingAprChange(
     PeriodicPendingAprChangeData memory data,
     address hooksAddress,
-    address marketAddress
+    address marketAddress,
+    uint256 rateScale
   )
     internal
     view
+    returns (uint256 pendingUnits)
   {
     bytes memory input = abi.encodeWithSignature('getPendingAprChange(address)', marketAddress);
     bytes memory result = new bytes(0x80);
@@ -191,9 +202,12 @@ library HooksConfigDataLib {
     }
     // older periodic hooks lack the response-window getter. don't invent bounds from today's
     // schedule; these are the bounds recorded when the proposal was made.
-    if (!success) return;
-    (data.annualInterestBips, data.proposalTimestamp, data.responseWindowStart, data.responseWindowEnd) =
+    if (!success) return 0;
+    uint16 rawRate;
+    (rawRate, data.proposalTimestamp, data.responseWindowStart, data.responseWindowEnd) =
       abi.decode(result, (uint16, uint32, uint32, uint32));
+    pendingUnits = uint256(rawRate) * rateScale;
+    data.annualInterestBips = uint16(pendingUnits / RATE_UNITS_PER_BIP);
     data.isPresent = true;
   }
 

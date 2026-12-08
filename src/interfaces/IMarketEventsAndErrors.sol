@@ -120,8 +120,8 @@ interface IMarketEventsAndErrors {
   /// @notice the market can't close while any withdrawal obligation remains unpaid.
   error CloseMarketWithUnpaidWithdrawals();
 
-  /// @notice annual lender APR exceeds 10,000 bips.
-  error AnnualInterestBipsTooHigh();
+  /// @notice annual lender APR exceeds 50,000 rate units.
+  error AnnualInterestUnitsTooHigh();
 
   /// @notice the reserve ratio exceeds 10,000 bips.
   error ReserveRatioBipsTooHigh();
@@ -214,14 +214,14 @@ interface IMarketEventsAndErrors {
   /// @notice emitted when lender APR or the reserve ratio changes.
   ///
   /// @param caller                     account that executed the change.
-  /// @param previousAnnualInterestBips old base annual lender rate, in bips.
-  /// @param newAnnualInterestBips      new base annual lender rate, in bips.
+  /// @param previousAnnualInterestUnits old base annual lender rate, in units of 20 ppm.
+  /// @param newAnnualInterestUnits      new base annual lender rate, in units of 20 ppm.
   /// @param previousReserveRatioBips   old reserve requirement, in bips.
   /// @param newReserveRatioBips        new reserve requirement, in bips.
-  event AnnualInterestAndReserveRatioBipsUpdated(
+  event AnnualInterestUnitsAndReserveRatioBipsUpdated(
     address indexed caller,
-    uint256 previousAnnualInterestBips,
-    uint256 newAnnualInterestBips,
+    uint256 previousAnnualInterestUnits,
+    uint256 newAnnualInterestUnits,
     uint256 previousReserveRatioBips,
     uint256 newReserveRatioBips
   );

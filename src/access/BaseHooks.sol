@@ -652,24 +652,24 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
   /// @dev `_applyAprUpdate` may change hook state and emit events. if `_checkAprChange` reverts,
   ///      those effects revert too, including temporary reserves and pending APR proposal changes.
   function onSetAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState calldata intermediateState,
     bytes calldata hooksData
   )
     external
     override
-    returns (uint16 updatedAnnualInterestBips, uint16 updatedReserveRatioBips)
+    returns (uint16 updatedAnnualInterestUnits, uint16 updatedReserveRatioBips)
   {
-    (updatedAnnualInterestBips, updatedReserveRatioBips) =
-      _applyAprUpdate(annualInterestBips, reserveRatioBips, intermediateState, hooksData);
+    (updatedAnnualInterestUnits, updatedReserveRatioBips) =
+      _applyAprUpdate(annualInterestUnits, reserveRatioBips, intermediateState, hooksData);
     _checkAprChange(
       AprChange({
         market: msg.sender,
         route: AprRoute.Ordinary,
-        requestedApr: annualInterestBips,
+        requestedApr: annualInterestUnits,
         requestedReserve: reserveRatioBips,
-        effectiveApr: updatedAnnualInterestBips,
+        effectiveApr: updatedAnnualInterestUnits,
         effectiveReserve: updatedReserveRatioBips
       }),
       intermediateState,
@@ -684,7 +684,7 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
   ///      call only the chosen calculation: discarding its return values doesn't undo its state
   ///      changes or events.
   function _applyAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16,
     MarketState calldata state,
     bytes calldata
@@ -693,7 +693,7 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
     virtual
     returns (uint16 effectiveApr, uint16 effectiveReserve)
   {
-    return _applyDefaultAprUpdate(annualInterestBips, state);
+    return _applyDefaultAprUpdate(annualInterestUnits, state);
   }
 
   // ┌─ _checkAprChange ─────

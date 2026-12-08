@@ -65,6 +65,7 @@ import { WildcatMarket } from 'src/market/WildcatMarket.sol';
 import { HooksConfig } from 'src/types/HooksConfig.sol';
 import { HooksDeploymentConfig } from 'src/types/HooksConfig.sol';
 import { Wildcat4626WrapperFactory } from 'src/vault/Wildcat4626WrapperFactory.sol';
+import { FixedPointMathLib } from 'solady/utils/FixedPointMathLib.sol';
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { MockRoleProvider } from '../mocks/MockRoleProvider.sol';
 import { SanctionsListMock } from '../mocks/SanctionsMocks.sol';
@@ -89,14 +90,14 @@ abstract contract ProductionMatrixFixture is TestKernel {
     MatrixHooksKind hooksKind;
     MatrixMarketKind marketKind;
     uint128 maxTotalSupply;
-    uint16 annualInterestBips;
+    uint16 annualInterestUnits;
     uint16 reserveRatioBips;
     uint16 delinquencyFeeBips;
     uint32 delinquencyGracePeriod;
     uint32 withdrawalBatchDuration;
     uint128 minimumDeposit;
     bool transfersDisabled;
-    uint16 commitmentFeeBips;
+    uint16 commitmentFeeUnits;
     uint32 fixedTermDuration;
     uint32 firstWindowDelay;
     uint32 periodDuration;
@@ -341,7 +342,7 @@ abstract contract ProductionMatrixFixture is TestKernel {
     } else {
       cell.market = WildcatMarket(
         stack.revolvingFactory
-          .deployMarket(inputs, hooksData, abi.encode(uint8(1), options.commitmentFeeBips), salt, address(0), 0)
+          .deployMarket(inputs, hooksData, abi.encode(uint8(2), options.commitmentFeeUnits), salt, address(0), 0)
       );
     }
   }
@@ -358,12 +359,12 @@ abstract contract ProductionMatrixFixture is TestKernel {
     options.hooksKind = hooksKind;
     options.marketKind = marketKind;
     options.maxTotalSupply = 1_000_000e18;
-    options.annualInterestBips = 1_000;
+    options.annualInterestUnits = 5_000;
     options.reserveRatioBips = 2_000;
     options.delinquencyFeeBips = 1_000;
     options.delinquencyGracePeriod = 1 days;
     options.withdrawalBatchDuration = 1 days;
-    options.commitmentFeeBips = 200;
+    options.commitmentFeeUnits = 1_000;
     options.fixedTermDuration = 60 days;
     options.firstWindowDelay = 30 days;
     options.periodDuration = 30 days;
@@ -398,7 +399,7 @@ abstract contract ProductionMatrixFixture is TestKernel {
     inputs.namePrefix = 'Wildcat ';
     inputs.symbolPrefix = 'wc';
     inputs.maxTotalSupply = options.maxTotalSupply;
-    inputs.annualInterestBips = options.annualInterestBips;
+    inputs.annualInterestUnits = options.annualInterestUnits;
     inputs.delinquencyFeeBips = options.delinquencyFeeBips;
     inputs.withdrawalBatchDuration = options.withdrawalBatchDuration;
     inputs.reserveRatioBips = options.reserveRatioBips;
@@ -520,7 +521,7 @@ abstract contract ProductionMatrixFixture is TestKernel {
     uint256 expected = _expectedScaleFactorAt(cell, target);
     vm.warp(target);
     cell.market.updateState();
-    assertEq(uint256(cell.market.scaleFactor()), expected, 'matrix scale factor');
+    vm.assertApproxEqAbs(cell.market.scaleFactor(), expected, expected / 1e11, 'matrix scale factor');
   }
 
   // ┌─ _expectedScaleFactorAt ─────
@@ -537,23 +538,44 @@ abstract contract ProductionMatrixFixture is TestKernel {
       state.pendingWithdrawalExpiry == 0 || state.pendingWithdrawalExpiry >= timestamp, 'oracle crosses batch expiry'
     );
     uint256 elapsed = timestamp - state.lastInterestAccruedTimestamp;
-    uint256 baseInterestRay;
-    if (cell.options.marketKind == MatrixMarketKind.Standard) {
-      baseInterestRay = MathUtils.calculateLinearInterestFromBips(state.annualInterestBips, elapsed);
-    } else if (elapsed > 0 && state.scaledTotalSupply > 0 && !state.isClosed) {
-      baseInterestRay = MathUtils.calculateLinearInterestFromBips(cell.options.commitmentFeeBips, elapsed);
+    uint256 base = state.annualInterestUnits;
+    uint256 fixedDraw;
+    if (cell.options.marketKind == MatrixMarketKind.Revolving) {
+      base = cell.options.commitmentFeeUnits;
+      if (state.scaledTotalSupply == 0 || state.isClosed) return state.scaleFactor;
       uint256 drawn = IWildcatMarketRevolving(address(cell.market)).drawnAmount();
-      if (state.annualInterestBips > 0 && drawn > 0) {
-        uint256 utilizationInterestRay = MathUtils.calculateLinearInterestFromBips(state.annualInterestBips, elapsed);
-        baseInterestRay += MathUtils.mulDiv(
-          utilizationInterestRay, MathUtils.min(drawn, state.totalSupply()), state.totalSupply()
-        );
-      }
+      fixedDraw = MathUtils.mulDiv(
+        uint256(state.annualInterestUnits).rateUnitsToRay(),
+        MathUtils.min(drawn, state.totalSupply()),
+        state.scaledTotalSupply
+      );
     }
-    uint256 delinquencyFeeRay = MathUtils.calculateLinearInterestFromBips(
-      cell.options.delinquencyFeeBips, _expectedPenaltyTime(cell.options, state, elapsed)
-    );
-    expectedScaleFactor = uint256(state.scaleFactor).rayMul(RAY + baseInterestRay + delinquencyFeeRay);
+    uint256 penaltyTime = _expectedPenaltyTime(cell.options, state, elapsed);
+    uint256 withPenalty = base + uint256(cell.options.delinquencyFeeBips) * 5;
+    if (state.isDelinquent) {
+      expectedScaleFactor = _referenceIndex(state.scaleFactor, base, fixedDraw, elapsed - penaltyTime);
+      return _referenceIndex(expectedScaleFactor, withPenalty, fixedDraw, penaltyTime);
+    }
+    expectedScaleFactor = _referenceIndex(state.scaleFactor, withPenalty, fixedDraw, penaltyTime);
+    return _referenceIndex(expectedScaleFactor, base, fixedDraw, elapsed - penaltyTime);
+  }
+
+  /// @dev Independent exponential solution of I' = rate * I + fixedDraw. Used for
+  ///      fixture intervals with known penalty duration and no change to principal.
+  function _referenceIndex(
+    uint256 index,
+    uint256 rateUnits,
+    uint256 fixedDraw,
+    uint256 elapsed
+  )
+    internal
+    pure
+    returns (uint256)
+  {
+    if (rateUnits == 0) return index + fixedDraw * elapsed / 365 days;
+    uint256 x = rateUnits * 2e13 * elapsed / 365 days;
+    uint256 growth = uint256(FixedPointMathLib.expWad(int256(x))) - 1e18;
+    return index + MathUtils.mulDiv(index + fixedDraw * 50_000 / rateUnits, growth, 1e18);
   }
 
   // ┌─ _expectedPenaltyTime ─────

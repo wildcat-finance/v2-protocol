@@ -1,5 +1,9 @@
 # Revolving utilization-interest precision review
 
+V2.5.11 supersedes the linear interval model examined here. The current
+revolver calculates the spread against exact scaled supply and index.
+[Current interest model](../protocol/accounting.md#interest-and-fees)
+
 Observed 2026-09-30 against
 `0d93ead315fc1d1f27c069104dbdf0510369b5f8`. This review adds characterization
 tests and documentation only; it changes no production code and does not adopt

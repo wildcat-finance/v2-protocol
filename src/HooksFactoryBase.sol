@@ -97,7 +97,7 @@ struct DeployMarketRuntimeParameters {
   address originationFeeAsset;
   uint256 originationFeeAmount;
   /// @dev revolving factory only; the standard factory leaves it zero and never reads it.
-  uint16 commitmentFeeBips;
+  uint16 commitmentFeeUnits;
 }
 
 // ┌─ HooksFactoryBase ─────────────────────────────────────────────────────────
@@ -671,7 +671,7 @@ abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, Reentrancy
     marketParameters.wrapperFactory = wrapperFactory;
     marketParameters.maxTotalSupply = parameters.maxTotalSupply;
     marketParameters.protocolFeeBips = templateDetails.protocolFeeBips;
-    marketParameters.annualInterestBips = parameters.annualInterestBips;
+    marketParameters.annualInterestUnits = parameters.annualInterestUnits;
     marketParameters.delinquencyFeeBips = parameters.delinquencyFeeBips;
     marketParameters.withdrawalBatchDuration = parameters.withdrawalBatchDuration;
     marketParameters.reserveRatioBips = parameters.reserveRatioBips;
@@ -760,7 +760,7 @@ abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, Reentrancy
     emit MarketDeploymentConfig(
       market,
       marketParameters.maxTotalSupply,
-      marketParameters.annualInterestBips,
+      marketParameters.annualInterestUnits,
       marketParameters.delinquencyFeeBips,
       marketParameters.withdrawalBatchDuration,
       marketParameters.reserveRatioBips,

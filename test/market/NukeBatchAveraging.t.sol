@@ -30,6 +30,7 @@ contract NukeBatchAveragingTest is MarketFixture {
     uint256 earlyPayout;
     uint256 latePayout;
     uint256 lateDestinationBalance;
+    uint256 dust;
   }
 
   // ░░▒▒▓▓██ [ BATCH ENTRY EQUIVALENCE ] ──────────────────────────────────────
@@ -45,10 +46,15 @@ contract NukeBatchAveragingTest is MarketFixture {
     assertEq(keccak256(abi.encode(forced)), keccak256(abi.encode(voluntary)), 'forced and voluntary accounting');
     assertEq(voluntary.scaledTotalAmount, 1_000e18, 'final scaled total');
     assertEq(voluntary.scaledAmountBurned, 1_000e18, 'final scaled burn');
-    assertEq(voluntary.normalizedAmountPaid, 1_100e18, 'conserved batch payment');
-    assertEq(voluntary.earlyPayout, 990e18, 'early averaged payout');
-    assertEq(voluntary.latePayout, 110e18, 'late averaged payout');
-    assertEq(voluntary.lateDestinationBalance, 110e18, 'late destination balance');
+    vm.assertApproxEqAbs(
+      voluntary.normalizedAmountPaid,
+      900e18 + 271_828182845904523536,
+      1e9,
+      'initial payment plus one year of late lender growth'
+    );
+    assertEq(voluntary.earlyPayout, voluntary.normalizedAmountPaid * 9 / 10, 'early averaged payout');
+    assertEq(voluntary.latePayout, voluntary.normalizedAmountPaid / 10, 'late averaged payout');
+    assertEq(voluntary.lateDestinationBalance, voluntary.latePayout, 'late destination balance');
   }
 
   // ┌─ _runScenario ─────
@@ -65,10 +71,9 @@ contract NukeBatchAveragingTest is MarketFixture {
     assertEq(batch.scaledAmountBurned, EarlyAmount, 'initial scaled burn');
     assertEq(batch.normalizedAmountPaid, EarlyAmount, 'initial normalized payment');
 
-    // at exact expiry the batch is still current and the scale factor has doubled. add the
-    // interest needed to pay the late lender before entering through either equivalent path.
+    // At exact expiry the batch still accepts new requests. Fund the late lender at the accrued price.
     vm.warp(expiry);
-    fixture.asset.mint(address(fixture.market), LateAmount);
+    fixture.asset.mint(address(fixture.market), fixture.market.totalDebts() - fixture.market.totalAssets());
 
     if (forceWithNuke) {
       fixture.sentinel.setSanctioned(LateLender, true);
@@ -90,7 +95,9 @@ contract NukeBatchAveragingTest is MarketFixture {
     outcome.lateDestinationBalance =
       fixture.asset.balanceOf(forceWithNuke ? fixture.sentinel.EscrowAddress() : LateLender);
 
-    assertEq(fixture.market.previousState().normalizedUnclaimedWithdrawals, 0, 'unclaimed withdrawals');
+    outcome.dust = fixture.market.previousState().normalizedUnclaimedWithdrawals;
+    assertEq(outcome.dust, outcome.normalizedAmountPaid - outcome.earlyPayout - outcome.latePayout);
+    assertTrue(outcome.dust <= 1);
   }
 
   // ┌─ _options ─────

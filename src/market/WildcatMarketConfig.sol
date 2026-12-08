@@ -15,10 +15,10 @@ pragma solidity 0.8.25;
 //  maximumDeposit()
 //
 //  INTEREST AND RESERVES
-//  setAnnualInterestAndReserveRatioBips(...)
+//  setAnnualInterestUnitsAndReserveRatioBips(...)
 //  executePendingAnnualInterestBipsReduction()
-//  _applyAnnualInterestAndReserveRatioBips(...)
-//  annualInterestBips()
+//  _applyAnnualInterestUnitsAndReserveRatioBips(...)
+//  annualInterestUnits()
 //  reserveRatioBips()
 //
 //  PROTOCOL FEES
@@ -50,10 +50,10 @@ interface IPeriodicTermAprReductionHooks {
   ///
   /// @param intermediateState market state after current accrual and batch processing.
   ///
-  /// @return annualInterestBips exact reduced APR the market should apply, in bips.
+  /// @return annualInterestUnits exact reduced APR the market should apply, in units of 20 ppm.
   function executePendingAnnualInterestBipsReduction(MarketState calldata intermediateState)
     external
-    returns (uint16 annualInterestBips);
+    returns (uint16 annualInterestUnits);
 }
 
 // ┌─ WildcatMarketConfig ──────────────────────────────────────────────────────
@@ -103,17 +103,17 @@ contract WildcatMarketConfig is WildcatMarketBase {
 
   // ░░▒▒▓▓██ [ INTEREST AND RESERVES ] ────────────────────────────────────────
 
-  // ┌─ setAnnualInterestAndReserveRatioBips ─────
+  // ┌─ setAnnualInterestUnitsAndReserveRatioBips ─────
   /// @notice ask the market hook to apply new lender APR and reserve-ratio values.
   ///
-  /// @dev only the borrower can call. the hook may rewrite both values and each result must stay at
-  ///      or below 10,000 bips. a flat or lower reserve ratio requires the market to be healthy
+  /// @dev only the borrower can call. the hook may rewrite both values up to 50,000 rate units APR
+  ///      and 10,000 bips of reserves. a flat or lower reserve ratio requires the market to be healthy
   ///      already; a higher ratio must leave it healthy.
   ///
-  /// @param _annualInterestBips proposed base annual lender rate, in bips.
+  /// @param _annualInterestUnits proposed base annual lender rate, in units of 20 ppm.
   /// @param _reserveRatioBips   proposed reserve requirement, in bips.
-  function setAnnualInterestAndReserveRatioBips(
-    uint16 _annualInterestBips,
+  function setAnnualInterestUnitsAndReserveRatioBips(
+    uint16 _annualInterestUnits,
     uint16 _reserveRatioBips
   )
     external
@@ -126,10 +126,12 @@ contract WildcatMarketConfig is WildcatMarketBase {
 
     uint256 initialReserveRatioBips = state.reserveRatioBips;
 
-    (_annualInterestBips, _reserveRatioBips) =
-      hooks.onSetAnnualInterestAndReserveRatioBips(_annualInterestBips, _reserveRatioBips, state);
+    (_annualInterestUnits, _reserveRatioBips) =
+      hooks.onSetAnnualInterestAndReserveRatioBips(_annualInterestUnits, _reserveRatioBips, state);
 
-    _applyAnnualInterestAndReserveRatioBips(state, _annualInterestBips, _reserveRatioBips, initialReserveRatioBips);
+    _applyAnnualInterestUnitsAndReserveRatioBips(
+      state, _annualInterestUnits, _reserveRatioBips, initialReserveRatioBips
+    );
   }
 
   // ┌─ executePendingAnnualInterestBipsReduction ─────
@@ -144,35 +146,35 @@ contract WildcatMarketConfig is WildcatMarketBase {
       revertWithSelector(ExecutePendingAprReductionNotEnabled_ErrorSelector);
     }
 
-    uint16 currentAnnualInterestBips = state.annualInterestBips;
-    uint16 _annualInterestBips =
+    uint16 currentAnnualInterestUnits = state.annualInterestUnits;
+    uint16 _annualInterestUnits =
       IPeriodicTermAprReductionHooks(hooks.hooksAddress()).executePendingAnnualInterestBipsReduction(state);
 
-    if (_annualInterestBips >= currentAnnualInterestBips) {
+    if (_annualInterestUnits >= currentAnnualInterestUnits) {
       revertWithSelector(AprReductionNotReduction_ErrorSelector);
     }
 
     uint16 currentReserveRatioBips = state.reserveRatioBips;
-    _applyAnnualInterestAndReserveRatioBips(
-      state, _annualInterestBips, currentReserveRatioBips, currentReserveRatioBips
+    _applyAnnualInterestUnitsAndReserveRatioBips(
+      state, _annualInterestUnits, currentReserveRatioBips, currentReserveRatioBips
     );
   }
 
-  // ┌─ _applyAnnualInterestAndReserveRatioBips ─────
+  // ┌─ _applyAnnualInterestUnitsAndReserveRatioBips ─────
   /// @dev when the ratio stays flat or falls, the market must be healthy under the current ratio.
   ///      when it rises, the market must remain healthy under the new ratio.
-  function _applyAnnualInterestAndReserveRatioBips(
+  function _applyAnnualInterestUnitsAndReserveRatioBips(
     MarketState memory state,
-    uint16 _annualInterestBips,
+    uint16 _annualInterestUnits,
     uint16 _reserveRatioBips,
     uint256 initialReserveRatioBips
   )
     internal
   {
-    uint256 previousAnnualInterestBips = state.annualInterestBips;
+    uint256 previousAnnualInterestUnits = state.annualInterestUnits;
     uint256 previousReserveRatioBips = state.reserveRatioBips;
-    if (_annualInterestBips > BIP) {
-      revertWithSelector(AnnualInterestBipsTooHigh_ErrorSelector);
+    if (_annualInterestUnits > RATE_SCALE) {
+      revertWithSelector(AnnualInterestUnitsTooHigh_ErrorSelector);
     }
 
     if (_reserveRatioBips > BIP) {
@@ -187,7 +189,7 @@ contract WildcatMarketConfig is WildcatMarketBase {
       }
     }
     state.reserveRatioBips = _reserveRatioBips;
-    state.annualInterestBips = _annualInterestBips;
+    state.annualInterestUnits = _annualInterestUnits;
     if (_reserveRatioBips > initialReserveRatioBips) {
       if (state.liquidityRequired() > currentTotalAssets) {
         revertWithSelector(InsufficientReservesForNewLiquidityRatio_ErrorSelector);
@@ -195,15 +197,15 @@ contract WildcatMarketConfig is WildcatMarketBase {
     }
 
     _writeState(state, currentTotalAssets);
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      msg.sender, previousAnnualInterestBips, _annualInterestBips, previousReserveRatioBips, _reserveRatioBips
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      msg.sender, previousAnnualInterestUnits, _annualInterestUnits, previousReserveRatioBips, _reserveRatioBips
     );
   }
 
-  // ┌─ annualInterestBips ─────
-  /// @notice return the stored base annual lender rate, in bips.
-  function annualInterestBips() external view returns (uint256) {
-    return _state.annualInterestBips;
+  // ┌─ annualInterestUnits ─────
+  /// @notice return the stored base annual lender rate, in units of 20 ppm.
+  function annualInterestUnits() external view returns (uint256) {
+    return _state.annualInterestUnits;
   }
 
   // ┌─ reserveRatioBips ─────

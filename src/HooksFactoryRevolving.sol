@@ -16,7 +16,7 @@ pragma solidity 0.8.25;
 //  _decodeMarketData(...)
 //
 //  MARKET DATA
-//  getRevolvingMarketCommitmentFeeBips()
+//  getRevolvingMarketCommitmentFeeUnits()
 //  _storeMarketData(...)
 //  _clearMarketData()
 //  _emitMarketData(...)
@@ -38,12 +38,12 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
   TransientBytesArray internal constant _tmpRevolvingMarketData =
     TransientBytesArray.wrap(uint256(keccak256('Transient:TmpRevolvingMarketData')) - 1);
 
-  /// @dev length of `abi.encode(uint8 version, uint16 commitmentFeeBips)`.
+  /// @dev length of `abi.encode(uint8 version, uint16 commitmentFeeUnits)`.
   uint256 internal constant _MARKET_DATA_LENGTH = 0x40;
 
-  uint8 internal constant _MARKET_DATA_VERSION = 1;
+  uint8 internal constant _MARKET_DATA_VERSION = 2;
 
-  uint16 internal constant _MAX_COMMITMENT_FEE_BIPS = 10_000;
+  uint16 internal constant _MAX_COMMITMENT_FEE_UNITS = RATE_SCALE;
 
   // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
@@ -90,7 +90,7 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
     returns (address market)
   {
     address borrowerPrincipal = _resolveBorrowerPrincipal(msg.sender);
-    uint16 commitmentFeeBips = _decodeMarketData(marketData);
+    uint16 commitmentFeeUnits = _decodeMarketData(marketData);
     address hooksTemplate = getHooksTemplateForInstance[parameters.hooks.hooksAddress()];
     if (hooksTemplate == address(0)) {
       revert HooksInstanceNotFound();
@@ -102,7 +102,7 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
       salt: salt,
       originationFeeAsset: originationFeeAsset,
       originationFeeAmount: originationFeeAmount,
-      commitmentFeeBips: commitmentFeeBips
+      commitmentFeeUnits: commitmentFeeUnits
     });
     market = _deployMarket(parameters, hooksData, runtimeParams);
   }
@@ -125,7 +125,7 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
     returns (address market, address hooksInstance)
   {
     address borrowerPrincipal = _resolveBorrowerPrincipal(msg.sender);
-    uint16 commitmentFeeBips = _decodeMarketData(marketData);
+    uint16 commitmentFeeUnits = _decodeMarketData(marketData);
     // `_deployHooksInstance` reverts if the template does not exist or is disabled.
     hooksInstance = _deployHooksInstance(borrowerPrincipal, hooksTemplate, hooksConstructorArgs);
     DeployMarketInputs memory marketInputs = parameters;
@@ -137,40 +137,40 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
       salt: salt,
       originationFeeAsset: originationFeeAsset,
       originationFeeAmount: originationFeeAmount,
-      commitmentFeeBips: commitmentFeeBips
+      commitmentFeeUnits: commitmentFeeUnits
     });
     market = _deployMarket(marketInputs, hooksData, runtimeParams);
   }
 
   // ┌─ _decodeMarketData ─────
-  /// @dev decode factory-owned `marketData`: `abi.encode(uint8 version, uint16 commitmentFeeBips)`.
-  function _decodeMarketData(bytes calldata marketData) internal pure returns (uint16 commitmentFeeBips) {
+  /// @dev decode factory-owned `marketData`: `abi.encode(uint8 version, uint16 commitmentFeeUnits)`.
+  function _decodeMarketData(bytes calldata marketData) internal pure returns (uint16 commitmentFeeUnits) {
     if (marketData.length != _MARKET_DATA_LENGTH) {
       revert InvalidMarketData();
     }
 
-    (uint8 version, uint16 decodedCommitmentFeeBips) = abi.decode(marketData, (uint8, uint16));
+    (uint8 version, uint16 decodedCommitmentFeeUnits) = abi.decode(marketData, (uint8, uint16));
     if (version != _MARKET_DATA_VERSION) {
       revert UnsupportedMarketDataVersion();
     }
-    if (decodedCommitmentFeeBips > _MAX_COMMITMENT_FEE_BIPS) {
-      revert InvalidCommitmentFeeBips();
+    if (decodedCommitmentFeeUnits > _MAX_COMMITMENT_FEE_UNITS) {
+      revert InvalidCommitmentFeeUnits();
     }
-    commitmentFeeBips = decodedCommitmentFeeBips;
+    commitmentFeeUnits = decodedCommitmentFeeUnits;
   }
 
   // ░░▒▒▓▓██ [ MARKET DATA ] ──────────────────────────────────────────────────
 
-  // ┌─ getRevolvingMarketCommitmentFeeBips ─────
+  // ┌─ getRevolvingMarketCommitmentFeeUnits ─────
   /// @inheritdoc IHooksFactoryRevolving
-  function getRevolvingMarketCommitmentFeeBips() external view override returns (uint16) {
+  function getRevolvingMarketCommitmentFeeUnits() external view override returns (uint16) {
     return abi.decode(_tmpRevolvingMarketData.read(), (uint16));
   }
 
   // ┌─ _storeMarketData ─────
   /// @dev store the commitment fee for the deployment callback.
   function _storeMarketData(DeployMarketRuntimeParameters memory runtimeParams) internal override {
-    _tmpRevolvingMarketData.write(abi.encode(runtimeParams.commitmentFeeBips));
+    _tmpRevolvingMarketData.write(abi.encode(runtimeParams.commitmentFeeUnits));
   }
 
   // ┌─ _clearMarketData ─────
@@ -180,6 +180,6 @@ contract HooksFactoryRevolving is HooksFactoryBase, IHooksFactoryRevolving {
 
   // ┌─ _emitMarketData ─────
   function _emitMarketData(address market, DeployMarketRuntimeParameters memory runtimeParams) internal override {
-    emit RevolvingMarketDeployed(market, runtimeParams.commitmentFeeBips);
+    emit RevolvingMarketDeployed(market, runtimeParams.commitmentFeeUnits);
   }
 }

@@ -327,7 +327,7 @@ contract DeployV2 is Script {
     config.namePrefix = openTerm ? 'Open V2 ' : 'Fixed V2 ';
     config.symbolPrefix = openTerm ? 'op2' : 'fx2';
     config.maxTotalSupply = uint128(100_000e18);
-    config.annualInterestBips = 1_500;
+    config.annualInterestUnits = 7_500;
     config.delinquencyFeeBips = 1_000;
     config.withdrawalBatchDuration = uint32(1);
     config.reserveRatioBips = 1_000;
@@ -380,7 +380,7 @@ contract DeployV2 is Script {
       inputs.namePrefix = config.namePrefix;
       inputs.symbolPrefix = config.symbolPrefix;
       inputs.maxTotalSupply = config.maxTotalSupply;
-      inputs.annualInterestBips = config.annualInterestBips;
+      inputs.annualInterestUnits = config.annualInterestUnits;
       inputs.delinquencyFeeBips = config.delinquencyFeeBips;
       inputs.withdrawalBatchDuration = config.withdrawalBatchDuration;
       inputs.reserveRatioBips = config.reserveRatioBips;
@@ -569,7 +569,7 @@ contract DeployV2 is Script {
     console.log('Pushed protocol fee to market');
 
     deployments.broadcast();
-    market.setAnnualInterestAndReserveRatioBips(2_000, 0);
+    market.setAnnualInterestUnitsAndReserveRatioBips(10_000, 0);
     console.log('Set annual interest and reserve ratio');
 
     deployments.broadcast();
