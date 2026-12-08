@@ -71,7 +71,7 @@ contract NukeBatchAveragingTest is MarketFixture {
     assertEq(batch.scaledAmountBurned, EarlyAmount, 'initial scaled burn');
     assertEq(batch.normalizedAmountPaid, EarlyAmount, 'initial normalized payment');
 
-    // At exact expiry the batch still accepts new requests. Fund the late lender at the accrued price.
+    // at exact expiry the batch still accepts new requests. fund the late lender at the accrued price.
     vm.warp(expiry);
     fixture.asset.mint(address(fixture.market), fixture.market.totalDebts() - fixture.market.totalAssets());
 

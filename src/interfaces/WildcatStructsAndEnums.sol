@@ -28,7 +28,7 @@ import { HooksConfig } from '../types/HooksConfig.sol';
 /// @param wrapperFactory           only address allowed to register the canonical ERC-4626 wrapper.
 /// @param maxTotalSupply           normalized supply cap for new deposits.
 /// @param protocolFeeBips          protocol share of base interest, charged on top, in bips.
-/// @param annualInterestUnits       base annual lender rate, in units of 20 ppm.
+/// @param annualInterestUnits      base annual lender rate, in units of 20 ppm.
 /// @param delinquencyFeeBips       additional annual lender rate during penalized delinquency, in bips.
 /// @param withdrawalBatchDuration  duration of each withdrawal batch, in seconds.
 /// @param reserveRatioBips         share of outstanding supply kept as liquid reserves, in bips.
@@ -81,7 +81,7 @@ struct MarketParameters {
 /// @param hooks                   requested hook instance and callback flags; hooks may return a modified config.
 /// @param repaymentDate           full-repayment start, in Unix seconds; zero disables scheduled repayment.
 /// @param repaymentPeriod         seconds from repaymentDate through the inclusive deadline; zero is valid.
-/// @param annualInterestUnits      base annual lender rate, in units of 20 ppm.
+/// @param annualInterestUnits     base annual lender rate, in units of 20 ppm.
 struct DeployMarketInputs {
   address asset;
   string namePrefix;
@@ -94,7 +94,7 @@ struct DeployMarketInputs {
   HooksConfig hooks;
   uint32 repaymentDate;
   uint32 repaymentPeriod;
-  // Appending the rate changes the deployment and hook creation selectors from the whole-bip ABI.
+  // appending the rate changes the deployment and hook creation selectors from the whole-bip ABI.
   uint16 annualInterestUnits;
 }
 

@@ -258,9 +258,10 @@ abstract contract IHooks {
   // ┌─ onSetAnnualInterestAndReserveRatioBips ─────
   /// @notice constrain an APR and reserve-ratio update before the market applies it.
   ///
-  /// @param annualInterestUnits nominal APR in units of 20 ppm. V2.5.11 retains the v2.5 selector.
+  /// @param annualInterestUnits nominal APR in units of 20 ppm. v2.5.11 retains the v2.5 selector.
+  ///
   /// @return updatedAnnualInterestUnits nominal APR in the same units.
-  /// @return updatedReserveRatioBips reserve ratio the market should apply.
+  /// @return updatedReserveRatioBips    reserve ratio the market should apply.
   function onSetAnnualInterestAndReserveRatioBips(
     uint16 annualInterestUnits,
     uint16 reserveRatioBips,

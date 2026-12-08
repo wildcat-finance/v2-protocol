@@ -133,7 +133,8 @@ The decimal reference checks every rate interval after one idle year and after
 an irregular series of updates over that year. The largest shortfall is
 0.543651 bp, within the 1 bp quote budget, with zero index overshoot. Additional
 checks sample intervals from one second through ten years. Long idle periods
-remain subject to the scale factor's storage ceiling. [Quote reference](../../test/reference/quoted_apy_16bit.py)
+remain subject to the scale factor's storage ceiling. See
+[quote reference](../../test/reference/quoted_apy_16bit.py).
 
 During a revolving interval, commitment and any active delinquency rate apply
 to the growing supply. The utilization spread applies to the lesser of drawn

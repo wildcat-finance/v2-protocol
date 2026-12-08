@@ -111,7 +111,7 @@ contract WildcatMarketConfig is WildcatMarketBase {
   ///      already; a higher ratio must leave it healthy.
   ///
   /// @param _annualInterestUnits proposed base annual lender rate, in units of 20 ppm.
-  /// @param _reserveRatioBips   proposed reserve requirement, in bips.
+  /// @param _reserveRatioBips    proposed reserve requirement, in bips.
   function setAnnualInterestUnitsAndReserveRatioBips(
     uint16 _annualInterestUnits,
     uint16 _reserveRatioBips

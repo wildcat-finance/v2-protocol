@@ -33,6 +33,8 @@ pragma solidity 0.8.25;
 //  INTEREST
 //  test_calculateLinearInterestFromBips(...)
 //  test_calculateLinearInterestFromBips()
+//  testFuzz_compoundingMultiplierAgainstExponentialSeries(...)
+//  test_compoundingMultiplierMonotoneAtHalvingBoundaries()
 // ═════
 
 import './wrappers/MathUtilsExternal.sol';
@@ -202,9 +204,10 @@ contract MathUtilsExternalTest is TestKernel {
     assertEq(MathUtilsExternal.calculateLinearInterestFromBips(1000, 365 days), 1e26);
   }
 
+  // ┌─ testFuzz_compoundingMultiplierAgainstExponentialSeries ─────
   function testFuzz_compoundingMultiplierAgainstExponentialSeries(uint256 x) external pure {
     x = bound(x, 0, 16 * RAY); // includes the full range of a representable market index
-    // Sum 1 + x/2! + x²/3! + ... with 12 guard digits. Flooring positive terms
+    // sum 1 + x/2! + x²/3! + ... with 12 guard digits. flooring positive terms
     // gives an independent lower bound on the exponential reference.
     uint256 term = RAY * 1e12;
     uint256 sum = term;
@@ -218,6 +221,7 @@ contract MathUtilsExternalTest is TestKernel {
     assertTrue(referenceRay - actual <= referenceRay / 1e10, 'multiplier shortfall');
   }
 
+  // ┌─ test_compoundingMultiplierMonotoneAtHalvingBoundaries ─────
   function test_compoundingMultiplierMonotoneAtHalvingBoundaries() external pure {
     for (uint256 x = RAY / 256; x <= 16 * RAY; x *= 2) {
       uint256 atBoundary = MathUtils.compoundingMultiplier(x);

@@ -9,6 +9,19 @@ pragma solidity 0.8.25;
 //  DELINQUENCY LIFECYCLE
 //  test_largeBalanceDelinquencyLifecycleMatchesOracleAcrossMarketTypes()
 //  _runDelinquencyLifecycle(...)
+//  test_zeroPenaltyGraceDoesNotSplitFees()
+//  test_repaymentPenaltyOverrideDoesNotSplitFees()
+//  _checkFeesAcrossGrace(...)
+//
+//  COMPOUNDING AND REVOLVING
+//  test_standardYearEndAndIrregularUpdatesMeetQuotedApy()
+//  testFuzz_standardYearEndBalanceAgainstExponential(...)
+//  _checkQuotedYear(...)
+//  test_idleRevolverCrossesReservesAndGraceWithoutKeeper()
+//  _checkRevolverYear(...)
+//  testFuzz_revolverOnsetAndPenaltyAgainstClosedForm(...)
+//  test_longIdleRevolverReachesDrawCapThenEarnsFixedSpread()
+//  test_revolvingSpreadUsesExactSupplyAtAssetPrecision()
 //
 //  YIELD CROSSOVER
 //  test_largeBalanceYieldCrossoverPinsStandardAndRevolvingEconomics()
@@ -85,15 +98,18 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     assertEq(cell.market.previousState().timeDelinquent, 0, 'recovered clock');
   }
 
+  // ┌─ test_zeroPenaltyGraceDoesNotSplitFees ─────
   function test_zeroPenaltyGraceDoesNotSplitFees() external {
     _checkFeesAcrossGrace(false, 15_000e6, 12_379_572);
   }
 
+  // ┌─ test_repaymentPenaltyOverrideDoesNotSplitFees ─────
   function test_repaymentPenaltyOverrideDoesNotSplitFees() external {
     _checkFeesAcrossGrace(true, 10_000e6, 8_306_478);
   }
 
-  /// @dev Over the 30 days the annual rate r is constant (0.10 or 0.25). The independent fee
+  // ┌─ _checkFeesAcrossGrace ─────
+  /// @dev over the 30 days the annual rate r is constant (0.10 or 0.25). the independent fee
   ///      in atoms is round(openingSupply * (exp(r * 30/365) - 1) * 0.01/r).
   function _checkFeesAcrossGrace(bool scheduled, uint256 principal, uint256 expectedFee) private {
     ProductionStack memory stack = _deployProductionStack();
@@ -127,7 +143,10 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     assertEq(abi.encode(cell.market.previousState()), abi.encode(projected));
   }
 
-  /// @dev SDK inputs are floor(50_000 * ln(1+APY)). Independent Decimal balances below
+  // ░░▒▒▓▓██ [ COMPOUNDING AND REVOLVING ] ────────────────────────────────────
+
+  // ┌─ test_standardYearEndAndIrregularUpdatesMeetQuotedApy ─────
+  /// @dev SDK inputs are floor(50_000 * ln(1+APY)). independent Decimal balances below
   ///      are floor(1,000e18 * exp(encodedRate/50_000)).
   function test_standardYearEndAndIrregularUpdatesMeetQuotedApy() external {
     ProductionStack memory stack = _deployProductionStack();
@@ -136,6 +155,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     _checkQuotedYear(stack, 4_774, 1002, 1_100_186_818_077_534_926_298, 218);
   }
 
+  // ┌─ testFuzz_standardYearEndBalanceAgainstExponential ─────
   /// forge-config: default.fuzz.runs = 128
   function testFuzz_standardYearEndBalanceAgainstExponential(
     uint16 rateSeed,
@@ -171,13 +191,14 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     cell.market.updateState();
     assertEq(cell.market.balanceOf(MatrixAlice), active);
 
-    // expWad returns 18 decimal places. At this principal the oracle's last place is 1,000 atoms.
+    // expWad returns 18 decimal places. at this principal the oracle's last place is 1,000 atoms.
     uint256 expected = _referenceIndex(principal, options.annualInterestUnits, 0, 365 days);
     assertTrue(idle <= expected + 1_000 && active <= expected + 1_000, 'exponential upper bound');
     vm.assertApproxEqAbs(idle, expected, 1e10, 'idle year');
     vm.assertApproxEqAbs(active, expected, 1e10, 'partitioned year');
   }
 
+  // ┌─ _checkQuotedYear ─────
   function _checkQuotedYear(
     ProductionStack memory stack,
     uint16 nominalUnits,
@@ -216,10 +237,11 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     }
   }
 
-  /// @dev Independent decimal reference with 1,000 tokens, 600 drawn and 400 cash.
+  // ┌─ test_idleRevolverCrossesReservesAndGraceWithoutKeeper ─────
+  /// @dev independent decimal reference with 1,000 tokens, 600 drawn, and 400 cash.
   ///      S(t) = (S0 + 72/k) exp(kt) - 72/k. k is 0.02 before penalty and 0.17 after.
-  ///      Fees are 10% of [72t + (0.02/k)(S(t)-S0-72t)]. The first integer second
-  ///      where 0.38 S(t) + fees > 400 is 14,218,311. Grace is seven more days.
+  ///      fees are 10% of [72t + (0.02/k)(S(t)-S0-72t)]. the first integer second
+  ///      where 0.38 S(t) + fees > 400 is 14,218,311. grace is seven more days.
   function test_idleRevolverCrossesReservesAndGraceWithoutKeeper() external {
     ProductionStack memory stack = _deployProductionStack();
     stack.revolvingFactory.updateHooksTemplateFees(stack.hooksTemplates[0], address(this), address(0), 0, 1_000);
@@ -252,6 +274,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     _checkRevolverYear(active, start, onset);
   }
 
+  // ┌─ _checkRevolverYear ─────
   function _checkRevolverYear(MatrixCell memory cell, uint256 start, uint256 onset) private {
     MarketState memory projected = cell.market.currentState();
     uint256 balance = cell.market.balanceOf(MatrixAlice);
@@ -267,6 +290,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     assertEq(abi.encode(cell.market.previousState()), abi.encode(projected));
   }
 
+  // ┌─ testFuzz_revolverOnsetAndPenaltyAgainstClosedForm ─────
   /// forge-config: default.fuzz.runs = 128
   function testFuzz_revolverOnsetAndPenaltyAgainstClosedForm(
     uint16 spreadSeed,
@@ -295,8 +319,8 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     uint256 commitment = options.commitmentFeeUnits;
     uint256 before = _referenceIndex(principal, commitment, fixedSpread, onset - 1);
     uint256 at = _referenceIndex(principal, commitment, fixedSpread, onset);
-    // The draw leaves cash exactly at the 40% reserve. Before penalty, each unit of
-    // growth requires 40% reserves plus a 10% fee. Set cash halfway between the two seconds.
+    // the draw leaves cash exactly at the 40% reserve. before penalty, each unit of
+    // growth requires 40% reserves plus a 10% fee. set cash halfway between the two seconds.
     stack.asset.mint(address(cell.market), ((before - principal) + (at - principal)) / 4);
     cell.market.updateState();
 
@@ -305,7 +329,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     uint256 supplyAtPenalty = _referenceIndex(principal, commitment, fixedSpread, penaltyStart);
     uint256 penalizedTime = 365 days - penaltyStart;
     uint256 expectedBalance = _referenceIndex(supplyAtPenalty, penalizedRate, fixedSpread, penalizedTime);
-    // During penalty the draw earns simple spread. The commitment rate earns its share
+    // during penalty the draw earns simple spread. the commitment rate earns its share
     // of the remaining growth, including growth on interest already capitalized.
     uint256 drawInterest = fixedSpread * penalizedTime / 365 days;
     uint256 commitmentInterest = (expectedBalance - supplyAtPenalty - drawInterest) * commitment / penalizedRate;
@@ -330,8 +354,9 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     }
   }
 
-  /// @dev With 400 live shares and 1,000 drawn, supply compounds at 100% until it reaches
-  ///      1,000 after ln(2.5) years. The fixed draw then earns exactly 1,000 per year.
+  // ┌─ test_longIdleRevolverReachesDrawCapThenEarnsFixedSpread ─────
+  /// @dev with 400 live shares and 1,000 drawn, supply compounds at 100% until it reaches
+  ///      1,000 after ln(2.5) years. the fixed draw then earns exactly 1,000 per year.
   function test_longIdleRevolverReachesDrawCapThenEarnsFixedSpread() external {
     ProductionStack memory stack = _deployProductionStack();
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Revolving);
@@ -354,6 +379,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     vm.assertApproxEqAbs(cell.market.totalSupply(), expected, 1e11);
   }
 
+  // ┌─ test_revolvingSpreadUsesExactSupplyAtAssetPrecision ─────
   function test_revolvingSpreadUsesExactSupplyAtAssetPrecision() external {
     ProductionStack memory stack = _deployProductionStack();
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Revolving);
@@ -366,7 +392,7 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
     _deposit(stack, cell, MatrixAlice, 1_000e6);
     _borrow(cell, 600e6);
     uint256 start = vm.getBlockTimestamp();
-    // Supply has a 0.4916-atom fraction here. Rounding the divisor would overpay the fixed spread.
+    // supply has a 0.4916-atom fraction here. rounding the divisor would overpay the fixed spread.
     vm.warp(start + 19);
     cell.market.updateState();
     uint256 duration = 5 * 365 days + 19;

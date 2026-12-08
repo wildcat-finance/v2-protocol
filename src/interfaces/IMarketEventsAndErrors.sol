@@ -213,11 +213,11 @@ interface IMarketEventsAndErrors {
 
   /// @notice emitted when lender APR or the reserve ratio changes.
   ///
-  /// @param caller                     account that executed the change.
+  /// @param caller                      account that executed the change.
   /// @param previousAnnualInterestUnits old base annual lender rate, in units of 20 ppm.
   /// @param newAnnualInterestUnits      new base annual lender rate, in units of 20 ppm.
-  /// @param previousReserveRatioBips   old reserve requirement, in bips.
-  /// @param newReserveRatioBips        new reserve requirement, in bips.
+  /// @param previousReserveRatioBips    old reserve requirement, in bips.
+  /// @param newReserveRatioBips         new reserve requirement, in bips.
   event AnnualInterestUnitsAndReserveRatioBipsUpdated(
     address indexed caller,
     uint256 previousAnnualInterestUnits,

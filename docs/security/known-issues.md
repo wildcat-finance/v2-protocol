@@ -29,7 +29,7 @@ transfer and therefore does not pass that failure on to lender actions.
 
 ## Delinquency between market writes
 
-V2.5.11 views and writes find the first whole second when accrued reserve
+v2.5.11 views and writes find the first whole second when accrued reserve
 requirements exceed the last recorded asset balance. The timer starts at that
 second, including when the market has been idle. A direct transfer immediately
 affects the live coverage flag. Historical recovery begins when the market
@@ -187,13 +187,14 @@ segments actually accrued. Each positive segment spans at least one second,
 so a period of `T` seconds has at most `T` such bounds. There is no
 fractional fee carry. Frequent updates can round fees up or down,
 and a fee difference can move the first second of delinquency when reserves
-are tight. [Fee calculation](../../src/libraries/FeeMath.sol)
+are tight. See [fee calculation](../../src/libraries/FeeMath.sol).
 
-V2.5.11 compounds lender interest through idle periods. At a constant 10%
+v2.5.11 compounds lender interest through idle periods. At a constant 10%
 nominal rate with no penalty, a standard lender's one-year reference balance
 is principal times `exp(0.10)`, for both a single update and a partitioned
 year. The one-year borrower quote bound includes rate encoding and index
-approximation. [Interest and fees](../protocol/accounting.md#interest-and-fees)
+approximation. See
+[interest and fees](../protocol/accounting.md#interest-and-fees).
 
 A market's fee recipient is immutable. Template fee-recipient changes apply to
 new markets, while a fee-rate push changes only the rate of an existing market.
@@ -206,8 +207,9 @@ or malformed read, or a failed update to an open market, still reverts the whole
 page.
 
 Revolving markets calculate the utilization spread against exact scaled
-supply and index when rounding each interval’s weighted interest down to ray precision. Lender
-balances and payments still round to the underlying token's atomic unit.
+supply and index when rounding each interval's weighted interest down to ray
+precision. Lender balances and payments still round to the underlying token's
+atomic unit.
 
 ## Hooks
 

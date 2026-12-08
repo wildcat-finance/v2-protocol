@@ -521,7 +521,7 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
       _deposit(stack, cell, MatrixAlice, 2);
       vm.warp(cell.deployedAt + 365 days);
 
-      // Leave exactly one atom of headroom after minting another scaled share.
+      // leave exactly one atom of headroom after minting another scaled share.
       uint256 factor = cell.market.scaleFactor();
       uint256 unit = (factor + 1e27 - 1) / 1e27;
       uint256 newSupply = (3 * factor + 0.5e27) / 1e27;

@@ -60,7 +60,7 @@ contract LifecycleScenariosTest is LifecycleFixture {
   // ┌─ testFuzz_deadlineCureIsInclusive ─────
   function testFuzz_deadlineCureIsInclusive(uint8 cell, bool late, bool process, uint8 updates) external {
     uint256 i = uint256(cell) % MatrixSize;
-    // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+    // leave enough cash to reach scheduled repayment with a healthy grace tracker.
     lifecycle.fund(i, 0, 2, false);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
     uint256 deadline = market.repaymentDeadline();
@@ -83,7 +83,7 @@ contract LifecycleScenariosTest is LifecycleFixture {
   function test_oneWeiShortDoesNotCloseAndSameTimestampCureCounts() external {
     uint256 snapshot = vm.snapshot();
     for (uint256 i; i < MatrixSize; ++i) {
-      // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+      // leave enough cash to reach scheduled repayment with a healthy grace tracker.
       lifecycle.fund(i, 0, 2, false);
       WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
       vm.warp(market.repaymentDeadline());
@@ -104,7 +104,7 @@ contract LifecycleScenariosTest is LifecycleFixture {
   // ┌─ testFuzz_lateDonationCannotRewriteFunding ─────
   function testFuzz_lateDonationCannotRewriteFunding(uint8 cell, bool beforeDeadline) external {
     uint256 i = uint256(cell) % MatrixSize;
-    // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+    // leave enough cash to reach scheduled repayment with a healthy grace tracker.
     lifecycle.fund(i, 0, 2, false);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
     uint256 deadline = market.repaymentDeadline();
@@ -173,10 +173,10 @@ contract LifecycleScenariosTest is LifecycleFixture {
     lifecycle.queueFullWithdrawal(0);
     lifecycle.advance(1, 1, 0);
     WildcatMarket market = WildcatMarket(lifecycle.marketAt(3));
-    // Partially pay the expired batch first, keeping its unpaid shares and fractional carry live.
+    // partially pay the expired batch first, keeping its unpaid shares and fractional carry live.
     lifecycle.fund(3, 0, 2, true);
     assertTrue(market.previousState().withdrawalRemainder > 0, 'partial allocation retains its fraction');
-    // Fund to one unit short without releasing the fraction by finishing the batch.
+    // fund to one unit short without releasing the fraction by finishing the batch.
     lifecycle.fund(3, 2, 0, true);
     assertFalse(market.previousState().isClosed, 'allocation does not discard carried debt');
     assertEq(market.totalDebts(), market.totalAssets() + 1);
@@ -226,7 +226,7 @@ contract LifecycleScenariosTest is LifecycleFixture {
     lifecycle.drawAvailable();
     uint256 snapshot = vm.snapshot();
     for (uint256 i; i < MatrixSize; ++i) {
-      // Leave enough cash to reach scheduled repayment with a healthy grace tracker.
+      // leave enough cash to reach scheduled repayment with a healthy grace tracker.
       lifecycle.fund(i, 0, 2, false);
       WildcatMarket market = WildcatMarket(lifecycle.marketAt(i));
       uint256 deadline = market.repaymentDeadline();

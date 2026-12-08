@@ -1008,7 +1008,7 @@ contract MarketMatrixHandler {
     WildcatMarket market = markets[cellIndex];
     LifecycleOracle.Observation memory previous;
     previous.state = state;
-    // This handler samples before each action. Incoming repayments only enter live cash.
+    // this handler samples before each action. incoming repayments only enter live cash.
     previous.cash = market.totalAssets();
     previous.drawn = _drawnAmount(cellIndex);
     if (state.pendingWithdrawalExpiry != 0) {

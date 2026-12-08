@@ -11,6 +11,7 @@ pragma solidity 0.8.25;
 //  _targetHandler()
 //
 //  WITHDRAWAL GATES
+//  test_revolvingUtilizationAfterQueuedAndForcedWithdrawals()
 //  invariant_withdrawalGatesAreEnforcedAcrossTheMatrix()
 //
 //  ACCRUAL AND PRINCIPAL
@@ -90,6 +91,7 @@ contract MarketMatrixInvariantTest is MarketMatrixFixture, StdInvariant {
 
   // ░░▒▒▓▓██ [ WITHDRAWAL GATES ] ─────────────────────────────────────────────
 
+  // ┌─ test_revolvingUtilizationAfterQueuedAndForcedWithdrawals ─────
   function test_revolvingUtilizationAfterQueuedAndForcedWithdrawals() external {
     handler.queueWithdrawal(0, 2e18);
     handler.warp(161);

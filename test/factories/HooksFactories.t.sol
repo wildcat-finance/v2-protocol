@@ -32,6 +32,7 @@ pragma solidity 0.8.25;
 //  test_deployHooksInstance_RejectsInvalidPathsAcrossFactories()
 //
 //  MARKET DEPLOYMENT
+//  test_deploymentRateUnitsHaveDistinctWireSignatures()
 //  test_deployMarket_PreservesConfigurationHooksAndFeesAcrossFactories()
 //  test_deployMarket_UsesCurrentArchControllerSphereXEngineAcrossFactories()
 //  test_deployMarketAndHooks_IndexesBothDeploymentsAcrossFactories()
@@ -583,6 +584,7 @@ contract HooksFactoriesTest is TestKernel {
 
   // ░░▒▒▓▓██ [ MARKET DEPLOYMENT ] ────────────────────────────────────────────
 
+  // ┌─ test_deploymentRateUnitsHaveDistinctWireSignatures ─────
   /// @dev v2.5.10 deployment inputs, hook initialization, and event topics encoded whole bips.
   function test_deploymentRateUnitsHaveDistinctWireSignatures() external pure {
     assertTrue(IHooksFactory.deployMarket.selector != 0xd2c68a91);

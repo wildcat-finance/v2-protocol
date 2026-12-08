@@ -9,6 +9,11 @@ pragma solidity 0.8.25;
 //  LIFECYCLE PREVIEW
 //  preview(...)
 //  _accrue(...)
+//  _shortAt(...)
+//  _accrueKnownStatus(...)
+//  _grow(...)
+//  _reachesDraw(...)
+//  _growSegment(...)
 //
 //  BATCH FUNDING
 //  _payBatch(...)
@@ -150,6 +155,7 @@ library LifecycleOracle {
     _accrueKnownStatus(p, t, drawn, at);
   }
 
+  // ┌─ _shortAt ─────
   function _shortAt(
     MarketState memory s,
     Terms memory t,
@@ -167,6 +173,7 @@ library LifecycleOracle {
     return trial.state.liquidityRequired() > cash;
   }
 
+  // ┌─ _accrueKnownStatus ─────
   function _accrueKnownStatus(Preview memory p, Terms memory t, uint256 drawn, uint256 at) private pure {
     MarketState memory s = p.state;
     uint256 from = s.lastInterestAccruedTimestamp;
@@ -193,6 +200,7 @@ library LifecycleOracle {
     s.lastInterestAccruedTimestamp = uint32(at);
   }
 
+  // ┌─ _grow ─────
   function _grow(
     MarketState memory s,
     Terms memory t,
@@ -206,7 +214,7 @@ library LifecycleOracle {
     if (secondsElapsed == 0) return;
     uint256 supply = uint256(s.scaledTotalSupply) * s.scaleFactor / RAY;
     if (t.revolving && !s.isClosed && supply != 0 && drawn > supply && s.annualInterestUnits != 0) {
-      // Invert the capped growth curve before applying the fixed-principal portion.
+      // invert the capped growth curve before applying the fixed-principal portion.
       uint256 rate = (t.commitmentUnits + s.annualInterestUnits + penaltyBips * 5).rateUnitsToRay();
       uint256 end = secondsElapsed;
       if (_reachesDraw(s, rate, end, drawn)) {
@@ -223,6 +231,7 @@ library LifecycleOracle {
     if (secondsElapsed != 0) _growSegment(s, t, drawn, secondsElapsed, penaltyBips);
   }
 
+  // ┌─ _reachesDraw ─────
   function _reachesDraw(MarketState memory s, uint256 rate, uint256 elapsed, uint256 drawn)
     private
     pure
@@ -235,6 +244,7 @@ library LifecycleOracle {
     return index > type(uint112).max || uint256(s.scaledTotalSupply) * index / RAY >= drawn;
   }
 
+  // ┌─ _growSegment ─────
   function _growSegment(
     MarketState memory s,
     Terms memory t,

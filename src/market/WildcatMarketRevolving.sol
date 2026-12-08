@@ -142,7 +142,7 @@ contract WildcatMarketRevolving is WildcatMarket, IWildcatMarketRevolving {
   // ░░▒▒▓▓██ [ INTEREST ] ─────────────────────────────────────────────────────
 
   // ┌─ _interestTerms ─────
-  /// @dev Commitment interest applies to lender supply. Drawn principal earns the utilization spread.
+  /// @dev commitment interest applies to lender supply. drawn principal earns the utilization spread.
   function _interestTerms(MarketState memory state) internal view override returns (uint256, uint256) {
     if (state.isClosed || state.scaledTotalSupply == 0) return (0, 0);
     return (uint256(_commitmentFeeUnits).rateUnitsToRay(), _drawnAmount);

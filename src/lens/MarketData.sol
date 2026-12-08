@@ -10,6 +10,7 @@ pragma solidity 0.8.25;
 //  fillMarketsData(...)
 //  fillMarketsDataV2(...)
 //  fill(...)
+//  _fill(...)
 //  fill(...)
 //  fill(...)
 //  fill(...)
@@ -19,6 +20,7 @@ pragma solidity 0.8.25;
 //  fillConfig(...)
 //  fillTemporaryExcessReserveRatio(...)
 //  fillState(...)
+//  fillCommitmentFee(...)
 //  _tryFillOptionalUint(...)
 //
 //  WITHDRAWAL BATCHES
@@ -178,6 +180,7 @@ library MarketDataLib {
     _fill(data, market, MarketAccountingReader.rateScale(market));
   }
 
+  // ┌─ _fill ─────
   function _fill(
     MarketData memory data,
     WildcatMarket market,
@@ -389,6 +392,7 @@ library MarketDataLib {
     data.coverageLiquidity = market.coverageLiquidity();
   }
 
+  // ┌─ fillCommitmentFee ─────
   function fillCommitmentFee(OptionalUintDataV2_5 memory fee, WildcatMarket market, uint256 rateScale) internal view {
     bytes4 selector = rateScale == 1 ? _COMMITMENT_FEE_UNITS_SELECTOR : bytes4(keccak256('commitmentFeeBips()'));
     _tryFillOptionalUint(fee, address(market), selector);

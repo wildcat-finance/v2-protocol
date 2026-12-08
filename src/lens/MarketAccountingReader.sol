@@ -8,10 +8,12 @@ pragma solidity 0.8.25;
 //
 //  ACCOUNTING QUERIES
 //  currentState(...)
+//  rateScale(...)
 //  previousState(...)
 //  withdrawalBatch(...)
 //
 //  LEGACY DECODING
+//  _padLegacy(...)
 //  _read(...)
 // ═════
 
@@ -30,7 +32,8 @@ library MarketAccountingReader {
     return abi.decode(_padLegacy(data, 0x1c0), (MarketState));
   }
 
-  /// @dev Both state readers return the market's raw rate. Some whole-bip markets also return fifteen words.
+  // ┌─ rateScale ─────
+  /// @dev both state readers return the market's raw rate. some whole-bip markets also return fifteen words.
   function rateScale(WildcatMarket market) internal view returns (uint256) {
     (bool usesUnits,) =
       OptionalDataLib.readWord(address(market), abi.encodeWithSelector(market.annualInterestUnits.selector));
@@ -53,6 +56,7 @@ library MarketAccountingReader {
 
   // ░░▒▒▓▓██ [ LEGACY DECODING ] ──────────────────────────────────────────────
 
+  // ┌─ _padLegacy ─────
   function _padLegacy(bytes memory data, uint256 legacySize) private pure returns (bytes memory) {
     return data.length == legacySize ? bytes.concat(data, bytes32(0)) : data;
   }

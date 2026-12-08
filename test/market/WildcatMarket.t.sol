@@ -9,6 +9,7 @@ pragma solidity 0.8.25;
 //  CONSTRUCTION
 //  test_constructorAndInitialState_AcrossHookKinds()
 //  test_constructorPreservesDistinctBorrowerPrincipalAndParameterLayout_AcrossHookKinds()
+//  test_constructorEnforcesNominalRateCap()
 //  test_constructorRejectsInvalidIdentityInputs()
 //  _assertConstructorConfiguration(...)
 //  _expectedInitialState(...)
@@ -38,6 +39,7 @@ pragma solidity 0.8.25;
 //  _approveBorrower(...)
 //
 //  PROTOCOL FEES
+//  _indexAfter(...)
 //  test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds()
 //  test_withdrawableProtocolFeesRemainCappedAcrossPendingWithdrawals_AcrossHookKinds()
 //  test_withdrawableProtocolFeesRejectsStateChangingReentrancy()
@@ -258,6 +260,7 @@ contract WildcatMarketTest is MarketFixture {
     }
   }
 
+  // ┌─ test_constructorEnforcesNominalRateCap ─────
   function test_constructorEnforcesNominalRateCap() external {
     Options memory options = _defaultOptions(HooksKind.OpenTerm);
     Fixture memory fixture = _newMarket(options);
@@ -722,13 +725,14 @@ contract WildcatMarketTest is MarketFixture {
 
   // ░░▒▒▓▓██ [ PROTOCOL FEES ] ────────────────────────────────────────────────
 
-  // ┌─ test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds ─────
+  // ┌─ _indexAfter ─────
   function _indexAfter(uint256 index, uint256 rateBips, uint256 elapsed) private pure returns (uint256) {
     uint256 x = MathUtils.calculateLinearInterestFromBips(rateBips, elapsed);
     uint256 growth = MathUtils.mulDiv(x, MathUtils.compoundingMultiplier(x), RAY);
     return index + MathUtils.mulDiv(index, growth, RAY);
   }
 
+  // ┌─ test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds ─────
   function test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds() external {
     uint256 initialBlockTimestamp = vm.getBlockTimestamp();
 
@@ -3135,7 +3139,7 @@ contract WildcatMarketTest is MarketFixture {
     assertTrue(standardFixture.market.scaleFactor() > RAY, 'first segment accrual');
 
     uint256 scaleFactorBefore = revolvingFixture.market.scaleFactor();
-    // Drawn principal equals scaled supply, so exact utilization is RAY / scaleFactorBefore.
+    // drawn principal equals scaled supply, so exact utilization is RAY / scaleFactorBefore.
     uint256 intervalInterest = MathUtils.calculateLinearInterestFromBips(revolvingOptions.annualInterestBips, 30 days);
     uint256 secondSegmentInterest = MathUtils.mulDiv(intervalInterest, RAY, scaleFactorBefore);
     uint256 expectedRevolving = scaleFactorBefore + MathUtils.mulDiv(scaleFactorBefore, secondSegmentInterest, RAY);

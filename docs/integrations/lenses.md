@@ -52,12 +52,13 @@ units. Using V2.5 math on a padded legacy tuple can quote too little to clear
 delinquency. If the getter reverts or returns fewer than 32 bytes, the lens
 read reverts.
 
-V2.0/V2.1 and v2.5 hook callbacks carrying `MarketState` have different
-selectors because v2.5 adds the withdrawal remainder. V2.5.11 retains those
+v2.0/v2.1 and v2.5 hook callbacks carrying `MarketState` have different
+selectors because v2.5 adds the withdrawal remainder. v2.5.11 retains those
 tuple widths. Its mandatory `onCreateMarket` callback takes the new deployment
-inputs. Markets using carry accounting require matching hook implementations. SDK and subgraph debt calculations must also account for the
-remainder: the old `supply + funded claims + fees` formula can understate debt.
-Use the [current debt formula](../protocol/accounting.md#total-debt-and-withdrawal-fractions)
+inputs. Markets using carry accounting require matching hook implementations.
+SDK and subgraph debt calculations must also account for the remainder: the old
+`supply + funded claims + fees` formula can understate debt. Use the
+[current debt formula](../protocol/accounting.md#total-debt-and-withdrawal-fractions)
 and retain each market's deployment provenance. Existing markets and hooks do
 not acquire this accounting from a lens update.
 

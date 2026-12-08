@@ -52,9 +52,9 @@ pragma solidity 0.8.25;
 //  _allocateTransition()
 //  _calculateTransition(...)
 //  _accrueTransition(...)
-//  _updateScaleFactorAndFees(...)
 //  _nextAccrualEnd(...)
 //  _crossedBoundary(...)
+//  _updateScaleFactorAndFees(...)
 //  _accruedInterest(...)
 //  _interestTerms(...)
 //
@@ -477,8 +477,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
   ///
   /// @param maxAnnualInterestUnits cap on the nominal annual lender rate, in units of 20 ppm.
-  /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
-  /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
+  /// @param maxNetDebt             cap on the shortfall in underlying units. net debt is zero when assets cover debt.
+  /// @param maxTotalDebts          cap on lender claims plus accrued protocol fees, in underlying units.
   function acceptBorrowerTransferWithLimits(
     uint256 maxAnnualInterestUnits,
     uint256 maxNetDebt,
@@ -863,7 +863,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     MarketState memory state = next.state;
     if (timestamp == state.lastInterestAccruedTimestamp) return;
 
-    // Keep one event per lifecycle interval. Express each piece's interest against its opening index.
+    // keep one event per lifecycle interval. express each piece's interest against its opening index.
     LifecycleAccrual memory a = next.accruals[next.accrualCount++];
     a.from = state.lastInterestAccruedTimestamp;
     a.to = timestamp.toUint32();
@@ -890,6 +890,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     uint256 penalty;
   }
 
+  // ┌─ _nextAccrualEnd ─────
   function _nextAccrualEnd(
     MarketState memory state,
     uint256 timestamp,
@@ -905,7 +906,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       uint256 untilSwitch =
         state.isDelinquent ? grace.satSub(state.timeDelinquent) : uint256(state.timeDelinquent).satSub(grace);
       if (state.isDelinquent && untilSwitch != 0) {
-        // Repayment already applies the penalty throughout an underfunded interval.
+        // repayment already applies the penalty throughout an underfunded interval.
         uint256 date = repaymentDate();
         if (date != 0 && state.lastInterestAccruedTimestamp >= date) untilSwitch = 0;
       }
@@ -916,12 +917,12 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     }
 
     (uint256 supplyRate, uint256 drawn) = _interestTerms(state);
-    // Compare integer principal to the exact supply, before rounding to underlying atoms.
+    // compare integer principal to the exact supply, before rounding to underlying atoms.
     uint256 supplyRay = uint256(state.scaledTotalSupply) * state.scaleFactor;
     bool drawCapped = drawn > supplyRay / RAY && state.annualInterestUnits != 0;
     rates.base = supplyRate;
     if (drawCapped) {
-      // While supply is below drawn principal the spread applies to every lender share.
+      // while supply is below drawn principal, the spread applies to every lender share.
       rates.base += uint256(state.annualInterestUnits).rateUnitsToRay();
     } else if (drawn != 0 && state.annualInterestUnits != 0) {
       rates.spread = uint256(state.annualInterestUnits).rateUnitsToRay();
@@ -930,7 +931,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     }
     uint256 cap = drawCapped ? drawn : 0;
     if ((!state.isDelinquent || drawCapped) && _crossedBoundary(state, end, assets, cap, rates)) {
-      // With fixed cash and rates, supply and required reserves grow monotonically.
+      // with fixed cash and rates, supply and required reserves grow monotonically.
       uint256 low = uint256(state.lastInterestAccruedTimestamp) + 1;
       while (low < end) {
         uint256 mid = (low + end) / 2;
@@ -940,6 +941,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     }
   }
 
+  // ┌─ _crossedBoundary ─────
   function _crossedBoundary(
     MarketState memory state,
     uint256 end,
@@ -953,13 +955,13 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   {
     if (cap == 0 && (state.scaledTotalSupply == 0 || rates.base + rates.spread + rates.penalty == 0)) return false;
     uint256 elapsed = end - state.lastInterestAccruedTimestamp;
-    // Above the draw cap, the initial all-supply rate can overstate a long interval.
+    // above the draw cap, the initial all-supply rate can overstate a long interval.
     // exp(16) already exceeds the uint112 index range from its initial value of one ray.
     if (cap != 0 && (rates.base + rates.penalty) * elapsed >= 16 * RAY * SECONDS_IN_365_DAYS) return true;
     (uint256 scale, uint256 base,) = _accruedInterest(state.scaleFactor, elapsed, rates);
     if (cap != 0 && (scale > type(uint112).max || uint256(state.scaledTotalSupply) * scale / RAY >= cap)) return true;
     if (state.isDelinquent) return false;
-    // Only fees and index affect the projected reserve requirement. Restore both after each probe.
+    // only fees and index affect the projected reserve requirement. restore both after each probe.
     uint112 openingScale = state.scaleFactor;
     uint128 openingFees = state.accruedProtocolFees;
     if (state.protocolFeeBips != 0) state.applyProtocolFee(base);
@@ -988,6 +990,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     state.lastInterestAccruedTimestamp = timestamp.toUint32();
   }
 
+  // ┌─ _accruedInterest ─────
   function _accruedInterest(
     uint256 openingScale,
     uint256 elapsed,
@@ -1001,19 +1004,20 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     uint256 x = rate * elapsed / SECONDS_IN_365_DAYS;
     uint256 fixedInterest;
     if (rates.drawnRay != 0) {
-      // Keep the interval rounding before weighting by utilization. Either ray product can exceed 128 bits.
+      // keep the interval rounding before weighting by utilization. either ray product can exceed 128 bits.
       fixedInterest =
         FixedPointMathLib.fullMulDiv(rates.spread * elapsed / SECONDS_IN_365_DAYS, rates.drawnRay, rates.supplyRay);
     }
     uint256 growth = MathUtils.mulDiv(x + fixedInterest, MathUtils.compoundingMultiplier(x), RAY);
-    // The fixed draw earns simple spread. Only the base share of subsequent supply interest is fee-bearing.
+    // the fixed draw earns simple spread. only the base share of subsequent supply interest is fee-bearing.
     baseInterestRay =
       rates.penalty == 0 ? growth : fixedInterest + MathUtils.mulDiv(growth - fixedInterest, rates.base, rate);
     delinquencyFeeRay = growth - baseInterestRay;
     scale = openingScale + MathUtils.mulDiv(openingScale, growth, RAY);
   }
 
-  /// @dev Annual supply rate in ray and fixed drawn principal earning the utilization spread.
+  // ┌─ _interestTerms ─────
+  /// @dev annual supply rate in ray and fixed drawn principal earning the utilization spread.
   function _interestTerms(MarketState memory state) internal view virtual returns (uint256, uint256) {
     return (uint256(state.annualInterestUnits).rateUnitsToRay(), 0);
   }

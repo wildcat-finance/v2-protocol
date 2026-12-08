@@ -13,6 +13,7 @@ pragma solidity 0.8.25;
 //  test_tokenAndMarketReads_MapCanonicalStateAndBatchEndpoints()
 //  test_tokenAndMarketReads_AcceptBytes32MetadataInMixedBatches()
 //  test_legacyHookConstraints_FullReadsPreserveOriginalBounds()
+//  test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits()
 //  test_v2AndLiveReads_TrackRevolvingFieldsAndBorrowerIdentity()
 //  _assertLiveParity(...)
 //  test_periodicMarketRead_MapsTermConfigurationAndClosure()
@@ -179,6 +180,7 @@ contract MarketLensCoreTest is MarketFixture {
     assertTrue(data.lifecycle.isPresent, 'market lifecycle independent of hook generation');
   }
 
+  // ┌─ test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits ─────
   function test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits() external {
     address market = address(fixture.market);
     MarketState memory state = fixture.market.currentState();

@@ -250,10 +250,10 @@ abstract contract MarketConstraintHooks is IHooks {
   ///      the caller's proposed reserve ratio is deliberately ignored.
   ///
   /// @param annualInterestUnits APR proposed by the borrower, in units of 20 ppm.
-  /// @param intermediateState  current market state before the parameter update.
+  /// @param intermediateState   current market state before the parameter update.
   ///
   /// @return newAnnualInterestUnits APR the market should apply; always the proposed APR.
-  /// @return newReserveRatioBips current, temporary, or restored original reserve ratio.
+  /// @return newReserveRatioBips    current, temporary, or restored original reserve ratio.
   function _applyDefaultAprUpdate(
     uint16 annualInterestUnits,
     MarketState calldata intermediateState

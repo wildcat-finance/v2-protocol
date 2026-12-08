@@ -41,6 +41,7 @@ pragma solidity 0.8.25;
 //  ACCRUAL ASSERTIONS
 //  _accrueAndCheck(...)
 //  _expectedScaleFactorAt(...)
+//  _referenceIndex(...)
 //  _expectedPenaltyTime(...)
 // ═════
 
@@ -560,7 +561,8 @@ abstract contract ProductionMatrixFixture is TestKernel {
     return _referenceIndex(expectedScaleFactor, base, fixedDraw, elapsed - penaltyTime);
   }
 
-  /// @dev Independent exponential solution of I' = rate * I + fixedDraw. Used for
+  // ┌─ _referenceIndex ─────
+  /// @dev independent exponential solution of I' = rate * I + fixedDraw. used for
   ///      fixture intervals with known penalty duration and no change to principal.
   function _referenceIndex(
     uint256 index,
