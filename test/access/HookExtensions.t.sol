@@ -481,7 +481,7 @@ contract HookExtensionsTest is HookTemplateFixture {
       target.setMinimumDeposit(MarketA, 10);
       MarketState memory state;
       state.scaleFactor = uint112(RAY);
-      state.annualInterestBips = 1_000;
+      state.annualInterestUnits = 5_000;
       state.reserveRatioBips = 1_000;
       vm.prank(MarketA);
       vm.expectRevert(BaseHooks.DepositBelowMinimum.selector);
@@ -492,7 +492,7 @@ contract HookExtensionsTest is HookTemplateFixture {
       if (i == uint256(HookKind.Fixed)) {
         vm.prank(MarketA);
         vm.expectRevert(FixedTermPolicy.NoReducingAprBeforeTermEnd.selector);
-        target.onSetAnnualInterestAndReserveRatioBips(500, 0, state, '');
+        target.onSetAnnualInterestAndReserveRatioBips(2_500, 0, state, '');
         vm.prank(MarketA);
         vm.expectRevert(FixedTermPolicy.WithdrawBeforeTermEnd.selector);
         target.onQueueWithdrawal(Allowed, 0, 1, state, '');

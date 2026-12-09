@@ -9,6 +9,7 @@ pragma solidity 0.8.25;
 //  CONSTRUCTION
 //  test_constructorAndInitialState_AcrossHookKinds()
 //  test_constructorPreservesDistinctBorrowerPrincipalAndParameterLayout_AcrossHookKinds()
+//  test_constructorEnforcesNominalRateCap()
 //  test_constructorRejectsInvalidIdentityInputs()
 //  _assertConstructorConfiguration(...)
 //  _expectedInitialState(...)
@@ -38,6 +39,7 @@ pragma solidity 0.8.25;
 //  _approveBorrower(...)
 //
 //  PROTOCOL FEES
+//  _indexAfter(...)
 //  test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds()
 //  test_withdrawableProtocolFeesRemainCappedAcrossPendingWithdrawals_AcrossHookKinds()
 //  test_withdrawableProtocolFeesRejectsStateChangingReentrancy()
@@ -49,8 +51,8 @@ pragma solidity 0.8.25;
 //  test_setMaxTotalSupplyRejectsInvalidCallerClosedMarketAndOverflow_AcrossHookKinds()
 //  test_setProtocolFeeBipsUpdatesFromFactory_AcrossHookKinds(...)
 //  test_setProtocolFeeBipsRejectsInvalidCallerFeeAndClosedMarket_AcrossHookKinds()
-//  test_setAnnualInterestAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds(...)
-//  test_setAnnualInterestAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange()
+//  test_setAnnualInterestUnitsAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds(...)
+//  test_setAnnualInterestUnitsAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange()
 //  test_setAprRejectsAuthorityBoundsAndClosure_AcrossHookKinds()
 //  test_setAprRollsBackMarketAndHookStateWhenPostHookLiquidityCheckReverts()
 //  test_setAprRollsBackActiveTemporaryReserveWindowWhenLiquidityCheckReverts()
@@ -148,7 +150,7 @@ pragma solidity 0.8.25;
 //  test_revolvingAccrualAppliesDelinquencyFee()
 //  test_revolvingAccrualHandlesFeeOnlyZeroSupplyAndZeroTime()
 //  test_revolvingAccrualClampsUtilizationAndPreservesDustBoundaries()
-//  test_revolvingFullyDrawnFirstSegmentMatchesStandardThenDiverges()
+//  test_revolvingFullyDrawnAccruesSimpleSpreadOnFixedPrincipal()
 //  test_revolvingFullRepayReturnsToCommitmentOnlyAccrual()
 //  _utilizationInterestRay(...)
 //  _minimumDrawForInterest(...)
@@ -171,7 +173,7 @@ import { MarketParameters } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { FeeMath } from 'src/libraries/FeeMath.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
 import { LibERC20 } from 'src/libraries/LibERC20.sol';
-import { RAY, MathUtils } from 'src/libraries/MathUtils.sol';
+import { RAY, RATE_UNITS_PER_BIP, MathUtils } from 'src/libraries/MathUtils.sol';
 import { AccountWithdrawalStatus, WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
 import { WildcatMarket } from 'src/market/WildcatMarket.sol';
 import { Bit_Enabled_Deposit, Bit_Enabled_Transfer, HooksConfig } from 'src/types/HooksConfig.sol';
@@ -183,6 +185,8 @@ import { VmStateSnapshots } from './RepayExpiryDelinquency.t.sol';
 
 // ┌─ WildcatMarketTest ────────────────────────────────────────────────────────
 contract WildcatMarketTest is MarketFixture {
+  using MathUtils for uint256;
+
   using FeeMath for MarketState;
 
   error RevolvingFeeReadFailed();
@@ -254,6 +258,17 @@ contract WildcatMarketTest is MarketFixture {
       assertEq(encodedPrincipal, principal, 'principal word');
       assertEq(encodedIdentityRegistry, address(fixture.registry), 'registry word');
     }
+  }
+
+  // ┌─ test_constructorEnforcesNominalRateCap ─────
+  function test_constructorEnforcesNominalRateCap() external {
+    Options memory options = _defaultOptions(HooksKind.OpenTerm);
+    Fixture memory fixture = _newMarket(options);
+    MarketParameters memory parameters = _buildMarketParameters(fixture, options, fixture.market.hooks());
+    parameters.annualInterestUnits = 50_001;
+    fixture.factory.setMarketParameters(parameters);
+    vm.expectRevert(IMarketEventsAndErrors.AnnualInterestUnitsTooHigh.selector);
+    _deployStoredMarket(fixture);
   }
 
   // ┌─ test_constructorRejectsInvalidIdentityInputs ─────
@@ -333,7 +348,7 @@ contract WildcatMarketTest is MarketFixture {
   function _expectedInitialState(Options memory options) private view returns (MarketState memory state) {
     state.maxTotalSupply = options.maxTotalSupply;
     state.protocolFeeBips = options.protocolFeeBips;
-    state.annualInterestBips = options.annualInterestBips;
+    state.annualInterestUnits = options.annualInterestBips * RATE_UNITS_PER_BIP;
     state.reserveRatioBips = options.reserveRatioBips;
     state.scaleFactor = uint112(RAY);
     state.lastInterestAccruedTimestamp = uint32(vm.getBlockTimestamp());
@@ -710,6 +725,13 @@ contract WildcatMarketTest is MarketFixture {
 
   // ░░▒▒▓▓██ [ PROTOCOL FEES ] ────────────────────────────────────────────────
 
+  // ┌─ _indexAfter ─────
+  function _indexAfter(uint256 index, uint256 rateBips, uint256 elapsed) private pure returns (uint256) {
+    uint256 x = MathUtils.calculateLinearInterestFromBips(rateBips, elapsed);
+    uint256 growth = MathUtils.mulDiv(x, MathUtils.compoundingMultiplier(x), RAY);
+    return index + MathUtils.mulDiv(index, growth, RAY);
+  }
+
   // ┌─ test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds ─────
   function test_collectFeesHandlesEmptyAvailableAndUnavailableFees_AcrossHookKinds() external {
     uint256 initialBlockTimestamp = vm.getBlockTimestamp();
@@ -726,7 +748,11 @@ contract WildcatMarketTest is MarketFixture {
       vm.warp(initialBlockTimestamp + 365 days);
       vm.prank(Recipient);
       fundedFixture.market.collectFees();
-      assertEq(fundedFixture.asset.balanceOf(FeeRecipient), 1e16, 'collected fees');
+      assertEq(
+        fundedFixture.asset.balanceOf(FeeRecipient),
+        uint256(1e17).rayMul(_indexAfter(RAY, 1_000, 365 days) - RAY),
+        'collected fees'
+      );
       assertEq(fundedFixture.market.previousState().accruedProtocolFees, 0, 'fees cleared');
 
       vm.warp(initialBlockTimestamp);
@@ -753,10 +779,12 @@ contract WildcatMarketTest is MarketFixture {
       vm.prank(Holder);
       fixture.market.queueWithdrawal(1e18);
 
-      assertEq(fixture.market.withdrawableProtocolFees(), 1e16, 'fees before donation');
+      uint256 fees = fixture.market.previousState().accruedProtocolFees;
+      assertTrue(fees > 1e16);
+      assertEq(fixture.market.withdrawableProtocolFees(), fees, 'fees before donation');
       fixture.asset.mint(address(fixture.market), 8e17 + 1);
-      assertEq(fixture.market.withdrawableProtocolFees(), 1e16, 'fees after donation');
-      assertEq(fixture.market.currentState().accruedProtocolFees, 1e16, 'current-state fees');
+      assertEq(fixture.market.withdrawableProtocolFees(), fees, 'fees after donation');
+      assertEq(fixture.market.currentState().accruedProtocolFees, fees, 'current-state fees');
     }
   }
 
@@ -790,7 +818,7 @@ contract WildcatMarketTest is MarketFixture {
       Fixture memory fixture = _newMarket(options);
 
       assertEq(fixture.market.maxTotalSupply(), MaximumMarketSupply, 'maximum supply getter');
-      assertEq(fixture.market.annualInterestBips(), options.annualInterestBips, 'APR getter');
+      assertEq(fixture.market.annualInterestUnits(), options.annualInterestBips * RATE_UNITS_PER_BIP, 'APR getter');
       assertEq(fixture.market.reserveRatioBips(), options.reserveRatioBips, 'reserve getter');
       assertFalse(fixture.market.isClosed(), 'initial closed state');
       assertEq(fixture.market.maximumDeposit(), MaximumMarketSupply, 'initial deposit capacity');
@@ -916,40 +944,40 @@ contract WildcatMarketTest is MarketFixture {
     }
   }
 
-  // ┌─ test_setAnnualInterestAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds ─────
-  function test_setAnnualInterestAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds(
-    uint16 rawAnnualInterestBips,
+  // ┌─ test_setAnnualInterestUnitsAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds ─────
+  function test_setAnnualInterestUnitsAndReserveRatioBipsAppliesProductionConstraints_AcrossHookKinds(
+    uint16 rawAnnualInterestUnits,
     uint16 requestedReserveRatioBips
   )
     external
   {
-    uint16 annualInterestBips = uint16(bound(rawAnnualInterestBips, 1, 10_000));
+    uint16 annualInterestUnits = uint16(bound(rawAnnualInterestUnits, 1, 50_000));
     uint256 reserveRatioBips = 2_000;
-    if (annualInterestBips < 750) {
-      uint256 temporaryReserveRatio = MathUtils.mulDiv(20_000, 1_000 - uint256(annualInterestBips), 1_000);
+    if (annualInterestUnits < 3_750) {
+      uint256 temporaryReserveRatio = MathUtils.mulDiv(20_000, 5_000 - uint256(annualInterestUnits), 5_000);
       reserveRatioBips = MathUtils.min(10_000, temporaryReserveRatio);
     }
 
     for (uint256 i; i < 2; i++) {
       Fixture memory fixture = _newMarket(HooksKind(i));
       vm.expectEmit(address(fixture.market));
-      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(
+      emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(
         Borrower,
-        1_000,
-        annualInterestBips,
+        5_000,
+        annualInterestUnits,
         2_000,
         reserveRatioBips
       );
       vm.prank(Borrower);
-      fixture.market.setAnnualInterestAndReserveRatioBips(annualInterestBips, requestedReserveRatioBips);
+      fixture.market.setAnnualInterestUnitsAndReserveRatioBips(annualInterestUnits, requestedReserveRatioBips);
 
-      assertEq(fixture.market.annualInterestBips(), annualInterestBips, 'updated APR');
+      assertEq(fixture.market.annualInterestUnits(), annualInterestUnits, 'updated APR');
       assertEq(fixture.market.reserveRatioBips(), reserveRatioBips, 'updated reserve ratio');
     }
   }
 
-  // ┌─ test_setAnnualInterestAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange ─────
-  function test_setAnnualInterestAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange() external {
+  // ┌─ test_setAnnualInterestUnitsAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange ─────
+  function test_setAnnualInterestUnitsAndReserveRatioBipsEnforcesLiquidityBeforeAndAfterChange() external {
     (Fixture memory oldRatioFixture, MarketConfigHooks oldRatioHooks) = _newConfigMarket();
     _deposit(oldRatioFixture, Holder, 1e18);
     vm.prank(Borrower);
@@ -958,10 +986,10 @@ contract WildcatMarketTest is MarketFixture {
     oldRatioFixture.market.queueWithdrawal(1e18);
     assertTrue(oldRatioFixture.market.currentState().isDelinquent, 'old-ratio delinquency');
 
-    oldRatioHooks.setAprAndReserveRatioReturn(1_000, 2_000);
+    oldRatioHooks.setAprAndReserveRatioReturn(5_000, 2_000);
     vm.prank(Borrower);
     vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForOldLiquidityRatio.selector);
-    oldRatioFixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+    oldRatioFixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
 
     (Fixture memory newRatioFixture, MarketConfigHooks newRatioHooks) = _newConfigMarket();
     _deposit(newRatioFixture, Holder, 1e18);
@@ -969,17 +997,17 @@ contract WildcatMarketTest is MarketFixture {
     newRatioFixture.market.borrow(5e17);
     vm.prank(Holder);
     newRatioFixture.market.queueWithdrawal(1e18);
-    newRatioHooks.setAprAndReserveRatioReturn(1_000, 5_020);
+    newRatioHooks.setAprAndReserveRatioReturn(5_000, 5_020);
     vm.prank(Borrower);
     vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForNewLiquidityRatio.selector);
-    newRatioFixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+    newRatioFixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
 
     Fixture memory healthyFixture = _newMarket(HooksKind.OpenTerm);
     _deposit(healthyFixture, Holder, 50_000e18);
     vm.prank(Borrower);
     healthyFixture.market.borrow(5_000e18 + 1);
     vm.prank(Borrower);
-    healthyFixture.market.setAnnualInterestAndReserveRatioBips(1_000, 1);
+    healthyFixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 1);
     assertEq(healthyFixture.market.reserveRatioBips(), 2_000, 'borrower reserve input ignored');
     assertFalse(healthyFixture.market.currentState().isDelinquent, 'healthy after APR update');
   }
@@ -989,30 +1017,30 @@ contract WildcatMarketTest is MarketFixture {
     for (uint256 i; i < 2; i++) {
       Fixture memory fixture = _newMarket(HooksKind(i));
       vm.expectRevert(IMarketEventsAndErrors.NotApprovedBorrower.selector);
-      fixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+      fixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
 
       vm.prank(Borrower);
-      vm.expectRevert(MarketConstraintHooks.AnnualInterestBipsOutOfBounds.selector);
-      fixture.market.setAnnualInterestAndReserveRatioBips(10_001, 0);
+      vm.expectRevert(MarketConstraintHooks.AnnualInterestUnitsOutOfBounds.selector);
+      fixture.market.setAnnualInterestUnitsAndReserveRatioBips(50_005, 0);
 
       vm.prank(Borrower);
       fixture.market.closeMarket();
       vm.prank(Borrower);
       vm.expectRevert(IMarketEventsAndErrors.AprChangeOnClosedMarket.selector);
-      fixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+      fixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
     }
 
     (Fixture memory aprFixture, MarketConfigHooks aprHooks) = _newConfigMarket();
-    aprHooks.setAprAndReserveRatioReturn(10_001, 0);
+    aprHooks.setAprAndReserveRatioReturn(50_005, 0);
     vm.prank(Borrower);
-    vm.expectRevert(IMarketEventsAndErrors.AnnualInterestBipsTooHigh.selector);
-    aprFixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+    vm.expectRevert(IMarketEventsAndErrors.AnnualInterestUnitsTooHigh.selector);
+    aprFixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
 
     (Fixture memory reserveFixture, MarketConfigHooks reserveHooks) = _newConfigMarket();
-    reserveHooks.setAprAndReserveRatioReturn(1_000, 10_001);
+    reserveHooks.setAprAndReserveRatioReturn(5_000, 10_001);
     vm.prank(Borrower);
     vm.expectRevert(IMarketEventsAndErrors.ReserveRatioBipsTooHigh.selector);
-    reserveFixture.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+    reserveFixture.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
   }
 
   // ┌─ test_setAprRollsBackMarketAndHookStateWhenPostHookLiquidityCheckReverts ─────
@@ -1027,7 +1055,7 @@ contract WildcatMarketTest is MarketFixture {
 
     vm.prank(Borrower);
     vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForNewLiquidityRatio.selector);
-    fixture.market.setAnnualInterestAndReserveRatioBips(500, 0);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(2_500, 0);
 
     assertEq(_storedMarketStateHash(fixture), marketStateBefore, 'market state rollback');
     assertEq(_temporaryReserveRatioHash(fixture), hookStateBefore, 'hook state rollback');
@@ -1040,7 +1068,7 @@ contract WildcatMarketTest is MarketFixture {
     _deposit(fixture, Holder, 1e18);
 
     vm.prank(Borrower);
-    fixture.market.setAnnualInterestAndReserveRatioBips(500, 0);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(2_500, 0);
     assertEq(fixture.market.reserveRatioBips(), 10_000, 'temporary reserve ratio');
 
     (,, uint32 originalExpiry) =
@@ -1056,7 +1084,7 @@ contract WildcatMarketTest is MarketFixture {
 
     vm.prank(Borrower);
     vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForOldLiquidityRatio.selector);
-    fixture.market.setAnnualInterestAndReserveRatioBips(400, 0);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(2_000, 0);
 
     assertEq(_storedMarketStateHash(fixture), marketStateBefore, 'active market state rollback');
     assertEq(_temporaryReserveRatioHash(fixture), hookStateBefore, 'active hook state rollback');
@@ -1066,16 +1094,16 @@ contract WildcatMarketTest is MarketFixture {
   // ┌─ test_executePendingAnnualInterestBipsReductionIsPermissionlessAndUsesHookState ─────
   function test_executePendingAnnualInterestBipsReductionIsPermissionlessAndUsesHookState() external {
     (Fixture memory fixture, MarketConfigHooks configHooks) = _newConfigMarket();
-    configHooks.setPendingAnnualInterestBipsReduction(999);
+    configHooks.setPendingAnnualInterestUnitsReduction(4_995);
 
     vm.expectEmit(address(fixture.market));
-    emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(Holder, 1_000, 999, 2_000, 2_000);
+    emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(Holder, 5_000, 4_995, 2_000, 2_000);
     vm.prank(Holder);
     fixture.market.executePendingAnnualInterestBipsReduction();
 
-    assertEq(fixture.market.annualInterestBips(), 999, 'executed pending APR');
+    assertEq(fixture.market.annualInterestUnits(), 4_995, 'executed pending APR');
     assertEq(fixture.market.reserveRatioBips(), 2_000, 'preserved reserve ratio');
-    assertEq(configHooks.lastIntermediateAnnualInterestBips(), 1_000, 'intermediate APR');
+    assertEq(configHooks.lastIntermediateAnnualInterestUnits(), 5_000, 'intermediate APR');
     assertEq(configHooks.lastIntermediateReserveRatioBips(), 2_000, 'intermediate reserve ratio');
   }
 
@@ -1093,10 +1121,10 @@ contract WildcatMarketTest is MarketFixture {
     }
 
     (Fixture memory equalFixture, MarketConfigHooks equalHooks) = _newConfigMarket();
-    equalHooks.setPendingAnnualInterestBipsReduction(1_000);
+    equalHooks.setPendingAnnualInterestUnitsReduction(5_000);
     vm.expectRevert(IMarketEventsAndErrors.AprReductionNotReduction.selector);
     equalFixture.market.executePendingAnnualInterestBipsReduction();
-    equalHooks.setPendingAnnualInterestBipsReduction(1_001);
+    equalHooks.setPendingAnnualInterestUnitsReduction(5_005);
     vm.expectRevert(IMarketEventsAndErrors.AprReductionNotReduction.selector);
     equalFixture.market.executePendingAnnualInterestBipsReduction();
 
@@ -1106,7 +1134,7 @@ contract WildcatMarketTest is MarketFixture {
     delinquentFixture.market.borrow(8e17);
     vm.prank(Holder);
     delinquentFixture.market.queueWithdrawal(1e18);
-    delinquentHooks.setPendingAnnualInterestBipsReduction(999);
+    delinquentHooks.setPendingAnnualInterestUnitsReduction(4_995);
     vm.expectRevert(IMarketEventsAndErrors.InsufficientReservesForOldLiquidityRatio.selector);
     delinquentFixture.market.executePendingAnnualInterestBipsReduction();
   }
@@ -1134,8 +1162,10 @@ contract WildcatMarketTest is MarketFixture {
   // ┌─ test_stateQueriesReflectAccrualWithoutMutatingPreviousState_AcrossHookKinds ─────
   function test_stateQueriesReflectAccrualWithoutMutatingPreviousState_AcrossHookKinds() external {
     uint256 depositAmount = 50_000e18;
-    uint256 expectedInterest = 5_000e18;
-    uint256 expectedProtocolFees = 500e18;
+    uint256 factor = _indexAfter(RAY, 1_000, 365 days);
+    uint256 expectedInterest = depositAmount.rayMul(factor) - depositAmount;
+    uint256 expectedProtocolFees = depositAmount.rayMul(uint256(1_000).bipMul(factor - RAY));
+    uint256 coverage = (depositAmount + expectedInterest).bipMul(2_000) + expectedProtocolFees;
     uint256 initialBlockTimestamp = vm.getBlockTimestamp();
 
     for (uint256 i; i < 2; i++) {
@@ -1156,16 +1186,16 @@ contract WildcatMarketTest is MarketFixture {
       assertEq(previous.scaleFactor, RAY, 'stored scale factor');
       assertEq(previous.accruedProtocolFees, 0, 'stored protocol fees');
       assertEq(previous.lastInterestAccruedTimestamp, initialTimestamp, 'stored timestamp');
-      assertEq(current.scaleFactor, 1.1e27, 'current scale factor');
+      assertEq(current.scaleFactor, factor, 'current scale factor');
       assertEq(current.accruedProtocolFees, expectedProtocolFees, 'current protocol fees');
       assertEq(current.lastInterestAccruedTimestamp, vm.getBlockTimestamp(), 'current timestamp');
-      assertEq(fixture.market.scaleFactor(), 1.1e27, 'scale-factor getter');
+      assertEq(fixture.market.scaleFactor(), factor, 'scale-factor getter');
       assertEq(fixture.market.totalSupply(), depositAmount + expectedInterest, 'current supply');
       assertEq(fixture.market.totalDebts(), depositAmount + expectedInterest + expectedProtocolFees, 'current debts');
       assertEq(fixture.market.accruedProtocolFees(), expectedProtocolFees, 'fee getter');
       assertEq(fixture.market.withdrawableProtocolFees(), expectedProtocolFees, 'withdrawable fees');
-      assertEq(fixture.market.coverageLiquidity(), 11_500e18, 'current coverage');
-      assertEq(fixture.market.borrowableAssets(), 38_500e18, 'current borrowable');
+      assertEq(fixture.market.coverageLiquidity(), coverage, 'current coverage');
+      assertEq(fixture.market.borrowableAssets(), depositAmount - coverage, 'current borrowable');
       assertEq(fixture.market.totalAssets(), depositAmount, 'assets remain unmodified');
     }
   }
@@ -1179,7 +1209,8 @@ contract WildcatMarketTest is MarketFixture {
       Fixture memory fixture = _newMarket(HooksKind(i));
       assertEq(fixture.market.scaleFactor(), RAY, 'initial scale factor');
       vm.warp(initialBlockTimestamp + 365 days);
-      assertEq(fixture.market.scaleFactor(), 1.1e27, 'zero-supply accrual');
+      uint256 factor = _indexAfter(RAY, 1_000, 365 days);
+      assertEq(fixture.market.scaleFactor(), factor, 'zero-supply accrual');
 
       _deposit(fixture, Holder, 1e18);
       vm.prank(Borrower);
@@ -1189,8 +1220,7 @@ contract WildcatMarketTest is MarketFixture {
       assertTrue(fixture.market.currentState().isDelinquent, 'market delinquent');
 
       vm.warp(vm.getBlockTimestamp() + 2_000);
-      uint256 expectedScaleFactor =
-        uint256(1.1e27) + MathUtils.rayMul(1.1e27, MathUtils.calculateLinearInterestFromBips(1_000, 2_000));
+      uint256 expectedScaleFactor = _indexAfter(factor, 1_000, 2_000);
       MarketState memory current = fixture.market.currentState();
       assertEq(current.scaleFactor, expectedScaleFactor, 'grace-period scale factor');
       assertEq(current.timeDelinquent, 2_000, 'delinquency time');
@@ -1276,10 +1306,10 @@ contract WildcatMarketTest is MarketFixture {
       vm.prank(Borrower);
       fixture.market.borrow(initialSupply);
 
-      vm.warp(initialBlockTimestamp + 146 days);
+      vm.warp(initialBlockTimestamp + 123 days);
       vm.prank(Holder);
       uint32 firstExpiry = fixture.market.queueWithdrawalScaled(1);
-      assertEq(fixture.market.scaleFactor(), 1.4e27, 'scale factor setup');
+      assertEq(fixture.market.scaleFactor(), _indexAfter(RAY, 10_000, 123 days), 'scale factor setup');
       assertTrue(fixture.market.previousState().isDelinquent, 'first batch delinquency');
 
       vm.warp(uint256(firstExpiry) + 1);
@@ -1293,20 +1323,12 @@ contract WildcatMarketTest is MarketFixture {
 
       uint256 checkpointTimestamp = uint256(secondExpiry) + 4 days;
       uint256 firstSegmentDuration = secondExpiry - beforeSecondExpiry.lastInterestAccruedTimestamp;
-      uint256 firstSegmentBaseInterest = MathUtils.calculateLinearInterestFromBips(10_000, firstSegmentDuration);
-      uint256 firstSegmentDelinquencyFee = MathUtils.calculateLinearInterestFromBips(10_000, firstSegmentDuration);
-      uint256 expectedScaleFactor = beforeSecondExpiry.scaleFactor;
-      expectedScaleFactor += MathUtils.rayMul(
-        expectedScaleFactor, firstSegmentBaseInterest + firstSegmentDelinquencyFee
-      );
+      uint256 expectedScaleFactor = _indexAfter(beforeSecondExpiry.scaleFactor, 20_000, firstSegmentDuration);
       uint256 secondSegmentDuration = checkpointTimestamp - secondExpiry;
-      uint256 secondSegmentBaseInterest = MathUtils.calculateLinearInterestFromBips(10_000, secondSegmentDuration);
       uint256 recoveryPenaltyDuration =
         MathUtils.min(uint256(beforeSecondExpiry.timeDelinquent) + firstSegmentDuration, secondSegmentDuration);
-      uint256 secondSegmentDelinquencyFee = MathUtils.calculateLinearInterestFromBips(10_000, recoveryPenaltyDuration);
-      expectedScaleFactor += MathUtils.rayMul(
-        expectedScaleFactor, secondSegmentBaseInterest + secondSegmentDelinquencyFee
-      );
+      expectedScaleFactor = _indexAfter(expectedScaleFactor, 20_000, recoveryPenaltyDuration);
+      expectedScaleFactor = _indexAfter(expectedScaleFactor, 10_000, secondSegmentDuration - recoveryPenaltyDuration);
 
       fixture.asset.mint(Recipient, 2);
       vm.warp(secondExpiry);
@@ -2399,7 +2421,7 @@ contract WildcatMarketTest is MarketFixture {
   function _assertClosedMarket(Fixture memory fixture) private view {
     MarketState memory state = fixture.market.previousState();
     assertTrue(state.isClosed, 'closed');
-    assertEq(state.annualInterestBips, 0, 'closed APR');
+    assertEq(state.annualInterestUnits, 0, 'closed APR');
     assertEq(state.reserveRatioBips, 10_000, 'closed reserve ratio');
     assertEq(state.timeDelinquent, 0, 'closed delinquency time');
   }
@@ -2587,13 +2609,13 @@ contract WildcatMarketTest is MarketFixture {
     vm.recordLogs();
     fixture.market.updateState();
     logs = vm.getRecordedLogs();
-    uint256 scaleAtExpiry = 1.001e27;
-    uint256 scaleAtUpdate = 1.002001e27;
+    uint256 scaleAtExpiry = _indexAfter(RAY, 3_650, 1 days);
+    uint256 scaleAtUpdate = _indexAfter(scaleAtExpiry, 3_650, 1 days);
     _assertExactEvent(
       logs,
       address(fixture.market),
       _singleTopic(keccak256('InterestAndFeesAccrued(uint256,uint256,uint256,uint256,uint256,uint256)')),
-      abi.encode(initialTimestamp, expiry, scaleAtExpiry, 1e24, 0, 0),
+      abi.encode(initialTimestamp, expiry, scaleAtExpiry, scaleAtExpiry - RAY, 0, 0),
       'first accrual event'
     );
     _assertExactEvent(
@@ -2614,7 +2636,7 @@ contract WildcatMarketTest is MarketFixture {
       logs,
       address(fixture.market),
       _singleTopic(keccak256('InterestAndFeesAccrued(uint256,uint256,uint256,uint256,uint256,uint256)')),
-      abi.encode(expiry, initialTimestamp + 2 days, scaleAtUpdate, 1e24, 0, 0),
+      abi.encode(expiry, initialTimestamp + 2 days, scaleAtUpdate, scaleAtExpiry - RAY, 0, 0),
       'second accrual event'
     );
     _assertExactEvent(
@@ -2715,7 +2737,7 @@ contract WildcatMarketTest is MarketFixture {
     Options memory options = _revolvingOptions(200, 1_000, 0);
     Fixture memory fixture = _newMarket(options);
     IWildcatMarketRevolving revolvingMarket = _revolving(fixture);
-    assertEq(revolvingMarket.commitmentFeeBips(), 200, 'commitment fee');
+    assertEq(revolvingMarket.commitmentFeeUnits(), 1_000, 'commitment fee');
     assertEq(revolvingMarket.drawnAmount(), 0, 'initial drawn amount');
     assertEq(fixture.market.borrowerPrincipal(), Borrower, 'borrower principal');
 
@@ -2723,7 +2745,9 @@ contract WildcatMarketTest is MarketFixture {
     fixture.factory.setRevolvingMarketCommitmentFeeResponse(type(uint16).max, 32, false);
     WildcatMarket maximumFeeMarket = _deployMarketFromParameters(fixture, parameters, true);
     assertEq(
-      IWildcatMarketRevolving(address(maximumFeeMarket)).commitmentFeeBips(), type(uint16).max, 'maximum commitment fee'
+      IWildcatMarketRevolving(address(maximumFeeMarket)).commitmentFeeUnits(),
+      type(uint16).max,
+      'maximum commitment fee'
     );
 
     fixture.factory.setRevolvingMarketCommitmentFeeResponse(200, 31, false);
@@ -2998,7 +3022,9 @@ contract WildcatMarketTest is MarketFixture {
     MarketState memory state = fixture.market.previousState();
     uint256 commitmentInterest = MathUtils.calculateLinearInterestFromBips(200, elapsed);
     uint256 utilizationInterest = _utilizationInterestRay(1_000e18, 500e18, 1_000, elapsed);
-    uint256 baseInterest = commitmentInterest + utilizationInterest;
+    uint256 baseInterest = MathUtils.mulDiv(
+      commitmentInterest + utilizationInterest, MathUtils.compoundingMultiplier(commitmentInterest), RAY
+    );
     uint256 expectedProtocolFees = state.applyProtocolFee(baseInterest);
     fixture.market.updateState();
 
@@ -3023,11 +3049,7 @@ contract WildcatMarketTest is MarketFixture {
     uint32 elapsed = 2_000;
     vm.warp(vm.getBlockTimestamp() + elapsed);
     fixture.market.updateState();
-    assertEq(
-      fixture.market.scaleFactor(),
-      RAY + MathUtils.calculateLinearInterestFromBips(1_000, elapsed),
-      'revolving delinquency fee'
-    );
+    assertEq(fixture.market.scaleFactor(), _indexAfter(RAY, 1_000, elapsed), 'revolving delinquency fee');
   }
 
   // ┌─ test_revolvingAccrualHandlesFeeOnlyZeroSupplyAndZeroTime ─────
@@ -3038,8 +3060,7 @@ contract WildcatMarketTest is MarketFixture {
     uint32 elapsed = 73 days;
     vm.warp(vm.getBlockTimestamp() + elapsed);
     feeOnlyFixture.market.updateState();
-    uint256 commitmentInterest = MathUtils.calculateLinearInterestFromBips(500, elapsed);
-    assertEq(feeOnlyFixture.market.scaleFactor(), RAY + commitmentInterest, 'fee-only accrual');
+    assertEq(feeOnlyFixture.market.scaleFactor(), _indexAfter(RAY, 500, elapsed), 'fee-only accrual');
     assertTrue(
       feeOnlyFixture.market.scaleFactor() < RAY + MathUtils.calculateLinearInterestFromBips(1_000, elapsed),
       'undrawn APR leak'
@@ -3068,9 +3089,7 @@ contract WildcatMarketTest is MarketFixture {
     assertEq(_revolving(clampedFixture).drawnAmount(), 2_000e18, 'forced drawn amount');
     vm.warp(vm.getBlockTimestamp() + 365 days);
     clampedFixture.market.updateState();
-    uint256 fullUtilization = MathUtils.calculateLinearInterestFromBips(1_000, 365 days);
-    uint256 commitmentInterest = MathUtils.calculateLinearInterestFromBips(200, 365 days);
-    assertEq(clampedFixture.market.scaleFactor(), RAY + commitmentInterest + fullUtilization, 'clamped utilization');
+    assertEq(clampedFixture.market.scaleFactor(), _indexAfter(RAY, 1_200, 365 days), 'clamped utilization');
 
     assertEq(_minimumDrawForInterest(1_000e6, 1, 12), 1, '1k six-decimal threshold');
     assertEq(_minimumDrawForInterest(110_000_000e6, 1, 12), 1, '110m six-decimal threshold');
@@ -3090,8 +3109,8 @@ contract WildcatMarketTest is MarketFixture {
     _assertRevolvingDustBoundary(110_000_000e18, 1_000, 12);
   }
 
-  // ┌─ test_revolvingFullyDrawnFirstSegmentMatchesStandardThenDiverges ─────
-  function test_revolvingFullyDrawnFirstSegmentMatchesStandardThenDiverges() external {
+  // ┌─ test_revolvingFullyDrawnAccruesSimpleSpreadOnFixedPrincipal ─────
+  function test_revolvingFullyDrawnAccruesSimpleSpreadOnFixedPrincipal() external {
     uint256 depositAmount = 100_000e18;
     Options memory standardOptions = _defaultOptions(HooksKind.OpenTerm);
     standardOptions.reserveRatioBips = 0;
@@ -3111,14 +3130,19 @@ contract WildcatMarketTest is MarketFixture {
     vm.warp(vm.getBlockTimestamp() + 45 days);
     standardFixture.market.updateState();
     revolvingFixture.market.updateState();
-    assertEq(revolvingFixture.market.scaleFactor(), standardFixture.market.scaleFactor(), 'first segment differential');
+    assertEq(
+      revolvingFixture.market.scaleFactor(),
+      RAY + MathUtils.calculateLinearInterestFromBips(1_000, 45 days),
+      'fixed draw accrual'
+    );
+    assertTrue(revolvingFixture.market.scaleFactor() < standardFixture.market.scaleFactor(), 'standard compounds');
     assertTrue(standardFixture.market.scaleFactor() > RAY, 'first segment accrual');
 
     uint256 scaleFactorBefore = revolvingFixture.market.scaleFactor();
-    uint256 supplyBefore = revolvingFixture.market.totalSupply();
-    uint256 secondSegmentInterest =
-      _utilizationInterestRay(supplyBefore, depositAmount, revolvingOptions.annualInterestBips, 30 days);
-    uint256 expectedRevolving = scaleFactorBefore + MathUtils.rayMul(scaleFactorBefore, secondSegmentInterest);
+    // drawn principal equals scaled supply, so exact utilization is RAY / scaleFactorBefore.
+    uint256 intervalInterest = MathUtils.calculateLinearInterestFromBips(revolvingOptions.annualInterestBips, 30 days);
+    uint256 secondSegmentInterest = MathUtils.mulDiv(intervalInterest, RAY, scaleFactorBefore);
+    uint256 expectedRevolving = scaleFactorBefore + MathUtils.mulDiv(scaleFactorBefore, secondSegmentInterest, RAY);
     vm.warp(vm.getBlockTimestamp() + 30 days);
     standardFixture.market.updateState();
     revolvingFixture.market.updateState();
@@ -3147,8 +3171,7 @@ contract WildcatMarketTest is MarketFixture {
     assertEq(_revolving(fixture).drawnAmount(), 0, 'drawn after full repay');
 
     uint256 scaleFactorBefore = fixture.market.scaleFactor();
-    uint256 commitmentInterest = MathUtils.calculateLinearInterestFromBips(300, 15 days);
-    uint256 expectedScaleFactor = scaleFactorBefore + MathUtils.rayMul(scaleFactorBefore, commitmentInterest);
+    uint256 expectedScaleFactor = _indexAfter(scaleFactorBefore, 300, 15 days);
     vm.warp(vm.getBlockTimestamp() + 15 days);
     fixture.market.updateState();
     assertEq(fixture.market.scaleFactor(), expectedScaleFactor, 'post-repay fee-only accrual');

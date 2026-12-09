@@ -8,22 +8,22 @@ pragma solidity 0.8.25;
 //
 //  APR CONFIGURATION
 //  constructor(...)
-//  setAnnualInterestBips(...)
+//  setAnnualInterestUnits(...)
 // ═════
 
 // ┌─ PeriodicAprMarketMock ────────────────────────────────────────────────────
 contract PeriodicAprMarketMock {
-  uint256 public annualInterestBips;
+  uint256 public annualInterestUnits;
 
   // ░░▒▒▓▓██ [ APR CONFIGURATION ] ────────────────────────────────────────────
 
   // ┌─ constructor ─────
-  constructor(uint256 initialAnnualInterestBips) {
-    annualInterestBips = initialAnnualInterestBips;
+  constructor(uint256 initialAnnualInterestUnits) {
+    annualInterestUnits = initialAnnualInterestUnits;
   }
 
-  // ┌─ setAnnualInterestBips ─────
-  function setAnnualInterestBips(uint256 newAnnualInterestBips) external {
-    annualInterestBips = newAnnualInterestBips;
+  // ┌─ setAnnualInterestUnits ─────
+  function setAnnualInterestUnits(uint256 newAnnualInterestUnits) external {
+    annualInterestUnits = newAnnualInterestUnits;
   }
 }

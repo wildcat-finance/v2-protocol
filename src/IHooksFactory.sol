@@ -344,7 +344,7 @@ interface IHooksFactoryEventsAndErrors {
   event MarketDeploymentConfig(
     address indexed market,
     uint256 maxTotalSupply,
-    uint256 annualInterestBips,
+    uint16 annualInterestUnits,
     uint256 delinquencyFeeBips,
     uint256 withdrawalBatchDuration,
     uint256 reserveRatioBips,

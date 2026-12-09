@@ -43,8 +43,8 @@ contract RevolvingInterestDustReviewTest is ProductionMatrixFixture {
     );
     MatrixOptions memory options = _defaultMatrixOptions(hooksKind, MatrixMarketKind.Revolving);
     options.maxTotalSupply = supply;
-    options.annualInterestBips = 1;
-    options.commitmentFeeBips = 0;
+    options.annualInterestUnits = 5;
+    options.commitmentFeeUnits = 0;
     options.delinquencyFeeBips = 0;
     options.reserveRatioBips = 0;
     cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, 1);

@@ -269,7 +269,7 @@ abstract contract FixedTermPolicy is BaseHooks {
   ///      overriding `_applyDefaultAprUpdate` keeps that term check; overriding `_applyAprUpdate`
   ///      must call `_validateFixedAprUpdate` or explicitly replace the fixed-term APR restriction.
   function _applyAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16,
     MarketState calldata intermediateState,
     bytes calldata
@@ -279,17 +279,17 @@ abstract contract FixedTermPolicy is BaseHooks {
     override
     returns (uint16 effectiveApr, uint16 effectiveReserve)
   {
-    _validateFixedAprUpdate(annualInterestBips, intermediateState);
-    return _applyDefaultAprUpdate(annualInterestBips, intermediateState);
+    _validateFixedAprUpdate(annualInterestUnits, intermediateState);
+    return _applyDefaultAprUpdate(annualInterestUnits, intermediateState);
   }
 
   // ┌─ _validateFixedAprUpdate ─────
   /// @dev no registration check here: the existing APR callback accepts unknown callers.
-  function _validateFixedAprUpdate(uint16 annualInterestBips, MarketState calldata intermediateState) internal view {
+  function _validateFixedAprUpdate(uint16 annualInterestUnits, MarketState calldata intermediateState) internal view {
     HookedMarket storage hookedMarket = _hookedMarkets[msg.sender];
 
     if (
-      (hookedMarket.fixedTermEndTime > block.timestamp) && (annualInterestBips < intermediateState.annualInterestBips)
+      (hookedMarket.fixedTermEndTime > block.timestamp) && (annualInterestUnits < intermediateState.annualInterestUnits)
     ) {
       revert NoReducingAprBeforeTermEnd();
     }

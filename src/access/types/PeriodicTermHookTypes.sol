@@ -7,7 +7,7 @@ pragma solidity 0.8.25;
 //    V
 //
 //  CURRENT APR
-//  annualInterestBips()
+//  annualInterestUnits()
 // ═════
 
 /// @dev per-market schedule and access settings, packed into 31 bytes so the hot callbacks need one
@@ -29,14 +29,14 @@ struct HookedMarket {
 
 /// @notice compatibility view of an APR reduction proposal.
 struct PendingAprChange {
-  uint16 annualInterestBips;
+  uint16 annualInterestUnits;
   uint32 proposalTimestamp;
 }
 
 /// @dev one-slot proposal state. response-window bounds are fixed at proposal time. this stays
 ///      separate from `PendingAprChange` to preserve the first template version's external tuple.
 struct PendingAprChangeStorage {
-  uint16 annualInterestBips;
+  uint16 annualInterestUnits;
   uint32 proposalTimestamp;
   uint32 responseWindowStart;
   uint32 responseWindowEnd;
@@ -47,7 +47,7 @@ struct PendingAprChangeStorage {
 interface IMarketApr {
   // ░░▒▒▓▓██ [ CURRENT APR ] ──────────────────────────────────────────────────
 
-  // ┌─ annualInterestBips ─────
-  /// @notice return the market's current base annual interest rate, in bips.
-  function annualInterestBips() external view returns (uint256);
+  // ┌─ annualInterestUnits ─────
+  /// @notice return the market's current base annual interest rate, in units of 20 ppm.
+  function annualInterestUnits() external view returns (uint256);
 }

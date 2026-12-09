@@ -31,17 +31,34 @@ the legacy tuple length. It then decodes the current tuple. Other short
 responses and invalid field encodings revert. The lens uses the remainders for
 debt and withdrawal estimates without exposing them as separate fields.
 
+The common `annualInterestBips` and `originalAnnualInterestBips` fields expose
+whole nominal basis points, rounded down. Full and live v2.5 reads expose the
+exact `annualInterestUnits`. The lens probes the market's `annualInterestUnits()`
+getter to identify the encoding. It multiplies whole-bip rates by five for
+v2.0/v2.1 markets and for v2.5.10 markets with fifteen-word state. The same
+conversion applies to a temporary reserve record, pending proposal, or legacy
+revolver commitment fee. All versions use the index returned by the market.
+Use `getMarketData` for a v2.0/v2.1 full read.
+
+Use the v2.5.11 lens for v2.5.11 markets. A v2.5.10 lens can read the new
+market successfully and display 5,000 rate units (10% nominal) as 5,000 bips
+(50%). Direct readers of `currentState()` or `previousState()` must identify
+the units through the `annualInterestUnits()` getter or the originating factory.
+Both generations return `"2.5"` from `version()` and have the same state tuple.
+
 Full and live reads call `coverageLiquidity()` on the market. V2.0 and V2.1
 markets apply the reserve ratio to scaled shares before converting to underlying
 units. Using V2.5 math on a padded legacy tuple can quote too little to clear
 delinquency. If the getter reverts or returns fewer than 32 bytes, the lens
 read reverts.
 
-Hook callbacks carrying `MarketState` have different selectors because their
-input tuple grows. Markets using carry accounting require matching hook
-implementations. SDK and subgraph debt calculations must also account for the
-remainder: the old `supply + funded claims + fees` formula can understate debt.
-Use the [current debt formula](../protocol/accounting.md#total-debt-and-withdrawal-fractions)
+v2.0/v2.1 and v2.5 hook callbacks carrying `MarketState` have different
+selectors because v2.5 adds the withdrawal remainder. v2.5.11 retains those
+tuple widths. Its mandatory `onCreateMarket` callback takes the new deployment
+inputs. Markets using carry accounting require matching hook implementations.
+SDK and subgraph debt calculations must also account for the remainder: the old
+`supply + funded claims + fees` formula can understate debt. Use the
+[current debt formula](../protocol/accounting.md#total-debt-and-withdrawal-fractions)
 and retain each market's deployment provenance. Existing markets and hooks do
 not acquire this accounting from a lens update.
 
@@ -153,8 +170,10 @@ Known hook families expose their existing access and term settings through
 - `pendingAprChange.isPresent` identifies support for the four-word proposal
   getter. `proposalTimestamp == 0` means there is no proposal.
 - `annualInterestBips`, `proposalTimestamp`, `responseWindowStart`, and
-  `responseWindowEnd` come from `getPendingAprChange`. The bounds are those
-  fixed at proposal creation. An expired proposal can remain readable.
+  `responseWindowEnd` come from `getPendingAprChange`. The compatibility field
+  rounds the nominal rate down to whole bips. Full v2.5 lens reads expose
+  the exact rate in `pendingAnnualInterestUnits`. The bounds are fixed at
+  proposal creation. An expired proposal can remain readable.
 - Older hooks without that getter return an absent proposal bundle. The lens
   does not reconstruct historical bounds from the current schedule.
 - The withdrawal-window and closure values come from the hook's current

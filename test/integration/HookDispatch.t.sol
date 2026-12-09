@@ -9,10 +9,18 @@ pragma solidity 0.8.25;
 //  FIXTURE
 //  _newFixture(...)
 //  _newFixture(...)
+//  _newFixture(...)
 //  _marketArtifact(...)
 //  _flag(...)
 //  _deposit(...)
 //  _fundAndApprove(...)
+//
+//  CALLBACK VIEWS
+//  _marketWithPendingWithdrawal(...)
+//  test_depositCallbackReadsCurrentCapacity()
+//  depositAndReadCapacity(...)
+//  test_repaymentCallbacksReadEffectiveClosure()
+//  test_closeMarketRepaymentCallbackSeesIncomingAssets()
 //
 //  LENDER DISPATCH
 //  test_depositEntrypoints_DispatchExactCalldata(...)
@@ -34,7 +42,7 @@ pragma solidity 0.8.25;
 //  CONFIGURATION AND SANCTIONS DISPATCH
 //  test_setMaxTotalSupply_DispatchesExactCalldata(...)
 //  test_setProtocolFeeBips_DispatchesExactCalldata(...)
-//  test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues(...)
+//  test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues(...)
 //  test_nukeFromOrbit_DispatchesEnabledCallbacksAndIsolatesQueueExtraData(...)
 //
 //  CALLDATA ASSERTIONS
@@ -104,6 +112,18 @@ contract HookDispatchTest is TestKernel {
 
   // ┌─ _newFixture ─────
   function _newFixture(HooksConfig enabledFlags, bool revolving) internal returns (Fixture memory fixture) {
+    return _newFixture(enabledFlags, revolving, 0);
+  }
+
+  // ┌─ _newFixture ─────
+  function _newFixture(
+    HooksConfig enabledFlags,
+    bool revolving,
+    uint32 repaymentDate
+  )
+    internal
+    returns (Fixture memory fixture)
+  {
     HookDispatchArchControllerMock archController =
       HookDispatchArchControllerMock(_deployCode('test/mocks/HookDispatchMocks.sol:HookDispatchArchControllerMock'));
     HookDispatchBorrowerRegistryMock registry = HookDispatchBorrowerRegistryMock(
@@ -134,7 +154,7 @@ contract HookDispatchTest is TestKernel {
       wrapperFactory: address(0x4626),
       maxTotalSupply: 1_000_000e18,
       protocolFeeBips: 0,
-      annualInterestBips: 0,
+      annualInterestUnits: 0,
       delinquencyFeeBips: 0,
       withdrawalBatchDuration: WithdrawalBatchDuration,
       reserveRatioBips: 0,
@@ -144,7 +164,7 @@ contract HookDispatchTest is TestKernel {
       hooks: enabledFlags.setHooksAddress(address(fixture.hooks)),
       borrowerPrincipal: Borrower,
       borrowerIdentityRegistry: address(registry),
-      repaymentDate: 0,
+      repaymentDate: repaymentDate,
       repaymentPeriod: 0
     });
     fixture.factory.setMarketParameters(parameters);
@@ -175,6 +195,78 @@ contract HookDispatchTest is TestKernel {
     fixture.asset.mint(account, amount);
     vm.prank(account);
     fixture.asset.approve(address(fixture.market), amount);
+  }
+
+  // ░░▒▒▓▓██ [ CALLBACK VIEWS ] ───────────────────────────────────────────────
+
+  // ┌─ _marketWithPendingWithdrawal ─────
+  function _marketWithPendingWithdrawal(bool revolving, uint32 repaymentDate)
+    internal
+    returns (Fixture memory fixture)
+  {
+    fixture = _newFixture(_flag(Bit_Enabled_Deposit).setFlag(Bit_Enabled_Repay), revolving, repaymentDate);
+    _deposit(fixture, Lender, 8);
+    vm.startPrank(Borrower);
+    fixture.market.borrow(8);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(12_500, 0);
+    vm.stopPrank();
+    vm.warp(vm.getBlockTimestamp() + 365 days);
+    vm.prank(Lender);
+    fixture.market.queueFullWithdrawal();
+  }
+
+  // ┌─ test_depositCallbackReadsCurrentCapacity ─────
+  function test_depositCallbackReadsCurrentCapacity() external {
+    for (uint256 model; model < 2; ++model) {
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, 0);
+      fixture.asset.mint(address(fixture.market), 3);
+      uint256 capacity = fixture.market.maximumDeposit();
+      _fundAndApprove(fixture, address(this), 10);
+      uint256 afterDeposit = this.depositAndReadCapacity(fixture.market, 10);
+      assertEq(fixture.hooks.capacityOnDeposit(), capacity, 'capacity during deposit');
+      assertEq(afterDeposit, fixture.market.maximumDeposit(), 'capacity after deposit');
+      assertTrue(afterDeposit < capacity, 'deposit consumed capacity');
+    }
+  }
+
+  // ┌─ depositAndReadCapacity ─────
+  /// @dev keep both calls in one transaction under Foundry isolation.
+  function depositAndReadCapacity(WildcatMarket market, uint256 amount) external returns (uint256) {
+    market.deposit(amount);
+    return market.maximumDeposit();
+  }
+
+  // ┌─ test_repaymentCallbacksReadEffectiveClosure ─────
+  function test_repaymentCallbacksReadEffectiveClosure() external {
+    for (uint256 model; model < 2; ++model) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 365 days);
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, date);
+      uint256 shortfall = fixture.market.totalDebts() - fixture.market.totalAssets();
+      _fundAndApprove(fixture, Borrower, shortfall);
+      vm.prank(Borrower);
+      fixture.market.repay(3);
+      assertFalse(fixture.hooks.closedOnRepay(), 'partial repayment');
+      assertTrue(fixture.market.previousState().withdrawalRemainder > 0, 'payment carried a fraction');
+      vm.prank(Borrower);
+      fixture.market.repayAndProcessUnpaidWithdrawalBatches(shortfall - 3, 1);
+      assertTrue(fixture.hooks.closedOnRepay(), 'fully funded during repayment');
+      assertTrue(fixture.market.previousState().isClosed, 'closure committed');
+    }
+  }
+
+  // ┌─ test_closeMarketRepaymentCallbackSeesIncomingAssets ─────
+  function test_closeMarketRepaymentCallbackSeesIncomingAssets() external {
+    for (uint256 model; model < 2; ++model) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 365 days);
+      Fixture memory fixture = _marketWithPendingWithdrawal(model != 0, date);
+      fixture.asset.mint(address(fixture.market), 3);
+      _fundAndApprove(fixture, Borrower, fixture.market.totalDebts() - fixture.market.totalAssets());
+      assertFalse(fixture.market.isClosed(), 'shortfall before final repayment');
+      vm.prank(Borrower);
+      fixture.market.closeMarket();
+      assertTrue(fixture.hooks.closedOnRepay(), 'final repayment covered the shortfall');
+      assertTrue(fixture.market.previousState().isClosed, 'closure committed');
+    }
   }
 
   // ░░▒▒▓▓██ [ LENDER DISPATCH ] ──────────────────────────────────────────────
@@ -556,7 +648,7 @@ contract HookDispatchTest is TestKernel {
     _callMarket(
       fixture.market,
       Borrower,
-      abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 2500, 0)
+      abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 12_500, 0)
     );
     vm.warp(vm.getBlockTimestamp() + 365 days);
     _callMarket(
@@ -566,16 +658,19 @@ contract HookDispatchTest is TestKernel {
 
     // derive the post-payment callback state independently, including its final word.
     MarketState memory expected = fixture.market.previousState();
-    assertEq(expected.scaleFactor, (5 * RAY) / 4);
+    uint128 carry = uint128(uint256(expected.scaleFactor) * 3 % RAY);
+    assertTrue(carry > 0);
     expected.scaledTotalSupply = 1;
     expected.scaledPendingWithdrawals = 0;
     expected.normalizedUnclaimedWithdrawals = 3;
-    expected.withdrawalRemainder = uint128((3 * RAY) / 4);
+    expected.withdrawalRemainder = carry;
+    expected.isDelinquent = expected.liquidityRequired() > 3;
     _callMarket(fixture.market, Borrower, _append(abi.encodeWithSelector(WildcatMarket.repay.selector, 3), extraData));
     _assertCall(fixture.hooks, 0, abi.encodeWithSelector(IHooks.onRepay.selector, 3, expected, extraData));
-    assertEq(fixture.market.previousState().withdrawalRemainder, (3 * RAY) / 4);
+    assertEq(fixture.market.previousState().withdrawalRemainder, carry);
 
     expected = fixture.market.currentState();
+    expected.isDelinquent = expected.liquidityRequired() > fixture.market.totalAssets() + 1;
     _callMarket(
       fixture.market,
       Borrower,
@@ -646,26 +741,27 @@ contract HookDispatchTest is TestKernel {
     assertEq(disabled.hooks.callCount(), 0);
   }
 
-  // ┌─ test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues ─────
-  function test_setAnnualInterestAndReserveRatioBips_UsesHookReturnValues(bytes memory extraData) external {
+  // ┌─ test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues ─────
+  function test_setAnnualInterestUnitsAndReserveRatioBips_UsesHookReturnValues(bytes memory extraData) external {
     Fixture memory fixture = _newFixture(_flag(Bit_Enabled_SetAnnualInterestAndReserveRatioBips));
-    fixture.hooks.setAnnualInterestAndReserveRatioBips(800, 300);
+    fixture.hooks.setAnnualInterestUnitsAndReserveRatioBips(4_000, 300);
     MarketState memory expectedState = fixture.market.currentState();
     _callMarket(
       fixture.market,
       Borrower,
       _append(
-        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 700, 200), extraData
+        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 3_500, 200),
+        extraData
       )
     );
     _assertCall(
       fixture.hooks,
       0,
       abi.encodeWithSelector(
-        IHooks.onSetAnnualInterestAndReserveRatioBips.selector, uint16(700), uint16(200), expectedState, extraData
+        IHooks.onSetAnnualInterestAndReserveRatioBips.selector, uint16(3_500), uint16(200), expectedState, extraData
       )
     );
-    assertEq(fixture.market.annualInterestBips(), 800);
+    assertEq(fixture.market.annualInterestUnits(), 4_000);
     assertEq(fixture.market.reserveRatioBips(), 300);
 
     Fixture memory disabled = _newFixture(EmptyHooksConfig);
@@ -673,11 +769,12 @@ contract HookDispatchTest is TestKernel {
       disabled.market,
       Borrower,
       _append(
-        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips.selector, 700, 200), extraData
+        abi.encodeWithSelector(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips.selector, 3_500, 200),
+        extraData
       )
     );
     assertEq(disabled.hooks.callCount(), 0);
-    assertEq(disabled.market.annualInterestBips(), 700);
+    assertEq(disabled.market.annualInterestUnits(), 3_500);
     assertEq(disabled.market.reserveRatioBips(), 200);
   }
 

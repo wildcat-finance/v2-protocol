@@ -15,7 +15,7 @@ pragma solidity 0.8.25;
 //  CONFIGURATION ENCODING
 //  emitMaxTotalSupplyUpdated(...)
 //  emitProtocolFeeBipsUpdated(...)
-//  emitAnnualInterestAndReserveRatioBipsUpdated(...)
+//  emitAnnualInterestUnitsAndReserveRatioBipsUpdated(...)
 //
 //  OPERATION ENCODING
 //  emitBorrow(...)
@@ -34,7 +34,7 @@ pragma solidity 0.8.25;
 //  CONFIGURATION ENCODING CHECKS
 //  test_emitMaxTotalSupplyUpdated_matchesSolidityEncoding()
 //  test_emitProtocolFeeBipsUpdated_matchesSolidityEncoding()
-//  test_emitAnnualInterestAndReserveRatioBipsUpdated_matchesSolidityEncoding()
+//  test_emitAnnualInterestUnitsAndReserveRatioBipsUpdated_matchesSolidityEncoding()
 //
 //  OPERATION ENCODING CHECKS
 //  test_emitBorrow_matchesSolidityEncoding()
@@ -105,18 +105,18 @@ contract MarketEventsHarness {
     emit_ProtocolFeeBipsUpdated(caller, previousValue, newValue);
   }
 
-  // ┌─ emitAnnualInterestAndReserveRatioBipsUpdated ─────
-  function emitAnnualInterestAndReserveRatioBipsUpdated(
+  // ┌─ emitAnnualInterestUnitsAndReserveRatioBipsUpdated ─────
+  function emitAnnualInterestUnitsAndReserveRatioBipsUpdated(
     address caller,
-    uint256 previousAnnualInterestBips,
-    uint256 newAnnualInterestBips,
+    uint256 previousAnnualInterestUnits,
+    uint256 newAnnualInterestUnits,
     uint256 previousReserveRatioBips,
     uint256 newReserveRatioBips
   )
     external
   {
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      caller, previousAnnualInterestBips, newAnnualInterestBips, previousReserveRatioBips, newReserveRatioBips
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      caller, previousAnnualInterestUnits, newAnnualInterestUnits, previousReserveRatioBips, newReserveRatioBips
     );
   }
 
@@ -217,12 +217,12 @@ contract MarketEventsTest is TestKernel, IMarketEventsAndErrors {
     harness.emitProtocolFeeBipsUpdated(caller, 50, 75);
   }
 
-  // ┌─ test_emitAnnualInterestAndReserveRatioBipsUpdated_matchesSolidityEncoding ─────
-  function test_emitAnnualInterestAndReserveRatioBipsUpdated_matchesSolidityEncoding() external {
+  // ┌─ test_emitAnnualInterestUnitsAndReserveRatioBipsUpdated_matchesSolidityEncoding ─────
+  function test_emitAnnualInterestUnitsAndReserveRatioBipsUpdated_matchesSolidityEncoding() external {
     address caller = address(0xCA11E2);
     vm.expectEmit(address(harness));
-    emit AnnualInterestAndReserveRatioBipsUpdated(caller, 500, 600, 1_000, 2_000);
-    harness.emitAnnualInterestAndReserveRatioBipsUpdated(caller, 500, 600, 1_000, 2_000);
+    emit AnnualInterestUnitsAndReserveRatioBipsUpdated(caller, 2_500, 3_000, 1_000, 2_000);
+    harness.emitAnnualInterestUnitsAndReserveRatioBipsUpdated(caller, 2_500, 3_000, 1_000, 2_000);
   }
 
   // ░░▒▒▓▓██ [ OPERATION ENCODING CHECKS ] ────────────────────────────────────
