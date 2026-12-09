@@ -18,6 +18,7 @@ pragma solidity 0.8.25;
 //  PARAMETER FREEZE
 //  test_ParameterFreezeStartsAtRepaymentAcrossProductionMatrix()
 //  test_ParametersRemainMutableWithoutRepaymentAcrossProductionMatrix()
+//  test_ManualClosureFreezesHookParameters()
 //  _parameterFreezeMatrix(...)
 //  _checkParameterChanges(...)
 //  _hookParametersHash(...)
@@ -30,6 +31,8 @@ pragma solidity 0.8.25;
 //  _lateCure(...)
 //  testFuzz_InclusiveDeadline(...)
 //  test_LateDonationCannotRewriteDeadlineOrEmitRepayment()
+//  test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer()
+//  test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate()
 //
 //  PENALTY AND OBSERVED CURE
 //  test_NoDatePenaltyCutoffAllowsLaterSameBlockCure()
@@ -38,6 +41,7 @@ pragma solidity 0.8.25;
 //
 //  WITHDRAWALS AND CLOSURE
 //  test_RepaymentOpensPeriodicQueueButKeepsBatchExpiry()
+//  test_AutomaticClosureAttributesRateUpdateToCaller()
 //  test_AutomaticClosureLeavesFullyBackedFifoForBoundedProcessing()
 //  test_PeriodicViewsObserveAutomaticClosureAndRetireProposal()
 //  test_AutomaticClosureWithdrawalViewMatchesExecutionBeforeOriginalExpiry()
@@ -49,7 +53,6 @@ import { MathUtils, RAY } from 'src/libraries/MathUtils.sol';
 import { LibStoredInitCode } from 'src/libraries/LibStoredInitCode.sol';
 import { LibSplitInitCode } from 'src/libraries/LibSplitInitCode.sol';
 import { Vm } from 'forge-std/Vm.sol';
-import { WildcatMarketBase } from 'src/market/WildcatMarketBase.sol';
 import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
 import { IWildcatMarketRevolving } from 'src/interfaces/IWildcatMarketRevolving.sol';
 import { BaseHooks } from 'src/access/BaseHooks.sol';
@@ -149,6 +152,36 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     _parameterFreezeMatrix(false);
   }
 
+  // ┌─ test_ManualClosureFreezesHookParameters ─────
+  function test_ManualClosureFreezesHookParameters() public {
+    uint32 closedAt = uint32(vm.getBlockTimestamp());
+    for (uint256 i; i < 2; ++i) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.FixedTerm, MatrixMarketKind.Standard);
+      options.repaymentDate = i == 0 ? 0 : closedAt + 90 days;
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(i + 1));
+      FixedTermHooks hooks = FixedTermHooks(address(cell.hooks));
+      address market = address(cell.market);
+      _close(cell);
+      assertEq(hooks.getHookedMarket(market).fixedTermEndTime, closedAt, 'early closure sets maturity');
+
+      vm.startPrank(MatrixBorrower);
+      vm.expectRevert(BaseHooks.HookChangeOnClosedMarket.selector);
+      hooks.setMinimumDeposit(market, 1);
+      vm.expectRevert(BaseHooks.HookChangeOnClosedMarket.selector);
+      hooks.setFixedTermEndTime(market, closedAt - 1);
+      if (options.repaymentDate != 0) {
+        vm.warp(options.repaymentDate);
+        vm.expectRevert(BaseHooks.MarketInRepayment.selector);
+        hooks.setMinimumDeposit(market, 1);
+        vm.expectRevert(BaseHooks.MarketInRepayment.selector);
+        hooks.setFixedTermEndTime(market, closedAt - 1);
+      }
+      vm.stopPrank();
+      assertEq(hooks.getHookedMarket(market).minimumDeposit, 0, 'minimum deposit at closure');
+      assertEq(hooks.getHookedMarket(market).fixedTermEndTime, closedAt, 'maturity at closure');
+    }
+  }
+
   // ┌─ _parameterFreezeMatrix ─────
   function _parameterFreezeMatrix(bool enabled) private {
     for (uint256 model; model < 2; model++) {
@@ -189,19 +222,19 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     vm.startPrank(MatrixBorrower);
     for (uint256 direction; direction < 2; direction++) {
       uint256 capacity = direction == 0 ? cell.options.maxTotalSupply * 2 : cell.options.maxTotalSupply / 2;
-      if (frozen) vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+      if (frozen) vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
       cell.market.setMaxTotalSupply(capacity);
       assertEq(cell.market.maxTotalSupply(), frozen ? previousCapacity : capacity, 'capacity');
     }
-    if (frozen) vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+    if (frozen) vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
     BaseHooks(address(cell.hooks)).setMinimumDeposit(market, uint128(vm.getBlockTimestamp()));
     if (cell.options.hooksKind == MatrixHooksKind.FixedTerm) {
       FixedTermHooks hooks = FixedTermHooks(address(cell.hooks));
       uint32 earlierMaturity = hooks.getHookedMarket(market).fixedTermEndTime - 1;
-      if (frozen) vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+      if (frozen) vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
       hooks.setFixedTermEndTime(market, earlierMaturity);
     } else if (cell.options.hooksKind == MatrixHooksKind.PeriodicTerm) {
-      if (frozen) vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+      if (frozen) vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
       PeriodicTermHooks(address(cell.hooks)).proposeAnnualInterestBips(market, 900);
     }
     vm.stopPrank();
@@ -367,6 +400,60 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     assertEq(IWildcatMarketRevolving(address(cell.market)).drawnAmount(), 0, 'closure clears drawn principal');
   }
 
+  // ┌─ test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer ─────
+  function test_ProjectedClosureRejectsPositiveRepaymentsBeforeTransfer() public {
+    uint256 amount = 1e18;
+    stack.asset.mint(MatrixCaller, amount);
+    for (uint256 i; i < 2; ++i) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _cell(MatrixMarketKind(i), date, 0);
+      _fundAndDraw(cell);
+      vm.warp(date);
+      uint256 debts = cell.market.totalDebts();
+      stack.asset.mint(address(cell.market), debts - cell.market.totalAssets());
+      assertTrue(cell.market.isClosed(), 'funding projects closure');
+      assertFalse(cell.market.previousState().isClosed, 'closure still unwritten');
+
+      // the payer has funds but no allowance. the market must reject before it calls the token.
+      vm.expectCall(
+        address(stack.asset),
+        abi.encodeWithSelector(stack.asset.transferFrom.selector, MatrixCaller, address(cell.market), amount),
+        0
+      );
+      vm.startPrank(MatrixCaller);
+      vm.expectRevert(IMarketEventsAndErrors.RepayToClosedMarket.selector);
+      cell.market.repay(amount);
+      vm.expectRevert(IMarketEventsAndErrors.RepayToClosedMarket.selector);
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(amount, 1);
+      vm.expectRevert(IMarketEventsAndErrors.NullRepayAmount.selector);
+      cell.market.repay(0);
+      vm.stopPrank();
+      assertEq(stack.asset.balanceOf(MatrixCaller), amount, 'payer keeps funds');
+      assertEq(cell.market.totalAssets(), debts, 'market retains original funding');
+
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(0, 1);
+      assertTrue(cell.market.previousState().isClosed, 'zero repayment commits closure');
+    }
+  }
+
+  // ┌─ test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate ─────
+  function test_BatchRepaymentCanOverfundAnOpenMarketAtTheRepaymentDate() public {
+    for (uint256 i; i < 2; ++i) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _cell(MatrixMarketKind(i), date, 0);
+      _fundAndDraw(cell);
+      vm.warp(date);
+      uint256 debts = cell.market.totalDebts();
+      uint256 shortfall = debts - cell.market.totalAssets();
+      assertFalse(cell.market.isClosed(), 'shortfall keeps market open');
+
+      vm.prank(MatrixBorrower);
+      cell.market.repayAndProcessUnpaidWithdrawalBatches(shortfall + 1, 1);
+      assertTrue(cell.market.previousState().isClosed, 'repayment commits closure');
+      assertEq(cell.market.totalAssets(), debts + 1, 'one unit of surplus');
+    }
+  }
+
   // ░░▒▒▓▓██ [ PENALTY AND OBSERVED CURE ] ────────────────────────────────────
 
   // ┌─ test_NoDatePenaltyCutoffAllowsLaterSameBlockCure ─────
@@ -454,10 +541,10 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     assertEq(cell.market.maximumDeposit(), 0, 'dated capacity');
     assertEq(cell.market.borrowableAssets(), 0, 'dated borrowing');
     vm.prank(MatrixBorrower);
-    vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+    vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
     cell.market.borrow(0);
     vm.prank(MatrixAlice);
-    vm.expectRevert(WildcatMarketBase.MarketInRepayment.selector);
+    vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
     cell.market.depositUpTo(1);
     vm.prank(MatrixAlice);
     uint32 expiry = cell.market.queueFullWithdrawal();
@@ -467,6 +554,36 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     vm.warp(uint256(expiry) + 1);
     assertEq(cell.market.executeWithdrawal(MatrixAlice, expiry), 200e18, 'allocated claim collectible');
     assertFalse(cell.market.isClosed(), 'unpaid debt remains open');
+  }
+
+  // ┌─ test_AutomaticClosureAttributesRateUpdateToCaller ─────
+  function test_AutomaticClosureAttributesRateUpdateToCaller() public {
+    for (uint256 model; model < 2; ++model) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
+      options.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(1 + model));
+      _authorize(stack, cell, MatrixAlice);
+
+      // the deposit checkpoints enough surplus to cover interest through the repayment date.
+      stack.asset.mint(address(cell.market), 1e18);
+      _deposit(stack, cell, MatrixAlice, 1_000e18);
+
+      vm.warp(uint256(options.repaymentDate) + 1 hours);
+      assertFalse(cell.market.previousState().isClosed, 'stored market open');
+      vm.expectEmit(address(cell.market));
+      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(
+        MatrixCaller,
+        options.annualInterestBips,
+        0,
+        options.reserveRatioBips,
+        10_000
+      );
+      vm.expectEmit(address(cell.market));
+      emit IMarketEventsAndErrors.MarketClosed(MatrixBorrower, options.repaymentDate);
+      vm.prank(MatrixCaller);
+      cell.market.updateState();
+      assertTrue(cell.market.previousState().isClosed, 'closure committed');
+    }
   }
 
   // ┌─ test_AutomaticClosureLeavesFullyBackedFifoForBoundedProcessing ─────

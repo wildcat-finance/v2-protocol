@@ -29,8 +29,13 @@ to four. Getter selectors do not change.
 `MarketAccountingReader` pads only the exact legacy response lengths with a
 zero remainder, then decodes the current tuple. Truncated or malformed values
 still fail ABI decoding. The lens's public results do not expose these
-remainders as separate fields; coverage, debt, and withdrawal estimates use
-them internally.
+remainders as separate fields; debt and withdrawal estimates use them
+internally.
+
+Both full and live reads obtain `coverageLiquidity` from the target market's
+native getter. This preserves each generation's reserve accounting and
+rounding; padding a legacy tuple does not make its formulas interchangeable
+with current accounting. Failed or malformed coverage reads revert.
 
 Hook callbacks carrying `MarketState` have different selectors because their
 input tuple grows. Markets using carry accounting require matching hook
@@ -120,7 +125,8 @@ cutoffs, observed funding and automatic closure.
 
 - `maximumDeposit`, `borrowableAssets`, and `totalDebts` come directly from the
   market's current getters. This includes the repayment-date gates and all
-  lender and protocol-fee liabilities.
+  lender and protocol-fee liabilities. A v2.5 market reports zero deposit
+  capacity when the remaining room under its supply cap can't mint one scaled share.
 - `recoverableUnderlying` is assets above `totalDebts` when accrued state is
   closed, and zero otherwise. It matches the accounting amount available to
   the borrower's underlying-asset `rescueTokens` call; paid but uncollected
@@ -192,6 +198,11 @@ asset's transfer succeeds. See [withdrawals](../protocol/withdrawals.md).
 
 ### Withdrawal compatibility
 
+If a v2.0 or v2.1 market reopens a batch, rounding can put a lender's share
+below `normalizedAmountWithdrawn`. The lens preserves that recorded amount
+and floors each remaining quote at zero. If only the funded share falls short,
+`normalizedAmountOwed` still includes the lender's unpaid claim.
+
 The active market ABI declares cumulative scaled withdrawal counters as
 `uint128`; v2.0/v2.1 and earlier v2.5 builds declare `uint104`. Queue admission
 caps successful scaled values at `uint104.max`, so they remain representable in
@@ -215,6 +226,9 @@ when adopting the source, and preserve historical market provenance.
 - [`MarketAccountingReader.t.sol`](../../test/lens/MarketAccountingReader.t.sol):
   legacy and extended state/batch tuples, retained fractions, malformed values,
   and dependency reverts
+- [`LegacyMarketCoverage.t.sol`](../../test/lens/LegacyMarketCoverage.t.sol):
+  original v2.0/v2.1 contracts, native coverage parity through both lens paths,
+  repayment, withdrawals, closure, and strict coverage-read failures
 - [`MarketLensDeployment.t.sol`](../../test/lens/MarketLensDeployment.t.sol):
   a small harness that deploys all four lens contracts and checks forwarding
   against both real market families with `--code-size-limit 24576`

@@ -15,6 +15,10 @@ pragma solidity 0.8.25;
 //  test_multipleBatchRemaindersCloseAndPayExactly_AcrossMarketKinds()
 //  test_automaticClosureProtectsCarryFromRescue_AcrossMarketKinds()
 //  test_finalFractionReleasedOnlyWhenBatchCannotGrow_AcrossMarketKinds()
+//  test_fundedRemainderReleaseClosesAtExpiry_AcrossMarketKinds()
+//  test_lateFundingAfterRemainderReleaseClosesAtObservation_AcrossMarketKinds()
+//  _paidBatchAtExpiry(...)
+//  test_fundedRemainderReleaseBeforeRepaymentWaitsForDate_AcrossMarketKinds()
 //  test_closeReturnsOnlyTrueSurplusThroughRescue_AcrossMarketKinds()
 //  prepareTwoBatches(...)
 //  _frozen(...)
@@ -25,6 +29,7 @@ pragma solidity 0.8.25;
 // ═════
 
 import { RAY } from 'src/libraries/MathUtils.sol';
+import { MarketState } from 'src/libraries/MarketState.sol';
 import { MarketFixture } from '../shared/MarketFixture.sol';
 import { WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
 import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
@@ -158,10 +163,114 @@ contract WithdrawalRoundingCarryTest is MarketFixture {
       assertEq(f.market.getWithdrawalBatch(expiry).paymentRemainder, (3 * RAY) / 4);
       vm.warp(uint256(expiry) + 1);
       f.market.updateState();
+      assertFalse(f.market.isClosed(), 'undated market stays open');
       assertEq(f.market.currentState().withdrawalRemainder, 0);
       assertEq(f.market.getWithdrawalBatch(expiry).paymentRemainder, 0);
       assertEq(f.market.executeWithdrawal(Holder, expiry), 3);
       assertEq(f.market.totalDebts(), 0);
+    }
+  }
+
+  // ┌─ test_fundedRemainderReleaseClosesAtExpiry_AcrossMarketKinds ─────
+  function test_fundedRemainderReleaseClosesAtExpiry_AcrossMarketKinds() external {
+    for (uint256 i; i < 4; ++i) {
+      bool atDeadline = i % 2 == 0;
+      (Fixture memory f, MarketState memory atExpiry) = _paidBatchAtExpiry(i >= 2, atDeadline, 0);
+      uint32 expiry = atExpiry.pendingWithdrawalExpiry;
+      vm.warp(uint256(expiry) + 1 days);
+      MarketState memory preview = f.market.currentState();
+      assertTrue(preview.isClosed, 'funded at expiry');
+      assertEq(preview.withdrawalRemainder, 0, 'fraction released');
+      assertEq(preview.scaleFactor, atExpiry.scaleFactor, 'interest stops at expiry');
+      assertEq(preview.accruedProtocolFees, atExpiry.accruedProtocolFees, 'fees stop at expiry');
+
+      _fundAndApprove(f, address(this), 1);
+      vm.expectRevert(IMarketEventsAndErrors.RepayToClosedMarket.selector);
+      f.market.repay(1);
+
+      vm.expectEmit(address(f.market));
+      emit IMarketEventsAndErrors.MarketClosed(Borrower, expiry);
+      f.market.updateState();
+      assertEq(keccak256(abi.encode(f.market.previousState())), keccak256(abi.encode(preview)), 'view matches write');
+      assertEq(f.market.defaultedAt(), atDeadline ? expiry : 0, 'deadline judged before expiry');
+    }
+  }
+
+  // ┌─ test_lateFundingAfterRemainderReleaseClosesAtObservation_AcrossMarketKinds ─────
+  function test_lateFundingAfterRemainderReleaseClosesAtObservation_AcrossMarketKinds() external {
+    for (uint256 i; i < 2; ++i) {
+      (Fixture memory f, MarketState memory atExpiry) = _paidBatchAtExpiry(i != 0, true, 1);
+      uint256 observedAt = uint256(atExpiry.pendingWithdrawalExpiry) + 1 days;
+      vm.warp(observedAt);
+      assertFalse(f.market.isClosed(), 'expiry checkpoint is short');
+      f.asset.mint(address(f.market), f.market.totalDebts() - f.market.totalAssets());
+      MarketState memory preview = f.market.currentState();
+      assertTrue(preview.isClosed, 'funded at observation');
+      assertTrue(preview.scaleFactor > atExpiry.scaleFactor, 'interest accrued after expiry');
+      assertTrue(preview.accruedProtocolFees > atExpiry.accruedProtocolFees, 'fees accrued after expiry');
+
+      vm.expectEmit(address(f.market));
+      emit IMarketEventsAndErrors.MarketClosed(Borrower, observedAt);
+      f.market.updateState();
+      assertEq(keccak256(abi.encode(f.market.previousState())), keccak256(abi.encode(preview)), 'view matches write');
+    }
+  }
+
+  // ┌─ _paidBatchAtExpiry ─────
+  function _paidBatchAtExpiry(
+    bool revolving,
+    bool atDeadline,
+    uint256 shortfallAfterRelease
+  )
+    private
+    returns (Fixture memory f, MarketState memory atExpiry)
+  {
+    Options memory options = _defaultOptions(HooksKind.OpenTerm);
+    options.revolving = revolving;
+    options.withdrawalBatchDuration = 2;
+    uint32 expiry = uint32(vm.getBlockTimestamp() + options.withdrawalBatchDuration);
+    options.repaymentDate = atDeadline ? expiry : expiry - 1;
+    options.repaymentPeriod = atDeadline ? 0 : 1 days;
+    f = _newMarket(options);
+
+    // paying one share leaves half a unit of carry. the remaining shares still accrue interest.
+    _deposit(f, Holder, 1_000_001);
+    _setFactor(f, uint112(3 * RAY / 2));
+    vm.prank(Holder);
+    assertEq(f.market.queueWithdrawalScaled(1), expiry, 'batch expiry');
+
+    // write at the coincident deadline or let the update replay expiry from an earlier checkpoint.
+    if (atDeadline) vm.warp(expiry);
+    uint256 backing = f.market.totalDebts() - 1 - shortfallAfterRelease;
+    f.asset.mint(address(f.market), backing - f.market.totalAssets());
+    f.market.updateState();
+
+    vm.warp(expiry);
+    atExpiry = f.market.currentState();
+    assertEq(atExpiry.pendingWithdrawalExpiry, expiry, 'batch accepts requests through expiry');
+    assertEq(atExpiry.withdrawalRemainder, RAY / 2, 'paid batch retains half a unit');
+    uint256 debtAfterRelease =
+      f.market.totalSupply() + atExpiry.normalizedUnclaimedWithdrawals + atExpiry.accruedProtocolFees;
+    assertEq(f.market.totalDebts(), debtAfterRelease + 1, 'carry adds one unit before expiry');
+    assertEq(backing + shortfallAfterRelease, debtAfterRelease, 'checkpoint covers the expected expiry debt');
+  }
+
+  // ┌─ test_fundedRemainderReleaseBeforeRepaymentWaitsForDate_AcrossMarketKinds ─────
+  function test_fundedRemainderReleaseBeforeRepaymentWaitsForDate_AcrossMarketKinds() external {
+    for (uint256 i; i < 2; ++i) {
+      uint32 date = uint32(vm.getBlockTimestamp() + 20);
+      Fixture memory f = _frozen(3, date, i != 0, HooksKind.OpenTerm);
+      vm.prank(Holder);
+      uint32 expiry = f.market.queueFullWithdrawal();
+      vm.prank(Borrower);
+      f.market.repay(3);
+      assertTrue(expiry < date, 'expiry precedes repayment');
+
+      vm.warp(uint256(date) + 1);
+      vm.expectEmit(address(f.market));
+      emit IMarketEventsAndErrors.MarketClosed(Borrower, date);
+      f.market.updateState();
+      assertTrue(f.market.previousState().isClosed, 'funded at repayment date');
     }
   }
 

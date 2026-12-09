@@ -64,7 +64,7 @@ abstract contract FixedTermPolicy is BaseHooks {
   /// @dev market-creation hook data omitted the fixed-term timestamp.
   error FixedTermNotProvided();
 
-  /// @dev maturity is earlier than now or more than 365 days away.
+  /// @dev maturity is in the past or more than `MaximumLoanTerm` seconds after creation.
   error InvalidFixedTerm();
 
   /// @dev a term update tried to move maturity later.
@@ -85,8 +85,8 @@ abstract contract FixedTermPolicy is BaseHooks {
 
   // ░░▒▒▓▓██ [ STATE ] ────────────────────────────────────────────────────────
 
-  /// @notice longest fixed term accepted when a market is attached.
-  uint32 public constant MaximumLoanTerm = 365 days;
+  /// @notice longest fixed term in seconds, measured from market creation.
+  uint32 public constant MaximumLoanTerm = 730 days;
 
   mapping(address => HookedMarket) internal _hookedMarkets;
   // keep immutable dispatch separate; adding it to HookedMarket would change the public tuple.
@@ -110,7 +110,7 @@ abstract contract FixedTermPolicy is BaseHooks {
   /// @dev bind the market after BaseHooks checks `administrator_` against the current
   ///      administrator. `hooksData` is `(uint32 fixedTermEndTime, uint128 minimumDeposit?,
   ///      bool transfersDisabled?, bool allowClosureBeforeTerm?, bool allowTermReduction?)`.
-  ///      maturity is required, can't be in the past, and can't be more than 365 days away.
+  ///      maturity is required. it can equal the creation timestamp or fall up to `MaximumLoanTerm` seconds later.
   ///      gated withdrawals need gated deposits and gated or disabled transfers. otherwise a
   ///      lender can enter without credentials and get stuck on exit.
   function _initializeMarket(
@@ -187,11 +187,11 @@ abstract contract FixedTermPolicy is BaseHooks {
   /// @notice move a hooked market's maturity earlier when term reduction was enabled at creation.
   ///
   /// @dev the new time may be now or in the past. maturity can never be extended.
-  ///      term changes are frozen from an enabled repayment date.
+  ///      term changes are frozen at closure or from an enabled repayment date.
   function setFixedTermEndTime(address market, uint32 newFixedTermEndTime) external onlyAdministrator {
     HookedMarket storage hookedMarket = _hookedMarkets[market];
     if (!hookedMarket.isHooked) revert NotHookedMarket();
-    if (_isMarketInRepayment(market)) revert MarketInRepayment();
+    _requireMarketConfigurable(market);
     if (!hookedMarket.allowTermReduction && newFixedTermEndTime <= hookedMarket.fixedTermEndTime) {
       revert TermReductionDisabled();
     }

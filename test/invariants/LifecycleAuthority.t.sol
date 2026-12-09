@@ -8,6 +8,7 @@ pragma solidity 0.8.25;
 //
 //  AUTHORITY HANDOFF
 //  test_termsAndDefaultSurviveBorrowerPrincipalAndHookAdminTransfers()
+//  test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes()
 //
 //  COLLECTION CONFIGURATION
 //  test_queueVetoEndsAtRepaymentAndCollectionCannotBeVetoed()
@@ -18,7 +19,7 @@ pragma solidity 0.8.25;
 import { ProductionMatrixFixture } from '../shared/ProductionMatrixFixture.sol';
 import { MarketFixture } from '../shared/MarketFixture.sol';
 import { MarketParameters } from 'src/interfaces/WildcatStructsAndEnums.sol';
-import { WildcatMarketBase } from 'src/market/WildcatMarketBase.sol';
+import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
 import {
   HooksConfig,
   Bit_Enabled_Deposit,
@@ -75,6 +76,29 @@ contract LifecycleAuthorityTest is ProductionMatrixFixture {
       _repay(cell, due);
       assertTrue(cell.market.isClosed(), 'new borrower finishes repayment');
       assertEq(cell.market.defaultedAt(), options.repaymentDate, 'marker survives closure');
+    }
+  }
+
+  // ┌─ test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes ─────
+  function test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes() external {
+    vm.warp(1_800_000_000);
+    ProductionStack memory stack = _deployProductionStack();
+    address nextBorrower = address(0xB02202);
+    stack.archController.registerBorrower(nextBorrower);
+    for (uint256 model; model < 2; ++model) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
+      options.repaymentDate = uint32(vm.getBlockTimestamp() + 90 days);
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(810 + model));
+      vm.prank(MatrixBorrower);
+      cell.market.requestBorrowerTransfer(nextBorrower);
+
+      vm.warp(options.repaymentDate);
+      assertEq(cell.market.annualInterestBips(), options.annualInterestBips, 'stored APR before closure');
+      assertTrue(cell.market.currentState().isClosed, 'projected closure');
+      vm.prank(nextBorrower);
+      cell.market.acceptBorrowerTransferWithLimits(0, 0, 0);
+      assertEq(cell.market.borrower(), nextBorrower, 'borrower at projected zero APR');
+      assertTrue(!cell.market.previousState().isClosed, 'acceptance committed projected closure');
     }
   }
 }
@@ -145,7 +169,7 @@ contract LifecycleCollectionConfigurationTest is MarketFixture {
       vm.warp(options.repaymentDate);
       fixture.market.updateState();
       vm.prank(Borrower);
-      vm.expectRevert(WildcatMarketBase.RepaymentReserveRequired.selector);
+      vm.expectRevert(IMarketEventsAndErrors.RepaymentReserveRequired.selector);
       fixture.market.setAnnualInterestAndReserveRatioBips(900, 10_000);
       assertEq(fixture.market.reserveRatioBips(), 10_000, 'core validates the hook result');
     }
@@ -168,7 +192,7 @@ contract LifecycleCollectionConfigurationTest is MarketFixture {
         options.repaymentDate = dated == 0 ? 0 : uint32(vm.getBlockTimestamp() + 1 days);
         MarketParameters memory parameters = _buildMarketParameters(fixture, options, config);
         fixture.factory.setMarketParameters(parameters);
-        vm.expectRevert(WildcatMarketBase.UnsupportedExecuteWithdrawalHook.selector);
+        vm.expectRevert(IMarketEventsAndErrors.UnsupportedExecuteWithdrawalHook.selector);
         fixture.factory.deployMarket(creationCode);
       }
     }

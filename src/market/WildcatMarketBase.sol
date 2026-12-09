@@ -25,6 +25,9 @@ pragma solidity 0.8.25;
 //  borrowerPrincipal()
 //  requestBorrowerTransfer(...)
 //  acceptBorrowerTransfer()
+//  acceptBorrowerTransferWithLimits(...)
+//  _validatePendingBorrower()
+//  _completeBorrowerTransfer(...)
 //  cancelBorrowerTransfer()
 //  _validateBorrowerTransferTarget(...)
 //  _checkBorrowerNotSanctioned(...)
@@ -53,6 +56,7 @@ pragma solidity 0.8.25;
 //  _calculateBaseInterest(...)
 //
 //  BATCH FUNDING
+//  _loadPendingBatch(...)
 //  _commitTransitionBatch(...)
 //  _closeOrQueueWithdrawalBatch(...)
 //  _payTransitionBatch(...)
@@ -60,6 +64,7 @@ pragma solidity 0.8.25;
 //  _applyWithdrawalBatchPaymentView(...)
 //
 //  CLOSURE
+//  _isClosed()
 //  _previewAutomaticClosure(...)
 //  _closeAfterCurrentAction(...)
 //  _commitAutomaticClosure(...)
@@ -182,6 +187,10 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ MARKET STATE ] ─────────────────────────────────────────────────
 
+  /// @dev four transient words for the pending batch paired with the stored market state.
+  ///      first four bytes of keccak256("wildcat.market.checkpointedWithdrawalBatch").
+  uint256 private constant _CHECKPOINTED_BATCH_SLOT = 0x39bd5948;
+
   MarketState internal _state;
 
   mapping(address => Account) internal _accounts;
@@ -195,18 +204,6 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   ///
   /// @dev hook admission and term restrictions still apply.
   mapping(address account => bool protected) public isNukeProtected;
-
-  // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
-
-  error InvalidRepaymentTerms();
-  error UnsupportedExecuteWithdrawalHook();
-  error MarketInRepayment();
-  error RepaymentReserveRequired();
-
-  // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
-
-  event RepaymentDateReached(uint256 effectiveTimestamp);
-  event DefaultRecorded(uint256 effectiveTimestamp);
 
   // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
@@ -468,20 +465,59 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   /// @dev only the pending borrower can call. the target is resolved and sanctions are checked
   ///      again; a principal change since request makes the caller request a fresh transfer.
   function acceptBorrowerTransfer() external nonReentrant sphereXGuardExternal {
-    address newBorrower = pendingBorrower();
-    if (msg.sender != newBorrower) revertWithSelector(NotPendingBorrower_ErrorSelector);
+    _completeBorrowerTransfer(_validatePendingBorrower());
+  }
 
-    address expectedPrincipal = pendingBorrowerPrincipal();
-    address newBorrowerPrincipal = _validateBorrowerTransferTarget(newBorrower, expectedPrincipal);
+  // ┌─ acceptBorrowerTransferWithLimits ─────
+  /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
+  ///
+  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in basis points.
+  /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
+  /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
+  function acceptBorrowerTransferWithLimits(
+    uint16 maxAnnualInterestBips,
+    uint256 maxNetDebt,
+    uint256 maxTotalDebts
+  )
+    external
+    nonReentrant
+    sphereXGuardExternal
+  {
+    address newBorrowerPrincipal = _validatePendingBorrower();
+
+    // direct token transfers can change the balance between market writes.
+    // use one live balance for the lifecycle preview and the shortfall.
+    uint256 assets = totalAssets();
+    LifecycleTransition memory next = _allocateTransition.asTransitionAllocator()();
+    _calculateTransition(next, assets, _runtimeConstant(1) != 0);
+    uint256 debts = next.state.totalDebts();
+    if (
+      next.state.annualInterestBips > maxAnnualInterestBips || debts > maxTotalDebts
+        || debts.satSub(assets) > maxNetDebt
+    ) {
+      revertWithSelector(BorrowerTransferLimitsExceeded_ErrorSelector);
+    }
+
+    _completeBorrowerTransfer(newBorrowerPrincipal);
+  }
+
+  // ┌─ _validatePendingBorrower ─────
+  function _validatePendingBorrower() private view returns (address) {
+    if (msg.sender != pendingBorrower()) revertWithSelector(NotPendingBorrower_ErrorSelector);
+    return _validateBorrowerTransferTarget(msg.sender, pendingBorrowerPrincipal());
+  }
+
+  // ┌─ _completeBorrowerTransfer ─────
+  function _completeBorrowerTransfer(address newBorrowerPrincipal) private {
     address previousBorrower = borrower();
     address previousBorrowerPrincipal = borrowerPrincipal();
 
     _setAddress(PENDING_BORROWER_STORAGE_SLOT, address(0));
     _setAddress(PENDING_BORROWER_PRINCIPAL_STORAGE_SLOT, address(0));
-    _setAddress(BORROWER_STORAGE_SLOT, newBorrower);
+    _setAddress(BORROWER_STORAGE_SLOT, msg.sender);
     _setAddress(BORROWER_PRINCIPAL_STORAGE_SLOT, newBorrowerPrincipal);
 
-    emit_BorrowerTransferred(previousBorrower, newBorrower, previousBorrowerPrincipal, newBorrowerPrincipal);
+    emit_BorrowerTransferred(previousBorrower, msg.sender, previousBorrowerPrincipal, newBorrowerPrincipal);
   }
 
   // ┌─ cancelBorrowerTransfer ─────
@@ -698,8 +734,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _getUpdatedState ─────
-  /// @dev repayment transfers arrive before this call. defer today's closure until the explicit
-  ///      repayment accounting finishes; historical closure still applies at its own boundary.
+  /// @dev positive repayments check closure before transferring. defer closure funded by the
+  ///      repayment until its accounting finishes. historical closure still applies at its own boundary.
   function _getUpdatedState(bool closeAtCurrentTimestamp) internal returns (MarketState memory state) {
     uint256 currentAssets = totalAssets();
     LifecycleTransition memory next = _allocateTransition.asTransitionAllocator()();
@@ -761,8 +797,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       (date != 0).and(deadline >= state.lastInterestAccruedTimestamp).and(block.timestamp > deadline);
     bool expiryPending = state.hasPendingExpiredBatch();
     if (state.pendingWithdrawalExpiry != 0) {
-      next.batchExpiry = state.pendingWithdrawalExpiry;
-      next.batch = _withdrawalData.batches[next.batchExpiry];
+      _loadPendingBatch(next, state.pendingWithdrawalExpiry);
     }
     while (true) {
       uint256 target = block.timestamp;
@@ -796,7 +831,13 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
           state.pendingWithdrawalExpiry = 0;
           next.batchExpired = true;
           next.expiryAfterAccrual = next.accrualCount;
-          state.isDelinquent = state.liquidityRequired() > historicalAssets;
+
+          // releasing the final fraction can clear the last unit of shortfall at expiry.
+          if ((date != 0).and(target >= date).and(!state.isClosed) && historicalAssets >= state.totalDebts()) {
+            _previewAutomaticClosure(next, historicalAssets, target);
+          } else {
+            state.isDelinquent = state.liquidityRequired() > historicalAssets;
+          }
         }
       }
       if ((next.closedAt != 0).or(target == block.timestamp)) break;
@@ -857,11 +898,43 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
 
+  // ┌─ _loadPendingBatch ─────
+  /// @dev callback views replay from `_state`. use the batch from that same checkpoint until
+  ///      the market writes the matching totals.
+  function _loadPendingBatch(LifecycleTransition memory next, uint32 expiry) private view {
+    next.batchExpiry = expiry;
+    uint256 totalPlusOne;
+    assembly ('memory-safe') {
+      totalPlusOne := tload(_CHECKPOINTED_BATCH_SLOT)
+    }
+    if (totalPlusOne == 0) {
+      next.batch = _withdrawalData.batches[expiry];
+      return;
+    }
+    // The transition allocator already reserved memory for this batch.
+    WithdrawalBatch memory batch = next.batch;
+
+    assembly ('memory-safe') {
+      mstore(batch, sub(totalPlusOne, 1))
+      mstore(add(batch, 0x20), tload(add(_CHECKPOINTED_BATCH_SLOT, 1)))
+      mstore(add(batch, 0x40), tload(add(_CHECKPOINTED_BATCH_SLOT, 2)))
+      mstore(add(batch, 0x60), tload(add(_CHECKPOINTED_BATCH_SLOT, 3)))
+    }
+  }
+
   // ┌─ _commitTransitionBatch ─────
   function _commitTransitionBatch(LifecycleTransition memory next, bool expired) internal {
     uint32 expiry = next.batchExpiry;
     WithdrawalBatch memory previous = _withdrawalData.batches[expiry];
     WithdrawalBatch memory batch = next.batch;
+
+    // adding one to the uint128 total distinguishes an empty batch from an inactive snapshot.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, add(mload(previous), 1))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 1), mload(add(previous, 0x20)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 2), mload(add(previous, 0x40)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 3), mload(add(previous, 0x60)))
+    }
     if (batch.scaledAmountBurned != previous.scaledAmountBurned) {
       uint128 paid = batch.normalizedAmountPaid - previous.normalizedAmountPaid;
       emit_Transfer(address(this), _runtimeConstant(address(0)), paid);
@@ -964,6 +1037,12 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ CLOSURE ] ──────────────────────────────────────────────────────
 
+  // ┌─ _isClosed ─────
+  /// @dev scheduled repayment can close the market between writes. the closure preview needs no hook call.
+  function _isClosed() internal view returns (bool) {
+    return _state.isClosed || (_isInRepayment() && _calculateCurrentStatePointers.asReturnsMarketState()().isClosed);
+  }
+
   // ┌─ _previewAutomaticClosure ─────
   function _previewAutomaticClosure(LifecycleTransition memory next, uint256 assets, uint256 timestamp) internal pure {
     MarketState memory state = next.state;
@@ -1003,7 +1082,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   function _commitAutomaticClosure(uint256 timestamp) internal {
     _onCloseMarket();
     emit_AnnualInterestAndReserveRatioBipsUpdated(
-      borrower(), _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
+      msg.sender, _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
     );
     emit_MarketClosed(borrower(), timestamp);
   }
@@ -1110,6 +1189,11 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       }
     }
     _state.withdrawalRemainder = state.withdrawalRemainder;
+
+    // the next call in this transaction can read the batch from storage again.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, 0)
+    }
     emit_StateUpdated(state.scaleFactor, isDelinquent);
   }
 

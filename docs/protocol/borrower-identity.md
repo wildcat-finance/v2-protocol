@@ -143,6 +143,12 @@ function cancelBorrowerTransfer() external;
 
 function acceptBorrowerTransfer() external;
 
+function acceptBorrowerTransferWithLimits(
+  uint16 maxAnnualInterestBips,
+  uint256 maxNetDebt,
+  uint256 maxTotalDebts
+) external;
+
 function borrower() external view returns (address);
 
 function borrowerPrincipal() external view returns (address);
@@ -183,6 +189,25 @@ the pending identity and stores the new borrower and principal.
 The requested principal is pinned when the request is made. If the target
 account changes principal before acceptance, acceptance reverts. The current
 borrower can cancel and submit a new request for the updated principal.
+
+Use `acceptBorrowerTransferWithLimits` when taking over from another party.
+The current borrower can still draw or change the APR where the market terms allow.
+Read all three values at the same block when setting your limits. Both debt
+limits use underlying token units.
+
+- `maxAnnualInterestBips` caps `currentState().annualInterestBips` in basis
+  points. Revolving markets apply this rate to drawn principal and accrue the
+  commitment fee separately.
+- `maxNetDebt` caps the shortfall. If `totalDebts()` exceeds `totalAssets()`,
+  use the difference. Otherwise net debt is zero.
+- `maxTotalDebts` caps `totalDebts()`, which includes lender balances, paid
+  but unclaimed withdrawals, and accrued protocol fees. A deposit can raise
+  gross debt while leaving the shortfall unchanged.
+
+The market checks the state accrued through the acceptance block. A value at
+its limit passes. If any value exceeds its limit, the call reverts with
+`BorrowerTransferLimitsExceeded()` and the request stays pending.
+`acceptBorrowerTransfer()` skips these limits for trusted address rotations.
 
 The same path supports:
 

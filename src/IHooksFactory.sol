@@ -209,7 +209,8 @@ interface IHooksFactoryEventsAndErrors {
   /// @dev decoded template creation code does not match its registered artifact hash.
   error HooksTemplateInitCodeHashMismatch();
 
-  /// @dev CREATE2 failed while deploying a hooks instance.
+  /// @dev reading stored init code or deploying a hooks instance failed. market CREATE2 also
+  ///      uses this error when it fails without revert data.
   error DeploymentFailed();
 
   /// @dev the requested hooks instance was not deployed by this factory.

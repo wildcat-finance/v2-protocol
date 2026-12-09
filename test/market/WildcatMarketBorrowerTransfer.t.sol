@@ -27,6 +27,8 @@ pragma solidity 0.8.25;
 //
 //  TRANSFER ACCEPTANCE
 //  test_acceptSupportsEveryIdentityTransitionAndRemovedFactory()
+//  test_acceptWithLimitsChecksAprAndAccruedNetDebt()
+//  test_acceptWithLimitsChecksGrossDebtWithSurplusAssets()
 //  test_sameAccountPrincipalMigrationBindsPendingPrincipal()
 //  _accept(...)
 //  _transfer(...)
@@ -426,6 +428,62 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
     fixture.market.setMaxTotalSupply(type(uint104).max - 1);
     vm.prank(ThirdPrincipal);
     fixture.market.setMaxTotalSupply(type(uint104).max - 1);
+  }
+
+  // ┌─ test_acceptWithLimitsChecksAprAndAccruedNetDebt ─────
+  function test_acceptWithLimitsChecksAprAndAccruedNetDebt() external {
+    Fixture memory fixture = _newFixture();
+    _deposit(fixture, Lender, 10e18);
+    _registerPrincipal(fixture, SecondPrincipal);
+    _request(fixture, Borrower, SecondPrincipal);
+
+    vm.prank(Borrower);
+    fixture.market.setAnnualInterestAndReserveRatioBips(1_250, 2_000);
+    vm.warp(block.timestamp + 1 days);
+    uint256 debts = fixture.market.totalDebts();
+    uint256 netDebt = debts - fixture.market.totalAssets();
+    assertTrue(netDebt > 0, 'expected a shortfall after accrual');
+    bytes32 stateHash = _marketStateHash(fixture);
+
+    vm.prank(Outsider);
+    vm.expectRevert(IMarketEventsAndErrors.NotPendingBorrower.selector);
+    fixture.market.acceptBorrowerTransferWithLimits(0, 0, 0);
+
+    vm.startPrank(SecondPrincipal);
+    vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
+    fixture.market.acceptBorrowerTransferWithLimits(1_000, netDebt, debts);
+    vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
+    fixture.market.acceptBorrowerTransferWithLimits(1_250, netDebt - 1, debts);
+    _assertPending(fixture, SecondPrincipal, SecondPrincipal);
+    assertEq(fixture.market.borrower(), Borrower, 'borrower changed on revert');
+
+    vm.expectEmit(address(fixture.market));
+    emit BorrowerTransferred(Borrower, SecondPrincipal, Borrower, SecondPrincipal);
+    fixture.market.acceptBorrowerTransferWithLimits(1_250, netDebt, debts);
+    vm.stopPrank();
+    assertEq(fixture.market.borrower(), SecondPrincipal, 'borrower at exact limits');
+    assertEq(fixture.market.borrowerPrincipal(), SecondPrincipal, 'principal at exact limits');
+    _assertPending(fixture, address(0), address(0));
+    assertEq(_marketStateHash(fixture), stateHash, 'acceptance changed stored accounting');
+  }
+
+  // ┌─ test_acceptWithLimitsChecksGrossDebtWithSurplusAssets ─────
+  function test_acceptWithLimitsChecksGrossDebtWithSurplusAssets() external {
+    Fixture memory fixture = _newFixture();
+    _deposit(fixture, Lender, 4e18);
+    vm.prank(Borrower);
+    fixture.market.borrow(2e18);
+    _registerPrincipal(fixture, SecondPrincipal);
+    _request(fixture, Borrower, SecondPrincipal);
+    _deposit(fixture, Lender, 6e18);
+    fixture.asset.mint(address(fixture.market), 2e18 + 1);
+
+    vm.startPrank(SecondPrincipal);
+    vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
+    fixture.market.acceptBorrowerTransferWithLimits(1_000, 0, 10e18 - 1);
+    fixture.market.acceptBorrowerTransferWithLimits(1_000, 0, 10e18);
+    vm.stopPrank();
+    assertEq(fixture.market.borrower(), SecondPrincipal, 'borrower at zero net debt');
   }
 
   // ┌─ test_sameAccountPrincipalMigrationBindsPendingPrincipal ─────
