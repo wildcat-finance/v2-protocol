@@ -65,6 +65,7 @@ pragma solidity 0.8.25;
 import { IHooks } from 'src/access/IHooks.sol';
 import { HooksTemplate } from 'src/IHooksFactory.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
+import { MarketAccrual } from 'src/market/MarketAccrual.sol';
 import { WildcatMarketConfig } from 'src/market/WildcatMarketConfig.sol';
 import { MarketParameters } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { INukeProtectionMarket } from 'src/interfaces/INukeProtectionMarket.sol';
@@ -130,7 +131,7 @@ contract HookDispatchSentinelMock {
 }
 
 // ┌─ HookDispatchFactoryMock ──────────────────────────────────────────────────
-contract HookDispatchFactoryMock {
+contract HookDispatchFactoryMock is MarketAccrual {
   MarketParameters internal _parameters;
   address internal _lensHooksTemplate = address(0x7E4);
   uint256 internal _revolvingCommitmentFeeResponse = 500;

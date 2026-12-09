@@ -73,6 +73,7 @@ pragma solidity 0.8.25;
 //  _slice(...)
 // ═════
 
+import { MarketAccrual } from './market/MarketAccrual.sol';
 import './libraries/LibERC20.sol';
 import './interfaces/IWildcatArchController.sol';
 import './libraries/LibStoredInitCode.sol';
@@ -109,7 +110,12 @@ struct DeployMarketRuntimeParameters {
 ///      factory-owned market data. market constructors read their parameters back from transient
 ///      storage. templates hold raw, compressed, or split creation code, recovered before CREATE2
 ///      deployment.
-abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, ReentrancyGuard, IHooksFactoryBase {
+abstract contract HooksFactoryBase is
+  SphereXProtectedRegisteredBase,
+  ReentrancyGuard,
+  IHooksFactoryBase,
+  MarketAccrual
+{
   using LibERC20 for address;
 
   // ░░▒▒▓▓██ [ DEPLOYMENT CONSTANTS ] ─────────────────────────────────────────

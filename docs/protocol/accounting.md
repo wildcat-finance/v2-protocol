@@ -112,8 +112,13 @@ base share of growth on supply.
 
 Base interest and delinquency fees increase `scaleFactor`. Protocol fees are
 calculated from base interest and added to `accruedProtocolFees`. They do not
-increase the lender scale factor. See
-[`WildcatMarketBase._updateScaleFactorAndFees`](../../src/market/WildcatMarketBase.sol).
+increase the lender scale factor.
+
+For each elapsed lifecycle interval, a v2.5.11 market passes its checkpoint,
+recorded cash and rate terms to its deploying factory's pure `calculateMarketAccrual`
+function. Views and writes use the same result. The market commits state and
+emits events on a write. Accrual remains available after factory retirement.
+[MarketAccrual](../../src/market/MarketAccrual.sol)
 
 Each accrual interval rounds its protocol fee to the underlying asset's atomic
 unit. Fractional remainders do not carry into the next update. More frequent

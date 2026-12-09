@@ -14,6 +14,7 @@ pragma solidity 0.8.25;
 //  _checkFeesAcrossGrace(...)
 //
 //  COMPOUNDING AND REVOLVING
+//  test_accrualAfterFactoryRetirement()
 //  test_standardYearEndAndIrregularUpdatesMeetQuotedApy()
 //  testFuzz_standardYearEndBalanceAgainstExponential(...)
 //  _checkQuotedYear(...)
@@ -144,6 +145,28 @@ contract ProductionEconomicsTest is ProductionMatrixFixture {
   }
 
   // ░░▒▒▓▓██ [ COMPOUNDING AND REVOLVING ] ────────────────────────────────────
+
+  // ┌─ test_accrualAfterFactoryRetirement ─────
+  function test_accrualAfterFactoryRetirement() external {
+    ProductionStack memory stack = _deployProductionStack();
+    for (uint256 kind; kind < 2; ++kind) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(kind));
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(kind + 1));
+      _authorize(stack, cell, MatrixAlice);
+      _deposit(stack, cell, MatrixAlice, 1_000e18);
+
+      address factory = cell.market.factory();
+      stack.archController.removeControllerFactory(factory);
+      stack.archController.removeController(factory);
+      vm.warp(vm.getBlockTimestamp() + 365 days);
+      uint256 balance = cell.market.balanceOf(MatrixAlice);
+      assertTrue(balance > 1_000e18, 'retired factory accrues lender interest');
+      MarketState memory projected = cell.market.currentState();
+      cell.market.updateState();
+      assertEq(abi.encode(cell.market.previousState()), abi.encode(projected));
+      assertEq(cell.market.balanceOf(MatrixAlice), balance);
+    }
+  }
 
   // ┌─ test_standardYearEndAndIrregularUpdatesMeetQuotedApy ─────
   /// @dev SDK inputs are floor(50_000 * ln(1+APY)). independent Decimal balances below
