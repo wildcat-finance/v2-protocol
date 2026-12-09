@@ -7,20 +7,11 @@ import {
     AccessControlDefaultAdminRules
 } from "openzeppelin/contracts/access/AccessControlDefaultAdminRules.sol";
 import {ISphereXEngine} from "./ISphereXEngine.sol";
+import {IChainalysisSanctionsList} from "../interfaces/IChainalysisSanctionsList.sol";
+import {IWildcatSanctionsSentinel} from "../interfaces/IWildcatSanctionsSentinel.sol";
 
-/// @dev Chainalysis-style sanctions list, as implemented by the RedStone sanctions registry.
-interface ISanctionsOracle {
-    function isSanctioned(address account) external view returns (bool);
-}
-
-/// @dev The subset of `WildcatSanctionsSentinel` read by the engine.
-interface ISanctionsSentinelOverrides {
-    function sanctionOverrides(address borrower, address account) external view returns (bool);
-}
-
-/// @dev The subset of `WildcatMarket` read by the engine. Both getters are immutables on
-///      every deployed market version, so they can be read while the market holds its
-///      reentrancy lock.
+/// @dev The two market getters read by the engine. Both are immutables on every deployed
+///      market version, so they can be read while the market holds its reentrancy lock.
 interface ISanctionsCheckedMarket {
     function borrower() external view returns (address);
 
@@ -80,6 +71,8 @@ contract SphereXEngineSanctions is ISphereXEngine, AccessControlDefaultAdminRule
     // `_allowedSenders`, `_allowedPatterns` and `_flowConfig` match the original engine.
 
     /// @dev Sanctions list queried for every screened account. Screening is off when zero.
+    ///      Any list with the Chainalysis `isSanctioned(address)` interface works, which
+    ///      includes the RedStone sanctions registry.
     address internal _sanctionsOracle;
 
     /// @dev Accounts the engine treats as not sanctioned, whatever the oracle reports.
@@ -322,7 +315,7 @@ contract SphereXEngineSanctions is ISphereXEngine, AccessControlDefaultAdminRule
     }
 
     function _isBlockedBorrower(address oracle, address account) internal view returns (bool) {
-        return ISanctionsOracle(oracle).isSanctioned(account) && !_sanctionsOverrides[account];
+        return IChainalysisSanctionsList(oracle).isSanctioned(account) && !_sanctionsOverrides[account];
     }
 
     function _isBlockedLender(address oracle, address market, address account) internal view returns (bool) {
@@ -334,7 +327,7 @@ contract SphereXEngineSanctions is ISphereXEngine, AccessControlDefaultAdminRule
         address borrower = ISanctionsCheckedMarket(market).borrower();
         // Read the override mapping directly. `sentinel.isSanctioned` also requires the
         // account to be flagged by the sentinel's own oracle, so it can not be used here.
-        return !ISanctionsSentinelOverrides(sentinel).sanctionOverrides(borrower, account);
+        return !IWildcatSanctionsSentinel(sentinel).sanctionOverrides(borrower, account);
     }
 
     function _requireNotBlockedLender(address oracle, address market, address account) internal view {

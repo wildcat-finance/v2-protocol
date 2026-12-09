@@ -21,25 +21,13 @@ contract RevertingSanctionsOracle {
   }
 }
 
-/// @dev The management functions shared by both engines, used to install either one.
-interface IEngineAdmin {
-  function grantSenderAdderRole(address newSenderAdder) external;
-
-  function addAllowedPatterns(uint216[] calldata patterns) external;
-
-  function removeAllowedSender(address[] calldata senders) external;
-
-  function configureRules(bytes8 rules) external;
-}
-
 /**
  * @dev Runs a real `WildcatMarket` against `SphereXEngineSanctions`, installed through the
  *      arch controller the way it would be in production.
  *
- *      Every guarded market function is called through the market's Solidity interface,
- *      first as a normal transaction that must succeed and then with a flagged account in
- *      each position, which must revert where that position is screened and succeed where
- *      it is not. Raw calldata is only used in the section on non-standard encodings.
+ *      Every guarded market function is called first as a normal transaction that must
+ *      succeed and then with a flagged account in each position, which must revert where
+ *      that position is screened and succeed where it is not.
  *
  *      "Flagged" means flagged by the engine's oracle only. The sentinel's own list is left
  *      alone unless a test says otherwise, so the market itself would let these calls through.
@@ -72,8 +60,10 @@ contract SphereXEngineSanctionsTest is BaseMarketTest {
   // ========================================================================== //
 
   /// @dev Points the arch controller, the hooks factory and the market at `newEngine`.
+  ///      Both engines share their management functions, so either one is driven through
+  ///      the `SphereXEngineSanctions` type here and in the tests below.
   function _installEngine(address newEngine) internal {
-    IEngineAdmin(newEngine).grantSenderAdderRole(address(archController));
+    SphereXEngineSanctions(newEngine).grantSenderAdderRole(address(archController));
     SphereXEngine = newEngine;
 
     address[] memory factories = new address[](1);
@@ -746,8 +736,8 @@ contract SphereXEngineSanctionsTest is BaseMarketTest {
     address[2] memory engines = [address(new OriginalSphereXEngine()), address(engine)];
     for (uint256 i; i < engines.length; i++) {
       if (engines[i] != address(engine)) _installEngine(engines[i]);
-      IEngineAdmin(engines[i]).addAllowedPatterns(_transferPattern());
-      IEngineAdmin(engines[i]).configureRules(bytes8(uint64(1)));
+      SphereXEngineSanctions(engines[i]).addAllowedPatterns(_transferPattern());
+      SphereXEngineSanctions(engines[i]).configureRules(bytes8(uint64(1)));
 
       // A flow with an allowed pattern passes, repeatedly.
       vm.prank(alice);
@@ -774,8 +764,8 @@ contract SphereXEngineSanctionsTest is BaseMarketTest {
     address[2] memory engines = [original, address(engine)];
     for (uint256 i; i < engines.length; i++) {
       SphereXEngineSanctions(engines[i]).addAllowedSender(senders);
-      IEngineAdmin(engines[i]).addAllowedPatterns(patterns);
-      IEngineAdmin(engines[i]).configureRules(bytes8(uint64(1)));
+      SphereXEngineSanctions(engines[i]).addAllowedPatterns(patterns);
+      SphereXEngineSanctions(engines[i]).configureRules(bytes8(uint64(1)));
       assertEq(vm.load(engines[i], bytes32(uint256(3))), bytes32(uint256(1)), 'rules slot');
       assertEq(vm.load(engines[i], senderSlot), bytes32(uint256(1)), 'sender slot');
       assertEq(vm.load(engines[i], patternSlot), bytes32(uint256(1)), 'pattern slot');
@@ -785,9 +775,9 @@ contract SphereXEngineSanctionsTest is BaseMarketTest {
   // ========================================================================== //
   //                           Non-standard encodings                           //
   // ========================================================================== //
-  // The only tests that build calldata by hand. A market accepts bytes appended to the
-  // encoded arguments, and accepts `executeWithdrawals` arrays laid out in any order, so
-  // the engine has to read the same accounts the market does in each case.
+  // A market accepts bytes appended to the encoded arguments, and accepts
+  // `executeWithdrawals` arrays laid out in any order, so the engine has to read the same
+  // accounts the market does in each case.
 
   bytes internal constant EXTRA_DATA = hex'000000000000000000000000000000000000000000000000000000000000002a';
 
