@@ -471,7 +471,10 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   // ┌─ acceptBorrowerTransferWithLimits ─────
   /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
   ///
-  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in basis points.
+  /// @dev checks accrued state through this block after the same pending-borrower, principal,
+  ///      and sanctions checks as `acceptBorrowerTransfer`. reverting leaves the request pending.
+  ///
+  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in bips.
   /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
   /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
   function acceptBorrowerTransferWithLimits(
@@ -911,9 +914,9 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       next.batch = _withdrawalData.batches[expiry];
       return;
     }
-    // The transition allocator already reserved memory for this batch.
-    WithdrawalBatch memory batch = next.batch;
 
+    // the transition allocator already reserved memory for this batch. fill it in place.
+    WithdrawalBatch memory batch = next.batch;
     assembly ('memory-safe') {
       mstore(batch, sub(totalPlusOne, 1))
       mstore(add(batch, 0x20), tload(add(_CHECKPOINTED_BATCH_SLOT, 1)))
@@ -923,6 +926,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _commitTransitionBatch ─────
+  /// @dev snapshot the pre-update batch in transient storage so callback views replay against
+  ///      the batch that matches `_state` until `_writeState` commits the new totals.
   function _commitTransitionBatch(LifecycleTransition memory next, bool expired) internal {
     uint32 expiry = next.batchExpiry;
     WithdrawalBatch memory previous = _withdrawalData.batches[expiry];
@@ -1190,7 +1195,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     }
     _state.withdrawalRemainder = state.withdrawalRemainder;
 
-    // the next call in this transaction can read the batch from storage again.
+    // _state now matches storage; clear the transient batch snapshot for later calls in this tx.
     assembly ('memory-safe') {
       tstore(_CHECKPOINTED_BATCH_SLOT, 0)
     }

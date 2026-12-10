@@ -55,6 +55,8 @@ struct LegacyDeployMarketInputs {
 
 // ┌─ ILegacyQuoteFactory ──────────────────────────────────────────────────────
 interface ILegacyQuoteFactory {
+  // ░░▒▒▓▓██ [ LEGACY FACTORY INTERFACE ] ─────────────────────────────────────
+
   // ┌─ registerWithArchController ─────
   function registerWithArchController() external;
 
@@ -222,6 +224,7 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
     MarketState memory goodState = MarketAccountingReader.previousState(quoted);
     assertEq(badState.timeDelinquent, 12 hours, 'residual delinquency time accumulates');
     assertEq(goodState.timeDelinquent, 0, 'immediate cure avoids the elapsed penalty');
+
     // ordinary interest can create a new shortfall at this checkpoint. legacy
     // accrual uses the stored healthy flag for the interval following the cure.
     assertEq(underpaid.totalDebts() - quoted.totalDebts(), 137_176_561, 'penalty avoided by quoted repayment');

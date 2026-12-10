@@ -126,7 +126,8 @@ cutoffs, observed funding and automatic closure.
 - `maximumDeposit`, `borrowableAssets`, and `totalDebts` come directly from the
   market's current getters. This includes the repayment-date gates and all
   lender and protocol-fee liabilities. A v2.5 market reports zero deposit
-  capacity when the remaining room under its supply cap can't mint one scaled share.
+  capacity when the remaining room under its supply cap cannot mint one scaled
+  share.
 - `recoverableUnderlying` is assets above `totalDebts` when accrued state is
   closed, and zero otherwise. It matches the accounting amount available to
   the borrower's underlying-asset `rescueTokens` call; paid but uncollected
@@ -188,7 +189,8 @@ while the batch is pending, even if assets have been reserved for it.
 
 Automatic closure can fully fund and release the current batch before its
 scheduled expiry. The lens then reports it as `Complete` and exposes the
-collectible amount, including when closure is still an accrued view. An
+collectible amount, including when closure is still an accrued view. Batches
+queued after closure remain `Pending` until their expiry timestamp passes. An
 expired but not yet stored batch remains `Expired`; an older partially funded
 batch is `Unpaid`. Unknown batch keys retain the empty, zero-claim result.
 

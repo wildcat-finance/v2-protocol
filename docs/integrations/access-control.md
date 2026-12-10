@@ -100,7 +100,7 @@ The hook keeps the lender's latest credential. While the issuing attachment is
 current, the provider's TTL determines its expiry.
 
 ```text
-expiry = min(lastApprovalTimestamp + timeToLive, type(uint32).max)
+expiry    = min(lastApprovalTimestamp + timeToLive, type(uint32).max)
 unexpired = lastApprovalTimestamp != 0 && expiry >= block.timestamp
 ```
 

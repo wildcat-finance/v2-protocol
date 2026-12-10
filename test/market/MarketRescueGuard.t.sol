@@ -85,7 +85,8 @@ contract MarketRescueGuardTest is MarketFixture {
     (_rescueSucceeded, data) =
       address(_probeMarket).call(abi.encodeCall(_probeMarket.rescueTokens, (_nestedRescueToken)));
     _rescueError = bytes4(data);
-    // this second guarded probe must still fail if the nested rescue was rejected.
+
+    // check that the outer lock stays held even after the nested rescue failed.
     (_updateSucceeded, data) = address(_probeMarket).call(abi.encodeCall(_probeMarket.updateState, ()));
     _updateError = bytes4(data);
   }

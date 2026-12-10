@@ -139,7 +139,7 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
   /// @dev financial settings are frozen from the market's repayment date.
   error MarketInRepayment();
 
-  /// @dev a closed market's hook parameters cannot be changed.
+  /// @dev a closed market's hook parameters can't be changed.
   error HookChangeOnClosedMarket();
 
   /// @dev the scaled deposit is below the market's configured minimum.
@@ -287,7 +287,7 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
   // ┌─ _requireMarketConfigurable ─────
   function _requireMarketConfigurable(address market) internal view {
     if (_isMarketInRepayment(market)) revert MarketInRepayment();
-    // the factory registers a predicted market address before deploying its code.
+    // skip the closed check before deployment; the factory registers the predicted address first.
     if (market.code.length != 0 && IMarketLifecycleView(market).isClosed()) revert HookChangeOnClosedMarket();
   }
 
@@ -453,7 +453,7 @@ abstract contract BaseHooks is BaseAccessControls, MarketConstraintHooks, IMarke
   /// @notice report whether `recipient` can receive tokens now without hook data.
   ///
   /// @dev reverts for an unregistered market. recipient checks apply only when the market calls
-  ///      onTransfer. credential exemptions still need feature approval when it runs.
+  ///      `onTransfer`. credential exemptions still need feature approval when it runs.
   function isMarketTransferRecipientAllowed(
     address marketAddress,
     address recipient

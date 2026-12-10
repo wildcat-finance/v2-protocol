@@ -1378,6 +1378,7 @@ contract BaseAccessControlsTest is TestKernel {
     address returningLender = address(0xb0b);
     _grantExpiredCredential(mockProvider1, returningLender);
     address account = hasExpiredCredential ? returningLender : address(0xa11ce);
+
     // a failed proof must not fall back to this provider's live approval.
     mockProvider1.setCredential(account, uint32(getTimestamp()));
 
@@ -1419,7 +1420,8 @@ contract BaseAccessControlsTest is TestKernel {
   }
 
   // ┌─ validateCredential ─────
-  /// @dev this fixture holds both roles so the provider can detach itself during its final response.
+  /// @dev this test contract is both hooks administrator and provider, so it can detach itself
+  ///      during validation.
   function validateCredential(address, bytes calldata) external returns (uint32) {
     baseHooks.removeRoleProvider(address(this));
     return uint32(block.timestamp);

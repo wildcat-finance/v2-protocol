@@ -93,8 +93,8 @@ contract WildcatMarketConfig is WildcatMarketBase {
   // ┌─ maximumDeposit ─────
   /// @notice return the most underlying assets a deposit can currently add.
   ///
-  /// @dev includes interest accrued through this block and saturates at zero.
-  ///      returns zero once closed or when the repayment date has arrived.
+  /// @dev includes interest accrued through this block. returns zero once closed, from an
+  ///      enabled repayment date, or when remaining cap room can't mint one scaled share.
   function maximumDeposit() external view returns (uint256) {
     if (_state.isClosed || _isInRepayment()) return 0;
     MarketState memory state = _calculateCurrentStatePointers.asReturnsMarketState()();

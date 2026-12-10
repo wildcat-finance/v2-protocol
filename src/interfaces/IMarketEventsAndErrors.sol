@@ -78,7 +78,7 @@ interface IMarketEventsAndErrors {
   /// @notice the configured repayment date or period is invalid.
   error InvalidRepaymentTerms();
 
-  /// @notice markets cannot enable the withdrawal execution hook.
+  /// @notice markets can't enable the withdrawal execution hook.
   error UnsupportedExecuteWithdrawalHook();
 
   /// @notice the operation is disabled from the market's repayment date.
@@ -262,12 +262,12 @@ interface IMarketEventsAndErrors {
 
   /// @notice emitted when the market enters scheduled repayment.
   ///
-  /// @param effectiveTimestamp the scheduled repayment date.
+  /// @param effectiveTimestamp scheduled repayment date.
   event RepaymentDateReached(uint256 effectiveTimestamp);
 
   /// @notice emitted when the market records its first default.
   ///
-  /// @param effectiveTimestamp the default cutoff recorded in `defaultedAt`.
+  /// @param effectiveTimestamp default cutoff recorded in `defaultedAt`.
   event DefaultRecorded(uint256 effectiveTimestamp);
 
   /// @notice emitted when the market closes with all debt backed.

@@ -192,7 +192,7 @@ borrower can cancel and submit a new request for the updated principal.
 
 Use `acceptBorrowerTransferWithLimits` when taking over from another party.
 The current borrower can still draw or change the APR where the market terms allow.
-Read all three values at the same block when setting your limits. Both debt
+Read all three values at the same block when setting the limits. Both debt
 limits use underlying token units.
 
 - `maxAnnualInterestBips` caps `currentState().annualInterestBips` in basis

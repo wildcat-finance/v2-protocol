@@ -292,8 +292,9 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   ///
   /// @dev totalDebts protects live shares, unpaid batches, paid claims, and protocol fees.
   ///      the market token can't be rescued. a failed surplus transfer affects only this call.
-  ///      unrelated tokens may read market state during transfer. underlying recovery holds
-  ///      the lock, and rescue still rejects entry during another guarded market operation.
+  ///      unrelated-token transfers run outside the lock, so their callbacks can still call
+  ///      into the market. underlying recovery acquires the lock; rescue still rejects entry
+  ///      during another guarded market operation.
   ///
   /// @param token token to recover; underlying assets require a fully funded, closed market.
   function rescueTokens(address token) external nonReentrantView onlyBorrower {
@@ -306,6 +307,7 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   }
 
   // ┌─ _rescueUnderlyingAsset ─────
+  /// @dev isolate `nonReentrant` here so unrelated-token rescues don't hold the lock during transfer.
   function _rescueUnderlyingAsset() internal nonReentrant {
     MarketState memory state = _getUpdatedState();
     if (!state.isClosed) revertWithSelector(BadRescueAsset_ErrorSelector);

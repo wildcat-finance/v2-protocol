@@ -21,11 +21,13 @@ import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 
 // ┌─ IRescueTokenCallback ─────────────────────────────────────────────────────
 interface IRescueTokenCallback {
+  // ░░▒▒▓▓██ [ CALLBACK INTERFACE ] ───────────────────────────────────────────
+
   // ┌─ onTokenTransfer ─────
   function onTokenTransfer() external;
 }
 
-// ┌─ RescueCallbackERC20 ─────────────────────────────────────────────────────
+// ┌─ RescueCallbackERC20 ──────────────────────────────────────────────────────
 contract RescueCallbackERC20 is MockERC20 {
   IRescueTokenCallback public callback;
 

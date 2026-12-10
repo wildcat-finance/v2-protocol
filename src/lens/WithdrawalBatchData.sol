@@ -30,6 +30,7 @@ using WithdrawalBatchDataLib for WithdrawalBatchLenderStatus global;
 using WithdrawalBatchDataLib for WithdrawalBatchDataWithLenderStatus global;
 
 /// @notice lens classification for a withdrawal batch.
+///
 /// @dev `Expired` means the recorded current batch passed its timestamp but has not been processed
 ///      into the paid or unpaid state yet.
 enum BatchStatus {
@@ -93,6 +94,7 @@ library WithdrawalBatchDataLib {
     data.scaledTotalAmount = batch.scaledTotalAmount;
     data.scaledAmountBurned = batch.scaledAmountBurned;
     data.normalizedAmountPaid = batch.normalizedAmountPaid;
+
     // stored membership keeps Expired distinct from an already processed batch.
     bool isPendingBatch = expiry != 0 && expiry == MarketAccountingReader.previousState(market).pendingWithdrawalExpiry;
     if (isPendingBatch && market.isClosed()) {
@@ -116,7 +118,8 @@ library WithdrawalBatchDataLib {
   // ┌─ fill ─────
   /// @notice fill the lender's pro-rata paid and unpaid amounts for `batch`.
   ///
-  /// @dev reopening a v2.0 or v2.1 batch can round a lender's share below what they already collected.
+  /// @dev reopening a v2.0 or v2.1 batch can round a lender's share below what they already
+  ///      collected. saturate remaining quotes at zero.
   function fill(
     WithdrawalBatchLenderStatus memory data,
     WildcatMarket market,

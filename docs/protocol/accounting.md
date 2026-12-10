@@ -135,8 +135,8 @@ Without an intervening expiry or repayment boundary, an update:
 3. applies available liquidity to the current withdrawal batch.
 
 If the current batch expired between updates, the market accrues to expiry and
-processes the batch. Accrual continues while the market stays open. At the current
-timestamp, the market applies available liquidity to any remaining current batch.
+processes the batch. If the market stays open, accrual continues to the current
+timestamp.
 
 The borrower does not pay interest on assets after they could have been reserved
 for the expiring withdrawal.

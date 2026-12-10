@@ -373,10 +373,10 @@ contract BaseAccessControls is IHooksAdministrator {
   // ┌─ addRoleProvider ─────
   /// @notice attach a provider or update its hook-local credential TTL.
   ///
-  /// @dev a new provider is classified once. only an exact true response from `isPullProvider`
-  ///      makes it pull-based. any other response makes it push-based. updating the TTL keeps
-  ///      that classification and changes the expiry of grants from this attachment. a zero-TTL
-  ///      pull credential needs a fresh check even in the same block.
+  /// @dev each attachment classifies the provider once. only an exact true response from
+  ///      `isPullProvider` makes it pull-based; any other response makes it push-based. updating
+  ///      the TTL keeps that classification and changes the expiry of grants from this attachment.
+  ///      a zero-TTL pull credential needs a fresh check even in the same block.
   function addRoleProvider(address providerAddress, uint32 timeToLive) external onlyAdministrator {
     _addRoleProvider(providerAddress, timeToLive);
   }
@@ -571,7 +571,7 @@ contract BaseAccessControls is IHooksAdministrator {
       if (!lastProvider.isNull()) {
         uint256 oldExpiry = lastProvider.calculateExpiry(status.lastApprovalTimestamp);
 
-        // replacing another attached provider's credential requires a strictly later expiry.
+        // replacing another current attachment's credential requires a strictly later expiry.
         if (!((status.lastProvider == msg.sender).or(newExpiry > oldExpiry))) {
           revert ProviderCanNotReplaceCredential();
         }
@@ -798,7 +798,7 @@ contract BaseAccessControls is IHooksAdministrator {
   ///      address plus validation data. shorter input is ignored. `status` is updated in memory
   ///      when the selected provider returns a usable credential.
   ///
-  /// @return validCredential whether hook data produced a valid credential.
+  /// @return validCredential         whether hook data produced a valid credential.
   /// @return pullProviderIndexToSkip current index of the pull attachment already tried, or uint256.max.
   function _handleHooksData(
     LenderStatus memory status,
@@ -834,9 +834,9 @@ contract BaseAccessControls is IHooksAdministrator {
 
   // ┌─ _tryValidateCredential ─────
   /// @dev calls `validateCredential` on the provider packed into the market call's raw suffix.
-  ///      returns false for an unknown provider, a reverted call, or an invalid credential. a
-  ///      successful stateful call with short returndata reverts so its side effects can't survive
-  ///      without a usable answer.
+  ///      returns false for an unknown provider, an attachment that ends during the call, a
+  ///      reverted call, or an invalid credential. a successful stateful call with short
+  ///      returndata reverts so its side effects can't survive without a usable answer.
   ///
   ///      the suffix is a packed provider address followed directly by provider data. it has no
   ///      offset or length word: `abi.encodePacked(provider, validationData)`.
