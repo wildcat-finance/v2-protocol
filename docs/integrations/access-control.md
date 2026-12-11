@@ -66,7 +66,7 @@ The administrator can:
 - deploy and attach one through a compatible factory with
   `createRoleProvider`.
 
-On first attachment, the hook probes `isPullProvider()` with `staticcall`. Only
+On each new attachment, the hook probes `isPullProvider()` with `staticcall`. Only
 a successful full-word response equal to `true` creates a pull provider. A
 revert, short response, `false`, or malformed boolean creates a non-pull
 provider. Later updates can change the TTL, but do not classify the provider
@@ -79,8 +79,9 @@ providers do not. Any approved provider can:
 - be selected for an explicit `validateCredential` call through `hooksData`.
 
 Removal uses swap-and-pop, so provider order and indices are unstable. Removing
-a provider does not rewrite lender records immediately. Its cached credentials
-become unsupported on the next validation.
+a provider voids the approvals cached from that attachment on this hooks instance.
+After re-attachment, the provider must grant the credential again or confirm it
+through a fresh pull or proof validation. It can confirm the original grant timestamp.
 
 ## Credential state and expiry
 
@@ -95,16 +96,16 @@ struct LenderStatus {
 }
 ```
 
-Only the latest credential is retained. Its expiry uses the provider's current
-TTL:
+The hook keeps the lender's latest credential. While the issuing attachment is
+current, the provider's TTL determines its expiry.
 
 ```text
-expiry = min(lastApprovalTimestamp + timeToLive, type(uint32).max)
-valid  = lastApprovalTimestamp != 0 && expiry >= block.timestamp
+expiry    = min(lastApprovalTimestamp + timeToLive, type(uint32).max)
+unexpired = lastApprovalTimestamp != 0 && expiry >= block.timestamp
 ```
 
-- Changing a TTL immediately changes the effective expiry of every credential
-  that provider issued.
+- Changing a TTL immediately changes the effective expiry of credentials from
+  the current attachment.
 - A zero-TTL pull credential is never accepted from cache. The provider is
   called on every gated interaction, including another interaction at the same
   timestamp.
@@ -125,7 +126,7 @@ than `block.timestamp`. The result must still be valid.
 A new grant can replace the current credential only if:
 
 - the caller is the recorded provider;
-- the recorded provider is no longer approved; or
+- the attachment that issued the recorded credential has ended; or
 - the new expiry is strictly later.
 
 Only `lastProvider` can revoke the credential through `revokeRole` or
@@ -198,6 +199,10 @@ It then tries to validate a credential.
 
 ### Transfers
 
+Markets with transfers enabled and no `onTransfer` callback skip hook recipient
+checks. An account blocked by `blockFromDeposits` can receive market tokens
+there, and the transfer does not mark the recipient as known.
+
 `onTransfer`:
 
 1. rejects every transfer if transfers are disabled;
@@ -208,14 +213,14 @@ It then tries to validate a credential.
 5. otherwise tries validation, requiring a credential only when transfer policy
    says so.
 
-A valid recipient becomes known for that market.
+A recipient whose credential the callback validates becomes known for that market.
 
 The registered-wrapper exception is recipient-only. It permits market-token
 transfers into the canonical wrapper but does not exempt transfers out of it.
-On `withdraw` or `redeem`, the receiver follows ordinary recipient policy: a
-known lender remains eligible after a deposit block, while an unknown blocked
-or otherwise unauthorized receiver is rejected. Sanctions checks remain
-independent and apply to both the wrapper and receiver.
+On wrapper `withdraw` or `redeem`, the same callback setting applies to the
+receiver. When the callback runs, a known lender remains eligible after a
+deposit block and an unknown blocked receiver is rejected. Market sanctions
+checks apply independently to both the wrapper and receiver.
 
 These are the original templates' credential exemptions. A custom composition
 still runs additional `_checkTransfer` rules for known recipients and the
@@ -245,26 +250,28 @@ stop execution of an already queued withdrawal.
 ## Known lenders
 
 Known-lender status is permanent and scoped to one market. An account becomes
-known after depositing or receiving market tokens with a valid credential.
+known when a deposit or transfer callback validates its credential.
 There is no method to clear it.
 
 Expiry, revocation, provider removal, and deposit blocks do not remove known
 status. A known account can still receive transfers and queue withdrawals
 without revalidation, subject to the market's other rules. A deposit block still
-stops new deposits.
+stops new deposits when the market calls `onDeposit`.
 
 ## Read-only interface
 
-- `getPreviousLenderStatus(account)` returns stored status without refreshing.
+- `getPreviousLenderStatus(account)` returns the stored record, which can
+  still contain a grant from a removed provider.
 - `getLenderStatus(account)` checks the cache and pull providers in memory. It
   cannot consume validation data or persist a refresh.
 - `getRoleProvider`, `getPullProviders`, and `getPushProviders` return current
   provider configuration. Array order is unstable.
-- `isMarketTransferRecipientAllowed(market, recipient)` rejects disabled
-  transfers. When transfers are enabled, it accepts the market's nonzero
-  `registeredWrapper()`. Other recipients follow the ordinary policy: unknown
-  blocked recipients are rejected, while unrestricted transfers, known lenders,
-  or recipients with a current credential are accepted.
+- `isMarketTransferRecipientAllowed(market, recipient)` returns `false` if
+  transfers are disabled and `true` if transfers are enabled without `onTransfer`.
+  When the callback runs, the built-in hooks accept known lenders and the
+  market's nonzero `registeredWrapper()`, reject other locally blocked recipients,
+  and check credentials when required. Custom recipient rules also apply when
+  the callback runs. The market checks sanctions separately from this view.
 
 ## Tests
 

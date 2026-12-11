@@ -24,6 +24,7 @@ pragma solidity 0.8.25;
 //  CLOSURE AND RECOVERY
 //  closeMarket()
 //  rescueTokens(...)
+//  _rescueUnderlyingAsset()
 //
 //  STATE CHECKPOINTING
 //  updateState()
@@ -166,13 +167,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   /// @param amount nonzero underlying assets to transfer from the caller.
   function repay(uint256 amount) external virtual nonReentrant sphereXGuardExternal {
     if (amount == 0) revertWithSelector(NullRepayAmount_ErrorSelector);
+    if (_isClosed()) revertWithSelector(RepayToClosedMarket_ErrorSelector);
 
     asset.safeTransferFrom(msg.sender, address(this), amount);
     emit_DebtRepaid(msg.sender, amount);
 
     MarketState memory state = _getUpdatedState(_runtimeConstant(0) != 0);
-    if (state.isClosed) revertWithSelector(RepayToClosedMarket_ErrorSelector);
-
     hooks.onRepay(amount, state, _runtimeConstant(0x24));
     uint256 currentTotalAssets = _onRepayAndGetTotalAssets(state, amount);
 
@@ -270,8 +270,9 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
 
     uint256 numBatches = _withdrawalData.unpaidBatches.length();
     for (uint256 i; i < numBatches; i++) {
-      uint256 normalizedAmountPaid = _processUnpaidWithdrawalBatch(state, availableLiquidity);
+      (uint256 normalizedAmountPaid, bool batchRemoved) = _processUnpaidWithdrawalBatch(state, availableLiquidity);
       availableLiquidity -= normalizedAmountPaid;
+      if (!batchRemoved) break;
     }
 
     if (state.scaledPendingWithdrawals != 0) {
@@ -291,19 +292,28 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   ///
   /// @dev totalDebts protects live shares, unpaid batches, paid claims, and protocol fees.
   ///      the market token can't be rescued. a failed surplus transfer affects only this call.
+  ///      unrelated-token transfers run outside the lock, so their callbacks can still call
+  ///      into the market. underlying recovery acquires the lock; rescue still rejects entry
+  ///      during another guarded market operation.
   ///
   /// @param token token to recover; underlying assets require a fully funded, closed market.
-  function rescueTokens(address token) external nonReentrant onlyBorrower {
+  function rescueTokens(address token) external nonReentrantView onlyBorrower {
     if (token == address(this)) revertWithSelector(BadRescueAsset_ErrorSelector);
     if (token == asset) {
-      MarketState memory state = _getUpdatedState();
-      if (!state.isClosed) revertWithSelector(BadRescueAsset_ErrorSelector);
-      uint256 totalDebts = state.totalDebts();
-      token.safeTransfer(msg.sender, totalAssets() - totalDebts);
-      _writeState(state, totalDebts);
+      _rescueUnderlyingAsset();
     } else {
       token.safeTransferAll(msg.sender);
     }
+  }
+
+  // ┌─ _rescueUnderlyingAsset ─────
+  /// @dev isolate `nonReentrant` here so unrelated-token rescues don't hold the lock during transfer.
+  function _rescueUnderlyingAsset() internal nonReentrant {
+    MarketState memory state = _getUpdatedState();
+    if (!state.isClosed) revertWithSelector(BadRescueAsset_ErrorSelector);
+    uint256 totalDebts = state.totalDebts();
+    asset.safeTransfer(msg.sender, totalAssets() - totalDebts);
+    _writeState(state, totalDebts);
   }
 
   // ░░▒▒▓▓██ [ STATE CHECKPOINTING ] ──────────────────────────────────────────

@@ -18,12 +18,17 @@ pragma solidity 0.8.25;
 //  test_noRepaymentTerms_StillReportsOrdinaryPenaltyDefault()
 //
 //  CLOSURE AND PROPOSAL DATA
+//  test_closedBatchQuote()
+//  test_closedBatchCollision()
+//  test_automaticClosure_ProjectsZeroDrawnPrincipalBeforeMarketWrite()
 //  test_automaticClosure_ReleasesFutureBatchAndProtectsClaimsFromRecovery()
 //  test_manualClosureBeforeDate_DoesNotReenterRepayment()
+//  test_manualClosureZerosCapacity()
 //  test_periodicProposal_ExposesRecordedWindowAndAccruedClosure()
 //
 //  ROUTE PARITY
 //  test_routes_FullLiveLenderAggregatedAndFacadeCarryNewData()
+//  test_depositCapacity_ZeroBelowOneScaledShare()
 //  _assertReads(...)
 // ═════
 
@@ -35,6 +40,8 @@ import { MarketDataV2_5 } from 'src/lens/MarketData.sol';
 import { MarketLiveDataV2_5 } from 'src/lens/MarketLiveData.sol';
 import { BatchStatus, WithdrawalBatchDataWithLenderStatus } from 'src/lens/WithdrawalBatchData.sol';
 import { PeriodicTermHooks } from 'src/access/PeriodicTermHooks.sol';
+import { IWildcatMarketRevolving } from 'src/interfaces/IWildcatMarketRevolving.sol';
+import { IMarketEventsAndErrors } from 'src/interfaces/IMarketEventsAndErrors.sol';
 import { ProductionMatrixFixture } from '../shared/ProductionMatrixFixture.sol';
 
 // ┌─ MarketLensLifecycleTest ──────────────────────────────────────────────────
@@ -173,6 +180,144 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
 
   // ░░▒▒▓▓██ [ CLOSURE AND PROPOSAL DATA ] ────────────────────────────────────
 
+  // ┌─ test_closedBatchQuote ─────
+  function test_closedBatchQuote() external {
+    for (uint256 i; i < 4; i++) {
+      MatrixCell memory cell;
+      {
+        MatrixOptions memory options = _options(MatrixMarketKind(i / 2), MatrixHooksKind.OpenTerm, 1 days);
+        if (i % 2 == 0) {
+          options.repaymentDate = 0;
+          options.repaymentPeriod = 0;
+        }
+        cell = _cell(options, uint96(i));
+      }
+      _deposit(stack, cell, MatrixAlice, 100e18);
+      if (i % 2 == 0) {
+        _close(cell);
+      } else {
+        vm.warp(cell.options.repaymentDate);
+        cell.market.updateState();
+      }
+      assertTrue(cell.market.previousState().isClosed, 'closure committed');
+      vm.prank(MatrixAlice);
+      uint32 expiry = cell.market.queueWithdrawal(40e18);
+      assertEq(expiry, vm.getBlockTimestamp(), 'zero-duration expiry');
+      assertEq(cell.market.previousState().pendingWithdrawalExpiry, expiry, 'stored pending batch');
+      WithdrawalBatchDataWithLenderStatus memory batch =
+        core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(uint256(batch.batch.status), uint256(BatchStatus.Pending), 'pending until expiry');
+      assertEq(batch.batch.scaledAmountBurned, batch.batch.scaledTotalAmount, 'fully funded');
+      assertEq(batch.lenderStatus.normalizedAmountOwed, 40e18, 'claim still owed');
+      assertEq(batch.lenderStatus.availableWithdrawalAmount, 0, 'not collectible yet');
+      vm.expectRevert(bytes4(keccak256('WithdrawalBatchNotExpired()')));
+      cell.market.getAvailableWithdrawalAmount(MatrixAlice, expiry);
+      vm.expectRevert(bytes4(keccak256('WithdrawalBatchNotExpired()')));
+      cell.market.executeWithdrawal(MatrixAlice, expiry);
+      vm.roll(vm.getBlockNumber() + 1);
+      batch = core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(uint256(batch.batch.status), uint256(BatchStatus.Pending), 'same timestamp remains pending');
+      assertEq(batch.lenderStatus.availableWithdrawalAmount, 0, 'new block does not release claim');
+      vm.expectRevert(bytes4(keccak256('WithdrawalBatchNotExpired()')));
+      cell.market.executeWithdrawal(MatrixAlice, expiry);
+      vm.warp(uint256(expiry) + 1);
+      batch = core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(uint256(batch.batch.status), uint256(BatchStatus.Complete), 'expiry releases claim before a write');
+      assertEq(batch.lenderStatus.availableWithdrawalAmount, 40e18, 'lens quote after expiry');
+      assertEq(cell.market.getAvailableWithdrawalAmount(MatrixAlice, expiry), 40e18, 'native quote after expiry');
+      uint256 lenderBalance = stack.asset.balanceOf(MatrixAlice);
+      assertEq(cell.market.executeWithdrawal(MatrixAlice, expiry), 40e18, 'claim paid after expiry');
+      assertEq(stack.asset.balanceOf(MatrixAlice) - lenderBalance, 40e18, 'full payment');
+      batch = core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(batch.lenderStatus.availableWithdrawalAmount, 0, 'claim collected');
+    }
+  }
+
+  // ┌─ test_closedBatchCollision ─────
+  function test_closedBatchCollision() external {
+    for (uint256 i; i < 4; i++) {
+      MatrixCell memory cell;
+      {
+        MatrixOptions memory options = _options(MatrixMarketKind(i / 2), MatrixHooksKind.OpenTerm, 1 days);
+        options.withdrawalBatchDuration = 2 days;
+        if (i % 2 == 0) {
+          options.repaymentDate = 0;
+          options.repaymentPeriod = 0;
+        }
+        cell = _cell(options, uint96(i));
+      }
+      _deposit(stack, cell, MatrixAlice, 100e18);
+      vm.prank(MatrixAlice);
+      uint32 oldExpiry = cell.market.queueWithdrawal(40e18);
+      vm.warp(oldExpiry);
+      if (i % 2 == 0) {
+        _close(cell);
+      } else {
+        cell.market.updateState();
+      }
+
+      // closure releases the existing claim, even at its expiry timestamp.
+      assertTrue(cell.market.previousState().isClosed, 'closure committed');
+      assertEq(cell.market.getAvailableWithdrawalAmount(MatrixAlice, oldExpiry), 40e18, 'old quote executable');
+      assertEq(cell.market.executeWithdrawal(MatrixAlice, oldExpiry), 40e18, 'old claim paid');
+      vm.prank(MatrixAlice);
+      uint32 expiry = cell.market.queueWithdrawal(20e18);
+      assertEq(expiry, uint256(oldExpiry) + 1, 'occupied timestamp key');
+
+      for (uint256 j; j < 2; j++) {
+        vm.warp(uint256(oldExpiry) + j);
+        assertEq(cell.market.previousState().pendingWithdrawalExpiry, expiry, 'stored pending batch');
+        WithdrawalBatchDataWithLenderStatus memory batch =
+          core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+        assertEq(uint256(batch.batch.status), uint256(BatchStatus.Pending), 'pending until expiry');
+        assertEq(batch.lenderStatus.normalizedAmountOwed, 20e18, 'claim still owed');
+        assertEq(batch.lenderStatus.availableWithdrawalAmount, 0, 'not collectible yet');
+        vm.expectRevert(bytes4(keccak256('WithdrawalBatchNotExpired()')));
+        cell.market.getAvailableWithdrawalAmount(MatrixAlice, expiry);
+        vm.expectRevert(bytes4(keccak256('WithdrawalBatchNotExpired()')));
+        cell.market.executeWithdrawal(MatrixAlice, expiry);
+      }
+
+      vm.warp(uint256(expiry) + 1);
+      WithdrawalBatchDataWithLenderStatus memory released =
+        core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(uint256(released.batch.status), uint256(BatchStatus.Complete), 'expiry releases claim before a write');
+      assertEq(released.lenderStatus.availableWithdrawalAmount, 20e18, 'lens quote after expiry');
+      assertEq(cell.market.getAvailableWithdrawalAmount(MatrixAlice, expiry), 20e18, 'native quote after expiry');
+      uint256 lenderBalance = stack.asset.balanceOf(MatrixAlice);
+      assertEq(cell.market.executeWithdrawal(MatrixAlice, expiry), 20e18, 'claim paid after expiry');
+      assertEq(stack.asset.balanceOf(MatrixAlice) - lenderBalance, 20e18, 'full payment');
+      released = core.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
+      assertEq(released.lenderStatus.availableWithdrawalAmount, 0, 'claim collected');
+    }
+  }
+
+  // ┌─ test_automaticClosure_ProjectsZeroDrawnPrincipalBeforeMarketWrite ─────
+  function test_automaticClosure_ProjectsZeroDrawnPrincipalBeforeMarketWrite() external {
+    MatrixCell memory cell = _cell(_options(MatrixMarketKind.Revolving, MatrixHooksKind.OpenTerm, 1 days), 0);
+    IWildcatMarketRevolving revolving = IWildcatMarketRevolving(address(cell.market));
+    _fundAndBorrow(cell);
+    vm.warp(cell.options.repaymentDate);
+    MarketDataV2_5 memory data = _assertReads(cell, true);
+    assertFalse(data.market.isClosed, 'unfunded market stays open');
+    assertEq(data.drawnAmount.value, 80e18, 'open principal');
+
+    vm.prank(MatrixBorrower);
+    stack.asset.transfer(address(cell.market), 80e18);
+    data = _assertReads(cell, false);
+    assertTrue(data.market.isClosed, 'fully funded closure projected');
+    assertFalse(cell.market.previousState().isClosed, 'closure still unwritten');
+    assertEq(revolving.drawnAmount(), 80e18, 'direct funding leaves stored principal');
+    assertTrue(data.drawnAmount.isPresent, 'revolving principal still present');
+    assertEq(data.drawnAmount.value, 0, 'projected closed principal');
+
+    cell.market.updateState();
+    assertTrue(cell.market.previousState().isClosed, 'closure committed');
+    assertEq(revolving.drawnAmount(), 0, 'stored principal cleared');
+    MarketDataV2_5 memory committed = _assertReads(cell, false);
+    assertEq(abi.encode(committed.drawnAmount), abi.encode(data.drawnAmount), 'principal agrees across the write');
+  }
+
   // ┌─ test_automaticClosure_ReleasesFutureBatchAndProtectsClaimsFromRecovery ─────
   function test_automaticClosure_ReleasesFutureBatchAndProtectsClaimsFromRecovery() external {
     for (uint256 i; i < 2; i++) {
@@ -197,6 +342,7 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
       MarketDataV2_5 memory data = _assertReads(cell, false);
       assertFalse(cell.market.previousState().isClosed, 'closure still unwritten');
       assertTrue(data.market.isClosed, 'accrued closure');
+      assertEq(data.liquidity.maximumDeposit, 0, 'automatic closure stops deposits');
       assertEq(data.liquidity.totalDebts, 100e18, 'live shares plus paid claims');
       assertEq(data.liquidity.recoverableUnderlying, 7e18, 'only surplus recoverable');
       batch = lens.getWithdrawalBatchDataWithLenderStatus(address(cell.market), expiry, MatrixAlice);
@@ -233,7 +379,51 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
     vm.warp(uint256(cell.options.repaymentDate) + 2 days);
     MarketDataV2_5 memory data = _assertReads(cell, false);
     assertTrue(data.market.isClosed, 'remains closed');
+    assertFalse(data.drawnAmount.isPresent, 'standard market has no drawn principal field');
     assertEq(data.lifecycle.defaultedAt, 0, 'no debt to default');
+  }
+
+  // ┌─ test_manualClosureZerosCapacity ─────
+  function test_manualClosureZerosCapacity() external {
+    for (uint256 model; model < 2; ++model) {
+      for (uint256 scheduled; scheduled < 2; ++scheduled) {
+        MatrixOptions memory options = _options(MatrixMarketKind(model), MatrixHooksKind.OpenTerm, 0);
+        if (scheduled == 0) options.repaymentDate = 0;
+        MatrixCell memory cell = _cell(options, uint96(model * 2 + scheduled));
+        _deposit(stack, cell, MatrixAlice, 100_000e18);
+        _borrow(cell, 80_000e18);
+        _approveBorrower(stack, cell, 80_000e18);
+        assertEq(cell.market.maximumDeposit(), 900_000e18, 'open-market capacity');
+        MarketDataV2_5 memory data = _assertReads(cell, false);
+        assertFalse(data.market.isClosed, 'market still open');
+        assertEq(data.liquidity.maximumDeposit, 900_000e18, 'open-market lens capacity');
+
+        _close(cell);
+
+        assertTrue(cell.market.previousState().isClosed, 'manual closure committed');
+        assertEq(cell.market.totalSupply(), 100_000e18, 'outstanding supply retained');
+        assertEq(cell.market.totalAssets(), 100_000e18, 'closure fully funded');
+        assertEq(cell.market.maximumDeposit(), 0, 'closed-market deposit capacity');
+        assertEq(cell.market.borrowableAssets(), 0, 'borrow view handles closure');
+        data = _assertReads(cell, false);
+        assertTrue(data.market.isClosed, 'full and live lens report closure');
+        assertEq(data.liquidity.maximumDeposit, 0, 'full and live lens report no deposit capacity');
+
+        _fundAndApprove(stack, cell, MatrixAlice, 900_000e18);
+        uint256 lenderAssets = stack.asset.balanceOf(MatrixAlice);
+        vm.prank(MatrixAlice);
+        vm.expectRevert(bytes4(keccak256('DepositToClosedMarket()')));
+        cell.market.depositUpTo(900_000e18);
+        assertEq(stack.asset.balanceOf(MatrixAlice), lenderAssets, 'failed deposit transfers no assets');
+        assertEq(cell.market.totalAssets(), 100_000e18, 'failed deposit preserves backing');
+        assertEq(cell.market.totalSupply(), 100_000e18, 'failed deposit mints no shares');
+
+        vm.warp(scheduled == 0 ? vm.getBlockTimestamp() + 30 days : options.repaymentDate);
+        data = _assertReads(cell, false);
+        assertTrue(data.market.isClosed, 'market stays closed');
+        assertEq(data.liquidity.maximumDeposit, 0, 'capacity stays zero after time passes');
+      }
+    }
   }
 
   // ┌─ test_periodicProposal_ExposesRecordedWindowAndAccruedClosure ─────
@@ -316,6 +506,39 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
       assertEq(all.length, 2, 'both factories aggregated');
       assertEq(abi.encode(all[0]), abi.encode(core.getMarketDataV2(markets[i])), 'standard aggregate');
       assertEq(abi.encode(all[1]), abi.encode(core.getMarketDataV2(markets[i + 3])), 'revolving aggregate');
+    }
+  }
+
+  // ┌─ test_depositCapacity_ZeroBelowOneScaledShare ─────
+  function test_depositCapacity_ZeroBelowOneScaledShare() external {
+    for (uint256 i; i < 2; i++) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(i));
+      options.maxTotalSupply = 7;
+      options.annualInterestBips = 10_000;
+      options.commitmentFeeBips = 5_000;
+      MatrixCell memory cell = _cell(options, uint96(i));
+      _deposit(stack, cell, MatrixAlice, 2);
+      vm.warp(cell.deployedAt + 365 days);
+
+      // one scaled share now costs 2 underlying units on the standard market and 1.5 on the undrawn revolver.
+      uint256 capacity = options.maxTotalSupply - cell.market.totalSupply();
+      _fundAndApprove(stack, cell, MatrixAlice, 6);
+      vm.prank(MatrixAlice);
+      assertEq(cell.market.depositUpTo(5), capacity, 'full cap gap accepted');
+      assertEq(cell.market.totalSupply(), 6, 'one unit below cap');
+      assertEq(_assertReads(cell, false).liquidity.maximumDeposit, 0, 'sub-share capacity');
+      vm.prank(MatrixAlice);
+      vm.expectRevert(IMarketEventsAndErrors.NullMintAmount.selector);
+      cell.market.depositUpTo(2);
+
+      vm.prank(MatrixBorrower);
+      cell.market.setMaxTotalSupply(8);
+      uint256 quoted = _assertReads(cell, false).liquidity.maximumDeposit;
+      assertEq(quoted, 2, 'first usable deposit');
+      uint256 scaledBefore = cell.market.scaledBalanceOf(MatrixAlice);
+      vm.prank(MatrixAlice);
+      cell.market.deposit(quoted);
+      assertEq(cell.market.scaledBalanceOf(MatrixAlice), scaledBefore + 1, 'quoted deposit mints one share');
     }
   }
 

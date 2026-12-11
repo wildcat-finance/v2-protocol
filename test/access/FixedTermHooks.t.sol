@@ -160,23 +160,29 @@ contract FixedTermHooksTest is TestKernel {
   // ┌─ test_metadata_IsCanonical ─────
   function test_metadata_IsCanonical() external view {
     assertEq(hooks.version(), 'FixedTermHooks', 'version');
-    assertEq(hooks.MaximumLoanTerm(), 365 days, 'maximum loan term');
+    assertEq(hooks.MaximumLoanTerm(), 730 days, 'maximum loan term');
   }
 
   // ┌─ test_onCreateMarket_ValidatesTermData ─────
   function test_onCreateMarket_ValidatesTermData() external {
     DeployMarketInputs memory inputs;
+    inputs.hooks = _requestedConfig(hooks, false, false, false);
     vm.expectRevert(FixedTermPolicy.FixedTermNotProvided.selector);
     hooks.onCreateMarket(address(this), MarketA, inputs, '');
 
     vm.expectRevert(FixedTermPolicy.InvalidFixedTerm.selector);
     hooks.onCreateMarket(address(this), MarketA, inputs, abi.encode(uint32(block.timestamp - 1)));
 
+    uint32 latestMaturity = uint32(block.timestamp + 730 days);
     vm.expectRevert(FixedTermPolicy.InvalidFixedTerm.selector);
-    hooks.onCreateMarket(address(this), MarketA, inputs, abi.encode(uint32(block.timestamp + 365 days + 1)));
+    hooks.onCreateMarket(address(this), MarketA, inputs, abi.encode(latestMaturity + 1));
 
-    _createMarket(hooks, MarketD, _requestedConfig(hooks, false, false, false), abi.encode(uint32(block.timestamp)));
+    hooks.onCreateMarket(address(this), MarketD, inputs, abi.encode(uint32(block.timestamp)));
     assertEq(hooks.getHookedMarket(MarketD).fixedTermEndTime, block.timestamp, 'zero term');
+
+    inputs.repaymentDate = latestMaturity;
+    hooks.onCreateMarket(address(this), MarketA, inputs, abi.encode(latestMaturity));
+    assertEq(hooks.getHookedMarket(MarketA).fixedTermEndTime, latestMaturity, 'maximum term');
   }
 
   // ┌─ test_onCreateMarket_PreservesTermPermissionsAndBatchReads ─────

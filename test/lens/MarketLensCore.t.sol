@@ -25,11 +25,14 @@ pragma solidity 0.8.25;
 //  WITHDRAWAL DATA
 //  test_withdrawalReads_MapPendingExpiredUnpaidCompleteAndUnknown()
 //  test_withdrawalReads_WideOwnershipAndAccruedUnpaidAmount()
+//  test_withdrawalReads_ReopenedLegacyBatchPreservesLenderQuotes()
+//  test_withdrawalReads_PaidShareBelowWithdrawnPreservesUnpaidClaim()
 // ═════
 
 import { OpenTermHooks } from 'src/access/OpenTermHooks.sol';
 import { IHooks } from 'src/access/IHooks.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
+import { WildcatMarket } from 'src/market/WildcatMarket.sol';
 import { HooksInstanceKind } from 'src/lens/HooksConfigData.sol';
 import { LenderAccountData } from 'src/lens/LenderAccountData.sol';
 import { LenderAccountQuery, LenderAccountQueryResult } from 'src/lens/MarketData.sol';
@@ -113,7 +116,7 @@ contract MarketLensCoreTest is MarketFixture {
     assertEq(data.totalSupply, state.totalSupply(), 'supply');
     assertEq(data.totalAssets, fixture.market.totalAssets(), 'assets');
     assertEq(data.scaleFactor, state.scaleFactor, 'scale factor');
-    assertEq(data.coverageLiquidity, state.liquidityRequired(), 'coverage');
+    assertEq(data.coverageLiquidity, fixture.market.coverageLiquidity(), 'native coverage');
 
     address[] memory markets = new address[](1);
     markets[0] = address(fixture.market);
@@ -218,7 +221,7 @@ contract MarketLensCoreTest is MarketFixture {
   }
 
   // ┌─ _assertLiveParity ─────
-  function _assertLiveParity(MarketData memory full, MarketLiveDataV2_5 memory current) internal pure {
+  function _assertLiveParity(MarketData memory full, MarketLiveDataV2_5 memory current) internal view {
     assertEq(current.market, full.marketToken.token, 'live market');
     assertEq(current.isClosed, full.isClosed, 'live closed');
     assertEq(current.protocolFeeBips, full.protocolFeeBips, 'live protocol fee');
@@ -231,6 +234,7 @@ contract MarketLensCoreTest is MarketFixture {
     assertEq(current.pendingWithdrawalExpiry, full.pendingWithdrawalExpiry, 'live expiry');
     assertEq(current.timeDelinquent, full.timeDelinquent, 'live delinquency');
     assertEq(current.coverageLiquidity, full.coverageLiquidity, 'live coverage');
+    assertEq(current.coverageLiquidity, WildcatMarket(current.market).coverageLiquidity(), 'native live coverage');
   }
 
   // ┌─ test_periodicMarketRead_MapsTermConfigurationAndClosure ─────
@@ -414,5 +418,66 @@ contract MarketLensCoreTest is MarketFixture {
     assertEq(data.batch.normalizedTotalAmount, total + 3, 'paid and accrued unpaid total');
     assertEq(data.lenderStatus.normalizedAmountOwed, 4, 'remaining accrued claim');
     assertEq(data.lenderStatus.availableWithdrawalAmount, 0, 'paid claim already collected');
+  }
+
+  // ┌─ test_withdrawalReads_ReopenedLegacyBatchPreservesLenderQuotes ─────
+  function test_withdrawalReads_ReopenedLegacyBatchPreservesLenderQuotes() external {
+    address market = address(fixture.market);
+    uint32 expiry = 1;
+
+    // the first lender collected four units. their share of the reopened batch now rounds down to three.
+    vm.mockCall(market, abi.encodeWithSelector(fixture.market.previousState.selector), new bytes(14 * 32));
+    vm.mockCall(
+      market,
+      abi.encodeWithSelector(fixture.market.getWithdrawalBatch.selector, expiry),
+      abi.encode(uint104(3), uint104(3), uint128(5))
+    );
+    vm.mockCall(
+      market,
+      abi.encodeWithSelector(fixture.market.getAccountWithdrawalStatus.selector, Lender, expiry),
+      abi.encode(uint104(2), uint128(4))
+    );
+    vm.mockCall(
+      market,
+      abi.encodeWithSelector(fixture.market.getAccountWithdrawalStatus.selector, SecondLender, expiry),
+      abi.encode(uint104(1), uint128(0))
+    );
+
+    address[] memory lenders = new address[](2);
+    lenders[0] = Lender;
+    lenders[1] = SecondLender;
+    (, WithdrawalBatchLenderStatus[] memory statuses) =
+      core.getWithdrawalBatchDataWithLendersStatus(market, expiry, lenders);
+    assertEq(statuses[0].normalizedAmountWithdrawn, 4, 'amount collected');
+    assertEq(statuses[0].normalizedAmountOwed, 0, 'remaining claim');
+    assertEq(statuses[0].availableWithdrawalAmount, 0, 'collectible amount');
+    assertEq(statuses[1].normalizedAmountOwed, 1, 'second lender claim');
+    assertEq(statuses[1].availableWithdrawalAmount, 1, 'second lender collectible amount');
+  }
+
+  // ┌─ test_withdrawalReads_PaidShareBelowWithdrawnPreservesUnpaidClaim ─────
+  function test_withdrawalReads_PaidShareBelowWithdrawnPreservesUnpaidClaim() external {
+    address market = address(fixture.market);
+    uint32 expiry = 1;
+    bytes memory batchQuery = abi.encodeWithSelector(fixture.market.getWithdrawalBatch.selector, expiry);
+    bytes memory legacyBatch = abi.encode(uint104(6), uint104(2), uint128(2));
+    vm.mockCall(market, batchQuery, bytes.concat(legacyBatch, abi.encode(uint128(0))));
+    vm.mockCall(
+      market,
+      abi.encodeWithSelector(fixture.market.getAccountWithdrawalStatus.selector, Lender, expiry),
+      abi.encode(uint104(3), uint128(2))
+    );
+
+    WithdrawalBatchDataWithLenderStatus memory data =
+      core.getWithdrawalBatchDataWithLenderStatus(market, expiry, Lender);
+    assertEq(data.lenderStatus.normalizedAmountWithdrawn, 2, 'amount collected');
+    assertEq(data.lenderStatus.normalizedAmountOwed, 1, 'unpaid claim');
+    assertEq(data.lenderStatus.availableWithdrawalAmount, 0, 'collectible amount');
+
+    vm.mockCall(market, abi.encodeWithSelector(fixture.market.previousState.selector), new bytes(14 * 32));
+    vm.mockCall(market, batchQuery, legacyBatch);
+    assertEq(
+      abi.encode(core.getWithdrawalBatchDataWithLenderStatus(market, expiry, Lender)), abi.encode(data), 'legacy quote'
+    );
   }
 }
