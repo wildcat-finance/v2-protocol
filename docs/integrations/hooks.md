@@ -23,6 +23,9 @@ contract with its existing public configuration. See
 
 Callbacks carrying `MarketState` use its current fifteen-word tuple, including
 `withdrawalRemainder`. Earlier fourteen-word inputs produce different selectors.
+In v2.5.11 the last field of `DeployMarketInputs` is `annualInterestUnits`.
+This changes both deployment selectors and the mandatory `onCreateMarket`
+callback. Standard and revolving factories require hooks built for these units.
 Select a hook implementation that matches the market's tuple; family names and
 callback flags alone do not establish compatibility. See
 [accounting tuple compatibility](./lenses.md#accounting-tuple-compatibility).
@@ -119,9 +122,10 @@ enabled bit. A feature must declare the callbacks it requires at construction.
   All three supplied templates require this callback and reject changes from
   an enabled repayment date. Custom templates must enable the callback to
   enforce the same capacity freeze.
-- `setAnnualInterestAndReserveRatioBips` calls
-  `onSetAnnualInterestAndReserveRatioBips`. The hook returns the APR and reserve
-  ratio the market will validate and apply.
+- `setAnnualInterestUnitsAndReserveRatioBips` calls
+  `onSetAnnualInterestAndReserveRatioBips`. It retains the v2.5 callback
+  selector. On v2.5.11 markets the APR input and output use 20 ppm per unit.
+  The reserve ratio stays in basis points.
 - `setProtocolFeeBips` calls `onSetProtocolFeeBips` before the factory-supplied
   fee takes effect.
 - `executePendingAnnualInterestBipsReduction` uses a separate flag and calls
@@ -138,7 +142,7 @@ It is not an `IHooks.on*` callback.
 bounds:
 
 ```text
-annualInterestBips          0 .. 10_000
+annualInterestUnits         0 .. 50_000
 delinquencyFeeBips          0 .. 10_000
 withdrawalBatchDuration     0 .. 365 days
 reserveRatioBips            0 .. 10_000

@@ -61,9 +61,9 @@ struct ExecuteWithdrawalInputs {
 }
 
 struct AprUpdateInputs {
-  uint16 annualInterestBips;
+  uint16 annualInterestUnits;
   uint16 reserveRatioBips;
-  uint16 annualInterestBipsToReturn;
+  uint16 annualInterestUnitsToReturn;
   uint16 reserveRatioBipsToReturn;
 }
 
@@ -386,12 +386,12 @@ contract HooksConfigTest is TestKernel {
   )
     external
   {
-    hooks.setAnnualInterestAndReserveRatioBips(inputs.annualInterestBipsToReturn, inputs.reserveRatioBipsToReturn);
+    hooks.setAnnualInterestUnitsAndReserveRatioBips(inputs.annualInterestUnitsToReturn, inputs.reserveRatioBipsToReturn);
     HooksConfig config = _configure(state, configInput);
     bytes memory returnData = _call(
       abi.encodePacked(
         abi.encodeWithSelector(
-          caller.setAnnualInterestAndReserveRatioBips.selector, inputs.annualInterestBips, inputs.reserveRatioBips
+          caller.setAnnualInterestUnitsAndReserveRatioBips.selector, inputs.annualInterestUnits, inputs.reserveRatioBips
         ),
         extraData
       )
@@ -400,19 +400,19 @@ contract HooksConfigTest is TestKernel {
       config.useOnSetAnnualInterestAndReserveRatioBips(),
       abi.encodeWithSelector(
         IHooks.onSetAnnualInterestAndReserveRatioBips.selector,
-        inputs.annualInterestBips,
+        inputs.annualInterestUnits,
         inputs.reserveRatioBips,
         state,
         extraData
       ),
       extraData.length
     );
-    (uint16 returnedAnnualInterestBips, uint16 returnedReserveRatioBips) = abi.decode(returnData, (uint16, uint16));
+    (uint16 returnedAnnualInterestUnits, uint16 returnedReserveRatioBips) = abi.decode(returnData, (uint16, uint16));
     assertEq(
-      returnedAnnualInterestBips,
+      returnedAnnualInterestUnits,
       config.useOnSetAnnualInterestAndReserveRatioBips()
-        ? inputs.annualInterestBipsToReturn
-        : inputs.annualInterestBips,
+        ? inputs.annualInterestUnitsToReturn
+        : inputs.annualInterestUnits,
       'annual interest return'
     );
     assertEq(
@@ -479,6 +479,6 @@ contract HooksConfigTest is TestKernel {
     caller.setConfig(configInput.toHooksConfig());
 
     vm.expectRevert();
-    caller.setAnnualInterestAndReserveRatioBips(100, 200);
+    caller.setAnnualInterestUnitsAndReserveRatioBips(500, 200);
   }
 }

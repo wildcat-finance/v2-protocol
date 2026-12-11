@@ -36,7 +36,7 @@ abstract contract MarketMatrixFixture is MarketFixture {
     uint8[] hooksKinds;
     bool[] revolving;
     uint32[] fixedTermEnds;
-    uint16[] commitmentFeeBips;
+    uint16[] commitmentFeeUnits;
   }
 
   uint8 internal constant OpenTerm = 0;
@@ -62,7 +62,7 @@ abstract contract MarketMatrixFixture is MarketFixture {
     matrix.hooksKinds = new uint8[](MatrixSize);
     matrix.revolving = new bool[](MatrixSize);
     matrix.fixedTermEnds = new uint32[](MatrixSize);
-    matrix.commitmentFeeBips = new uint16[](MatrixSize);
+    matrix.commitmentFeeUnits = new uint16[](MatrixSize);
     MockRoleProvider provider = MockRoleProvider(_deployCode('test/mocks/MockRoleProvider.sol:MockRoleProvider'));
 
     for (uint256 i; i < MatrixSize; i++) {
@@ -78,7 +78,7 @@ abstract contract MarketMatrixFixture is MarketFixture {
       matrix.hooksKinds[i] = hooksKind;
       matrix.revolving[i] = isRevolving;
       matrix.fixedTermEnds[i] = fixedTermEnd;
-      matrix.commitmentFeeBips[i] = isRevolving ? 200 : 0;
+      matrix.commitmentFeeUnits[i] = isRevolving ? 1_000 : 0;
     }
   }
 

@@ -15,7 +15,7 @@ pragma solidity 0.8.25;
 //  SANCTIONS STATUS
 //  setSanctioned(...)
 //  isSanctioned(...)
-//  isFlaggedByChainalysis(...)
+//  isSanctioned(...)
 //
 //  ESCROW CREATION
 //  createEscrow(...)
@@ -30,7 +30,7 @@ pragma solidity 0.8.25;
 //
 //  REVOLVING CONFIGURATION
 //  setRevolvingMarketCommitmentFeeResponse(...)
-//  getRevolvingMarketCommitmentFeeBips()
+//  getRevolvingMarketCommitmentFeeUnits()
 //
 //  LENS METADATA
 //  setLensHooksTemplate(...)
@@ -52,7 +52,7 @@ pragma solidity 0.8.25;
 //
 //  CONFIGURATION CALLBACKS
 //  onSetMaxTotalSupply(...)
-//  setAnnualInterestAndReserveRatioBips(...)
+//  setAnnualInterestUnitsAndReserveRatioBips(...)
 //  onSetAnnualInterestAndReserveRatioBips(...)
 //  onSetProtocolFeeBips(...)
 //  onNukeFromOrbit(...)
@@ -65,6 +65,7 @@ pragma solidity 0.8.25;
 import { IHooks } from 'src/access/IHooks.sol';
 import { HooksTemplate } from 'src/IHooksFactory.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
+import { MarketAccrual } from 'src/market/MarketAccrual.sol';
 import { WildcatMarketConfig } from 'src/market/WildcatMarketConfig.sol';
 import { MarketParameters } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { INukeProtectionMarket } from 'src/interfaces/INukeProtectionMarket.sol';
@@ -110,8 +111,8 @@ contract HookDispatchSentinelMock {
     return sanctioned[account];
   }
 
-  // ┌─ isFlaggedByChainalysis ─────
-  function isFlaggedByChainalysis(address account) external view returns (bool) {
+  // ┌─ isSanctioned ─────
+  function isSanctioned(address account) external view returns (bool) {
     return sanctioned[account];
   }
 
@@ -130,7 +131,7 @@ contract HookDispatchSentinelMock {
 }
 
 // ┌─ HookDispatchFactoryMock ──────────────────────────────────────────────────
-contract HookDispatchFactoryMock {
+contract HookDispatchFactoryMock is MarketAccrual {
   MarketParameters internal _parameters;
   address internal _lensHooksTemplate = address(0x7E4);
   uint256 internal _revolvingCommitmentFeeResponse = 500;
@@ -187,8 +188,8 @@ contract HookDispatchFactoryMock {
     _revolvingCommitmentFeeReverts = shouldRevert;
   }
 
-  // ┌─ getRevolvingMarketCommitmentFeeBips ─────
-  function getRevolvingMarketCommitmentFeeBips() external view returns (uint16) {
+  // ┌─ getRevolvingMarketCommitmentFeeUnits ─────
+  function getRevolvingMarketCommitmentFeeUnits() external view returns (uint16) {
     uint256 response = _revolvingCommitmentFeeResponse;
     uint256 responseSize = _revolvingCommitmentFeeResponseSize;
     bool shouldRevert = _revolvingCommitmentFeeReverts;
@@ -237,7 +238,7 @@ contract HookDispatchMock {
   uint256 public capacityOnDeposit;
   bool public closedOnRepay;
   bool internal _replaceAprAndReserveRatio;
-  uint16 internal _annualInterestBips;
+  uint16 internal _annualInterestUnits;
   uint16 internal _reserveRatioBips;
 
   // ░░▒▒▓▓██ [ LENDER CALLBACKS ] ─────────────────────────────────────────────
@@ -350,34 +351,34 @@ contract HookDispatchMock {
     );
   }
 
-  // ┌─ setAnnualInterestAndReserveRatioBips ─────
-  function setAnnualInterestAndReserveRatioBips(uint16 annualInterestBips, uint16 reserveRatioBips) external {
+  // ┌─ setAnnualInterestUnitsAndReserveRatioBips ─────
+  function setAnnualInterestUnitsAndReserveRatioBips(uint16 annualInterestUnits, uint16 reserveRatioBips) external {
     _replaceAprAndReserveRatio = true;
-    _annualInterestBips = annualInterestBips;
+    _annualInterestUnits = annualInterestUnits;
     _reserveRatioBips = reserveRatioBips;
   }
 
   // ┌─ onSetAnnualInterestAndReserveRatioBips ─────
   function onSetAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState calldata intermediateState,
     bytes calldata extraData
   )
     external
-    returns (uint16 updatedAnnualInterestBips, uint16 updatedReserveRatioBips)
+    returns (uint16 updatedAnnualInterestUnits, uint16 updatedReserveRatioBips)
   {
     _calls.push(
       abi.encodeWithSelector(
         IHooks.onSetAnnualInterestAndReserveRatioBips.selector,
-        annualInterestBips,
+        annualInterestUnits,
         reserveRatioBips,
         intermediateState,
         extraData
       )
     );
-    if (_replaceAprAndReserveRatio) return (_annualInterestBips, _reserveRatioBips);
-    return (annualInterestBips, reserveRatioBips);
+    if (_replaceAprAndReserveRatio) return (_annualInterestUnits, _reserveRatioBips);
+    return (annualInterestUnits, reserveRatioBips);
   }
 
   // ┌─ onSetProtocolFeeBips ─────

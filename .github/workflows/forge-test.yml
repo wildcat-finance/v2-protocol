@@ -4,9 +4,11 @@ on:
   pull_request:
     branches:
       - audit/v2.5
+      - audit/v2.5-remediations
   push:
     branches:
       - audit/v2.5
+      - audit/v2.5-scope-changes
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,7 @@ jobs:
   forge-test:
     name: Forge test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,14 +42,19 @@ jobs:
           test "$(git submodule status | wc -l)" -eq 4
           ! git submodule status | grep -Eq '^[-+U]'
 
-      - name: Read Foundry version
-        id: foundry-version
-        run: echo "version=$(cat .foundry-version)" >> "$GITHUB_OUTPUT"
+      - name: Identify Forge build inputs
+        id: build-inputs
+        run: |
+          echo "version=$(cat .foundry-version)" >> "$GITHUB_OUTPUT"
+          # The lib tree includes the exact submodule commits.
+          inputs=$(git ls-tree HEAD -- .foundry-version .gitmodules foundry.toml remappings.txt lib script src test |
+            git hash-object --stdin)
+          echo "hash=$inputs" >> "$GITHUB_OUTPUT"
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09 # v1.9.1
         with:
-          version: ${{ steps.foundry-version.outputs.version }}
+          version: ${{ steps.build-inputs.outputs.version }}
           cache: false
 
       - name: Verify toolchain contract
@@ -59,6 +66,19 @@ jobs:
           all_sources="$(find src script test -type f -name '*.sol' | wc -l)"
           pinned_sources="$(grep -rlx --include='*.sol' 'pragma solidity 0.8.25;' src script test | wc -l)"
           test "$all_sources" -eq "$pinned_sources"
+
+      - name: Check quoted APY against the decimal reference
+        run: |
+          python3 -B test/reference/quoted_apy.py
+          python3 -B test/reference/quoted_apy_16bit.py
+
+      - name: Cache Forge compiler artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            out/
+            cache/solidity-files-cache.json
+          key: forge-default-${{ runner.os }}-${{ runner.arch }}-${{ steps.build-inputs.outputs.hash }}
 
       - name: Run canonical test suite
         run: forge test --summary

@@ -43,7 +43,7 @@ contract FeeMathTest is TestKernel {
     state.timeDelinquent = 1000;
     state.isDelinquent = true;
     uint256 delinquencyGracePeriod = 0;
-    state.annualInterestBips = 1000;
+    state.annualInterestUnits = 5_000;
     state.scaledTotalSupply = uint104(uint256(1e18).rayDiv(RAY));
     vm.warp(365 days);
     state.scaleFactor = uint112(RAY);
@@ -66,7 +66,7 @@ contract FeeMathTest is TestKernel {
     state.timeDelinquent = 1000;
     state.isDelinquent = true;
     uint256 delinquencyGracePeriod = 0;
-    state.annualInterestBips = 1000;
+    state.annualInterestUnits = 5_000;
     state.scaledTotalSupply = uint104(uint256(1e18).rayDiv(RAY));
     vm.warp(365 days);
     state.scaleFactor = uint112(RAY);
@@ -90,7 +90,7 @@ contract FeeMathTest is TestKernel {
     state.timeDelinquent = 1000;
     state.isDelinquent = true;
     uint256 delinquencyGracePeriod = 0;
-    state.annualInterestBips = 1000;
+    state.annualInterestUnits = 5_000;
     state.scaledTotalSupply = uint104(uint256(1e18).rayDiv(RAY));
     vm.warp(365 days);
     state.scaleFactor = uint112(RAY);
@@ -113,7 +113,7 @@ contract FeeMathTest is TestKernel {
     state.timeDelinquent = 1000;
     state.isDelinquent = true;
     uint256 delinquencyGracePeriod = 0;
-    state.annualInterestBips = 1000;
+    state.annualInterestUnits = 5_000;
     state.scaledTotalSupply = uint104(uint256(1e18).rayDiv(RAY));
     vm.warp(365 days);
     state.scaleFactor = uint112(RAY);
@@ -179,7 +179,7 @@ contract FeeMathTest is TestKernel {
     // last safe value after 2,829 daily updates at 100% APR plus a 100% delinquency fee.
     // the next daily update exceeds uint112.
     state.scaleFactor = 5_173_473_415_954_182_535_546_019_067_317_983;
-    state.annualInterestBips = 10_000;
+    state.annualInterestUnits = 50_000;
     state.lastInterestAccruedTimestamp = 1;
     state.isDelinquent = true;
     state.timeDelinquent = 1;

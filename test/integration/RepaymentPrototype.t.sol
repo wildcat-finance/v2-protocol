@@ -79,8 +79,8 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
   // ┌─ _cell ─────
   function _cell(MatrixMarketKind model, uint32 date, uint32 period) private returns (MatrixCell memory cell) {
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, model);
-    options.annualInterestBips = 0;
-    options.commitmentFeeBips = 0;
+    options.annualInterestUnits = 0;
+    options.commitmentFeeUnits = 0;
     options.repaymentDate = date;
     options.repaymentPeriod = period;
     cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(1 + uint256(model)));
@@ -235,7 +235,7 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
       hooks.setFixedTermEndTime(market, earlierMaturity);
     } else if (cell.options.hooksKind == MatrixHooksKind.PeriodicTerm) {
       if (frozen) vm.expectRevert(IMarketEventsAndErrors.MarketInRepayment.selector);
-      PeriodicTermHooks(address(cell.hooks)).proposeAnnualInterestBips(market, 900);
+      PeriodicTermHooks(address(cell.hooks)).proposeAnnualInterestUnits(market, 4_500);
     }
     vm.stopPrank();
     if (frozen) {
@@ -265,8 +265,8 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     for (uint256 model; model < 2; ++model) {
       uint256 start = vm.getBlockTimestamp();
       MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
-      options.annualInterestBips = 0;
-      options.commitmentFeeBips = 0;
+      options.annualInterestUnits = 0;
+      options.commitmentFeeUnits = 0;
       options.withdrawalBatchDuration = 2 days;
       options.repaymentDate = uint32(start + 1 days);
       options.repaymentPeriod = 2 days;
@@ -361,8 +361,10 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     _fundAndDraw(cell);
     vm.warp(cutoff);
     cell.market.updateState();
-    uint256 expectedScale = RAY + MathUtils.calculateLinearInterestFromBips(1_000, period);
-    assertEq(cell.market.scaleFactor(), expectedScale, 'whole-balance penalty from date');
+    uint256 expectedScale = _referenceIndex(RAY, 5_000, 0, period);
+    vm.assertApproxEqAbs(
+      cell.market.scaleFactor(), expectedScale, expectedScale / 1e11, 'whole-balance penalty from date'
+    );
     assertEq(cell.market.defaultedAt(), 0, 'cutoff is still curable');
     if (late) vm.warp(cutoff + 1);
     _repay(cell, cell.market.totalDebts() - cell.market.totalAssets());
@@ -527,7 +529,7 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
   // ┌─ test_RepaymentOpensPeriodicQueueButKeepsBatchExpiry ─────
   function test_RepaymentOpensPeriodicQueueButKeepsBatchExpiry() public {
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.PeriodicTerm, MatrixMarketKind.Standard);
-    options.annualInterestBips = 0;
+    options.annualInterestUnits = 0;
     options.delinquencyFeeBips = 0;
     options.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
     options.repaymentPeriod = 7 days;
@@ -571,9 +573,9 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
       vm.warp(uint256(options.repaymentDate) + 1 hours);
       assertFalse(cell.market.previousState().isClosed, 'stored market open');
       vm.expectEmit(address(cell.market));
-      emit IMarketEventsAndErrors.AnnualInterestAndReserveRatioBipsUpdated(
+      emit IMarketEventsAndErrors.AnnualInterestUnitsAndReserveRatioBipsUpdated(
         MatrixCaller,
-        options.annualInterestBips,
+        options.annualInterestUnits,
         0,
         options.reserveRatioBips,
         10_000
@@ -632,7 +634,7 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     _deposit(stack, cell, MatrixAlice, 1_000e18);
     PeriodicTermHooks hooks = PeriodicTermHooks(address(cell.hooks));
     vm.prank(MatrixBorrower);
-    hooks.proposeAnnualInterestBips(address(cell.market), 500);
+    hooks.proposeAnnualInterestUnits(address(cell.market), 2_500);
     stack.asset.mint(address(cell.market), 1_000e18);
     cell.market.updateState();
     vm.warp(options.repaymentDate);
@@ -643,7 +645,7 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
     assertEq(proposal.proposalTimestamp, 0, 'closed proposal hidden');
     vm.prank(MatrixBorrower);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalOnClosedMarket.selector);
-    hooks.proposeAnnualInterestBips(address(cell.market), 400);
+    hooks.proposeAnnualInterestUnits(address(cell.market), 2_000);
     cell.market.updateState();
     assertTrue(cell.market.previousState().isClosed, 'closure committed');
     assertEq(cell.market.defaultedAt(), 0, 'funded at date');
@@ -652,7 +654,7 @@ contract RepaymentPrototypeTest is ProductionMatrixFixture {
   // ┌─ test_AutomaticClosureWithdrawalViewMatchesExecutionBeforeOriginalExpiry ─────
   function test_AutomaticClosureWithdrawalViewMatchesExecutionBeforeOriginalExpiry() public {
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind.Standard);
-    options.annualInterestBips = 0;
+    options.annualInterestUnits = 0;
     options.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
     options.repaymentPeriod = 0;
     options.withdrawalBatchDuration = 3 days;

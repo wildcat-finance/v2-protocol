@@ -89,8 +89,9 @@ into already funded markets; hook admission and term restrictions still apply.
 See [nuke protection](../integrations/nuke-protection.md).
 
 Sanctions-gated market and wrapper paths depend on the configured sentinel and
-its external sanctions list. Calls fail closed if that dependency reverts or
-returns malformed data.
+its immutable KYC registry. A required registry read reverts on failure or
+malformed data. The read reflects the last keeper write on this chain. Hydra's
+Soma updates must preserve bank 0 bit 160, which it maintains from RedStone.
 
 Affected paths include:
 

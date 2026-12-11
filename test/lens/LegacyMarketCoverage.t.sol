@@ -12,6 +12,10 @@ pragma solidity 0.8.25;
 //  deployHooksInstance(...)
 //  deployMarket(...)
 //
+//  LEGACY SANCTIONS INTERFACE
+//  isSanctioned(...)
+//  isFlaggedByChainalysis(...)
+//
 //  FIXTURE
 //  setUp()
 //  _legacyInitCode(...)
@@ -78,6 +82,22 @@ interface ILegacyQuoteFactory {
     returns (address);
 }
 
+// ┌─ LegacyCoverageSentinel ───────────────────────────────────────────────────
+/// @dev the legacy factory pins a sentinel with the v2.0/v2.1 selectors. all wallets in this fixture are clear.
+contract LegacyCoverageSentinel {
+  // ░░▒▒▓▓██ [ LEGACY SANCTIONS INTERFACE ] ───────────────────────────────────
+
+  // ┌─ isSanctioned ─────
+  function isSanctioned(address, address) external pure returns (bool) {
+    return false;
+  }
+
+  // ┌─ isFlaggedByChainalysis ─────
+  function isFlaggedByChainalysis(address) external pure returns (bool) {
+    return false;
+  }
+}
+
 // ┌─ LegacyMarketCoverageTest ─────────────────────────────────────────────────
 contract LegacyMarketCoverageTest is ProductionMatrixFixture {
   error NativeCoverageUnavailable();
@@ -105,7 +125,10 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
       _createLegacyArtifact(
         'factory',
         abi.encode(
-          address(stack.archController), address(stack.sentinel), marketStorage, uint256(keccak256(marketInitCode))
+          address(stack.archController),
+          address(new LegacyCoverageSentinel()),
+          marketStorage,
+          uint256(keccak256(marketInitCode))
         )
       )
     );
@@ -182,6 +205,7 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
     address[] memory markets = new address[](1);
     markets[0] = address(market);
     MarketLiveDataV2_5 memory current = live.getMarketsLiveDataV2(markets)[0];
+    assertEq(current.annualInterestUnits, full.annualInterestBips * 5, 'full/live legacy rate units');
     assertEq(current.coverageLiquidity, full.coverageLiquidity, 'full/live coverage parity');
     assertEq(current.totalAssets, full.totalAssets, 'full/live asset parity');
     assertEq(current.isDelinquent, full.isDelinquent, 'full/live delinquency parity');

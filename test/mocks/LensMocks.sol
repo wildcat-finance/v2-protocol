@@ -479,7 +479,7 @@ contract LensProbeHarness {
     view
     returns (PeriodicPendingAprChangeData memory data)
   {
-    HooksConfigDataLib._fillPendingAprChange(data, target, market);
+    HooksConfigDataLib._fillPendingAprChange(data, target, market, 5);
   }
 
   // ┌─ decodeFlags ─────

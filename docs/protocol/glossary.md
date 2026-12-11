@@ -1,7 +1,9 @@
 # Glossary
 
 These terms describe supported v2.5 behavior. Names in `code` match the source.
-Rates use basis points (`bips`); 10,000 bips is 100%.
+v2.5.11 nominal interest and commitment rates use 20 ppm per unit (50,000 units
+= 100%). Reserve, penalty, and protocol fee ratios use basis points (10,000
+bips = 100%).
 
 For the mechanics, see [markets](./markets.md),
 [accounting](./accounting.md), [scaling and rounding](./scaling-and-rounding.md),
@@ -57,7 +59,7 @@ available to the operational borrower under its reserve and withdrawal rules.
 
 ### Standard market
 
-A `WildcatMarket` instance. While open, it accrues `annualInterestBips` on the
+A `WildcatMarket` instance. While open, it accrues `annualInterestUnits` on the
 full supply.
 
 ### Revolving market
@@ -216,8 +218,8 @@ continue; lending and borrowing do not resume.
 
 ### Interest and fees
 
-- `annualInterestBips`: the base annual rate paid to lenders
-- `commitmentFeeBips`: the fixed rate paid on the full supply of a revolving
+- `annualInterestUnits`: the base annual rate paid to lenders
+- `commitmentFeeUnits`: the fixed rate paid on the full supply of a revolving
   market
 - `delinquencyFeeBips`: the extra lender rate during penalized delinquency
 - `protocolFeeBips`: the protocol's share of base interest, charged on top of

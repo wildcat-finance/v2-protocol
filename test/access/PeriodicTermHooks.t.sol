@@ -41,8 +41,8 @@ pragma solidity 0.8.25;
 //  test_onQueueWithdrawal_ChecksWindowBeforeAccessAndRetainsAccessAfterClosure()
 //
 //  APR PROPOSALS
-//  test_proposeAnnualInterestBips_AuthenticatesAndRejectsInvalidReductions()
-//  test_proposeAnnualInterestBips_EnforcesStrictReduction(...)
+//  test_proposeAnnualInterestUnits_AuthenticatesAndRejectsInvalidReductions()
+//  test_proposeAnnualInterestUnits_EnforcesStrictReduction(...)
 //  test_proposalTiming_UsesNextScheduledWindowAndOverwriteEvents(...)
 //  test_proposalExtension_AcceptsCreationAndReplacement()
 //  test_proposalExtension_RejectsCreationBelowAprFloor()
@@ -64,7 +64,7 @@ pragma solidity 0.8.25;
 //  _assertReductionAtLastValidSecondExecutes()
 //
 //  APR CANCELLATION AND CLOSURE
-//  test_onSetAnnualInterestBips_IncreasesAndEqualityDelegateAndCancelPrecisely()
+//  test_onSetAnnualInterestUnits_IncreasesAndEqualityDelegateAndCancelPrecisely()
 //  _assertNoCancelledEventRecorded()
 //  test_onCloseMarket_OpensWithdrawalsAndHandlesProposalLifecycle()
 // ═════
@@ -108,7 +108,8 @@ contract PeriodicTermHooksTest is TestKernel {
   uint32 internal constant FirstWithdrawalWindowStart = PeriodStart + PeriodDuration - WithdrawalWindowDuration;
   bytes4 internal constant PanicSelector = 0x4e487b71;
   uint256 internal constant PanicArithmetic = 0x11;
-  bytes32 internal constant ProposalCancelledTopic = keccak256('AnnualInterestBipsReductionProposalCancelled(address)');
+  bytes32 internal constant ProposalCancelledTopic =
+    keccak256('AnnualInterestUnitsReductionProposalCancelled(address)');
 
   PeriodicTermHooks internal hooks;
   MockRoleProvider internal provider1;
@@ -149,9 +150,9 @@ contract PeriodicTermHooksTest is TestKernel {
   }
 
   // ┌─ _newAprMarket ─────
-  function _newAprMarket(uint16 annualInterestBips) internal returns (address market) {
+  function _newAprMarket(uint16 annualInterestUnits) internal returns (address market) {
     market = _deployCode(
-      'test/mocks/PeriodicAprMarketMock.sol:PeriodicAprMarketMock', abi.encode(uint256(annualInterestBips))
+      'test/mocks/PeriodicAprMarketMock.sol:PeriodicAprMarketMock', abi.encode(uint256(annualInterestUnits))
     );
   }
 
@@ -492,64 +493,64 @@ contract PeriodicTermHooksTest is TestKernel {
 
   // ░░▒▒▓▓██ [ APR PROPOSALS ] ────────────────────────────────────────────────
 
-  // ┌─ test_proposeAnnualInterestBips_AuthenticatesAndRejectsInvalidReductions ─────
-  function test_proposeAnnualInterestBips_AuthenticatesAndRejectsInvalidReductions() external {
-    address market = _newAprMarket(1_000);
+  // ┌─ test_proposeAnnualInterestUnits_AuthenticatesAndRejectsInvalidReductions ─────
+  function test_proposeAnnualInterestUnits_AuthenticatesAndRejectsInvalidReductions() external {
+    address market = _newAprMarket(5_000);
     _createMarket(market);
 
     vm.prank(address(0xBAD));
     vm.expectRevert(BaseAccessControls.CallerNotAdministrator.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
 
-    address unknownMarket = _newAprMarket(1_000);
+    address unknownMarket = _newAprMarket(5_000);
     vm.expectRevert(BaseHooks.NotHookedMarket.selector);
-    hooks.proposeAnnualInterestBips(unknownMarket, 900);
+    hooks.proposeAnnualInterestUnits(unknownMarket, 4_500);
 
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalNotReduction.selector);
-    hooks.proposeAnnualInterestBips(market, 1_000);
+    hooks.proposeAnnualInterestUnits(market, 5_000);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalNotReduction.selector);
-    hooks.proposeAnnualInterestBips(market, 1_001);
+    hooks.proposeAnnualInterestUnits(market, 5_005);
 
-    address highAprMarket = _newAprMarket(20_000);
+    address highAprMarket = _newAprMarket(type(uint16).max);
     _createMarket(highAprMarket);
-    vm.expectRevert(bytes4(keccak256('AnnualInterestBipsOutOfBounds()')));
-    hooks.proposeAnnualInterestBips(highAprMarket, 10_001);
+    vm.expectRevert(bytes4(keccak256('AnnualInterestUnitsOutOfBounds()')));
+    hooks.proposeAnnualInterestUnits(highAprMarket, 50_005);
 
     vm.warp(FirstWithdrawalWindowStart);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalDuringWithdrawalWindow.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration - 1);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalDuringWithdrawalWindow.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
 
     vm.expectRevert(BaseHooks.NotHookedMarket.selector);
     hooks.getPendingAprChange(MarketA);
   }
 
-  // ┌─ test_proposeAnnualInterestBips_EnforcesStrictReduction ─────
-  function test_proposeAnnualInterestBips_EnforcesStrictReduction(
-    uint16 currentAnnualInterestBips,
-    uint16 proposedAnnualInterestBips
+  // ┌─ test_proposeAnnualInterestUnits_EnforcesStrictReduction ─────
+  function test_proposeAnnualInterestUnits_EnforcesStrictReduction(
+    uint16 currentAnnualInterestUnits,
+    uint16 proposedAnnualInterestUnits
   )
     external
   {
-    currentAnnualInterestBips = uint16(bound(currentAnnualInterestBips, 0, 10_000));
-    proposedAnnualInterestBips = uint16(bound(proposedAnnualInterestBips, 0, 10_000));
-    address market = _newAprMarket(currentAnnualInterestBips);
+    currentAnnualInterestUnits = uint16(bound(currentAnnualInterestUnits, 0, 50_000));
+    proposedAnnualInterestUnits = uint16(bound(proposedAnnualInterestUnits, 0, 50_000));
+    address market = _newAprMarket(currentAnnualInterestUnits);
     _createMarket(market);
 
-    if (proposedAnnualInterestBips < currentAnnualInterestBips) {
-      hooks.proposeAnnualInterestBips(market, proposedAnnualInterestBips);
+    if (proposedAnnualInterestUnits < currentAnnualInterestUnits) {
+      hooks.proposeAnnualInterestUnits(market, proposedAnnualInterestUnits);
       _assertPendingAprChange(
         market,
-        proposedAnnualInterestBips,
+        proposedAnnualInterestUnits,
         PeriodStart,
         FirstWithdrawalWindowStart,
         FirstWithdrawalWindowStart + WithdrawalWindowDuration
       );
     } else {
       vm.expectRevert(PeriodicTermPolicy.AprReductionProposalNotReduction.selector);
-      hooks.proposeAnnualInterestBips(market, proposedAnnualInterestBips);
+      hooks.proposeAnnualInterestUnits(market, proposedAnnualInterestUnits);
     }
   }
 
@@ -562,17 +563,17 @@ contract PeriodicTermHooksTest is TestKernel {
   {
     periodIndex = bound(periodIndex, 0, 900);
     offsetAfterWindow = bound(offsetAfterWindow, WithdrawalWindowDuration, PeriodDuration - 1);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
 
     vm.recordLogs();
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     _assertNoCancelledEventRecorded();
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
     (uint16 getterApr, uint32 getterTimestamp) = hooks.pendingAprChanges(market);
-    assertEq(getterApr, 900, 'mapping getter APR');
+    assertEq(getterApr, 4_500, 'mapping getter APR');
     assertEq(getterTimestamp, PeriodStart, 'mapping getter timestamp');
 
     uint256 proposalTimestamp = FirstWithdrawalWindowStart + periodIndex * PeriodDuration + offsetAfterWindow;
@@ -580,75 +581,75 @@ contract PeriodicTermHooksTest is TestKernel {
     uint256 responseWindowEnd = responseWindowStart + WithdrawalWindowDuration;
     vm.warp(proposalTimestamp);
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(market);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(market);
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposed(
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposed(
       market,
-      800,
+      4_000,
       uint32(proposalTimestamp),
       uint32(responseWindowStart),
       uint32(responseWindowEnd)
     );
-    hooks.proposeAnnualInterestBips(market, 800);
+    hooks.proposeAnnualInterestUnits(market, 4_000);
     _assertPendingAprChange(
-      market, 800, uint32(proposalTimestamp), uint32(responseWindowStart), uint32(responseWindowEnd)
+      market, 4_000, uint32(proposalTimestamp), uint32(responseWindowStart), uint32(responseWindowEnd)
     );
   }
 
   // ┌─ test_proposalExtension_AcceptsCreationAndReplacement ─────
   function test_proposalExtension_AcceptsCreationAndReplacement() external {
     PeriodicProposalHooks target = _newProposalHooks();
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    target.setValidationBounds(900, 10_000);
+    target.setValidationBounds(4_500, 10_000);
     target.setProposalWindow(market, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration);
 
     vm.recordLogs();
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposed(
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposed(
       market,
-      900,
+      4_500,
       PeriodStart,
       FirstWithdrawalWindowStart,
       FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     _assertNoCancelledEventRecorded();
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
 
     uint32 replacementTime = FirstWithdrawalWindowStart + WithdrawalWindowDuration;
     uint32 responseStart = FirstWithdrawalWindowStart + PeriodDuration;
     uint32 responseEnd = responseStart + WithdrawalWindowDuration;
     vm.warp(replacementTime);
-    target.setValidationBounds(800, 10_000);
+    target.setValidationBounds(4_000, 10_000);
     target.setProposalWindow(market, responseStart, responseEnd);
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(market);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(market);
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposed(
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposed(
       market,
-      800,
+      4_000,
       replacementTime,
       responseStart,
       responseEnd
     );
-    hooks.proposeAnnualInterestBips(market, 800);
-    _assertPendingAprChange(market, 800, replacementTime, responseStart, responseEnd);
+    hooks.proposeAnnualInterestUnits(market, 4_000);
+    _assertPendingAprChange(market, 4_000, replacementTime, responseStart, responseEnd);
   }
 
   // ┌─ test_proposalExtension_RejectsCreationBelowAprFloor ─────
   function test_proposalExtension_RejectsCreationBelowAprFloor() external {
     PeriodicProposalHooks target = _newProposalHooks();
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    target.setValidationBounds(900, 10_000);
+    target.setValidationBounds(4_500, 10_000);
     target.setProposalWindow(market, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration);
 
     vm.recordLogs();
-    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, 899));
-    hooks.proposeAnnualInterestBips(market, 899);
+    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, 4_495));
+    hooks.proposeAnnualInterestUnits(market, 4_495);
     assertEq(vm.getRecordedLogs().length, 0, 'no proposal effects before validation');
     _assertNoPendingAprChange(market);
   }
@@ -656,11 +657,11 @@ contract PeriodicTermHooksTest is TestKernel {
   // ┌─ test_proposalExtension_RejectsReplacementAndKeepsPriorWindow ─────
   function test_proposalExtension_RejectsReplacementAndKeepsPriorWindow() external {
     PeriodicProposalHooks target = _newProposalHooks();
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    target.setValidationBounds(900, 10_000);
+    target.setValidationBounds(4_500, 10_000);
     target.setProposalWindow(market, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
 
     // the replacement would move the response window forward. rejection must keep the old bounds.
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration);
@@ -668,14 +669,14 @@ contract PeriodicTermHooksTest is TestKernel {
     uint32 responseEnd = responseStart + WithdrawalWindowDuration;
     target.setProposalWindow(market, responseStart, responseEnd);
     vm.recordLogs();
-    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, 899));
-    hooks.proposeAnnualInterestBips(market, 899);
+    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, 4_495));
+    hooks.proposeAnnualInterestUnits(market, 4_495);
     assertEq(vm.getRecordedLogs().length, 0, 'no cancellation or replacement events');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
     (uint16 getterApr, uint32 getterTimestamp) = hooks.pendingAprChanges(market);
-    assertEq(getterApr, 900, 'legacy getter retains APR');
+    assertEq(getterApr, 4_500, 'legacy getter retains APR');
     assertEq(getterTimestamp, PeriodStart, 'legacy getter retains timestamp');
   }
 
@@ -684,9 +685,9 @@ contract PeriodicTermHooksTest is TestKernel {
     periodIndex = bound(periodIndex, 0, 900);
     offsetAfterWindow = bound(offsetAfterWindow, WithdrawalWindowDuration, PeriodDuration - 1);
     PeriodicProposalHooks target = _newProposalHooks();
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    target.setValidationBounds(900, 10_000);
+    target.setValidationBounds(4_500, 10_000);
     uint256 proposalTimestamp = FirstWithdrawalWindowStart + periodIndex * PeriodDuration + offsetAfterWindow;
     vm.warp(proposalTimestamp);
     uint32 responseStart = uint32(_expectedNextWindowStart(proposalTimestamp));
@@ -697,57 +698,57 @@ contract PeriodicTermHooksTest is TestKernel {
 
     target.setProposalWindow(market, responseStart + 1, responseEnd);
     vm.expectRevert(windowError);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     _assertNoPendingAprChange(market);
 
     target.setProposalWindow(market, responseStart, responseEnd - 1);
     vm.expectRevert(windowError);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     _assertNoPendingAprChange(market);
 
     target.setProposalWindow(market, responseStart, responseEnd);
-    hooks.proposeAnnualInterestBips(market, 900);
-    _assertPendingAprChange(market, 900, uint32(proposalTimestamp), responseStart, responseEnd);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
+    _assertPendingAprChange(market, 4_500, uint32(proposalTimestamp), responseStart, responseEnd);
   }
 
   // ┌─ test_proposalExtension_PreservesNativeGuardPriority ─────
   function test_proposalExtension_PreservesNativeGuardPriority() external {
     PeriodicProposalHooks target = _newProposalHooks();
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
     // every call below would fail the feature's APR floor if it reached `_checkPeriodicProposal`.
     target.setValidationBounds(type(uint16).max, 10_000);
 
     vm.prank(address(0xBAD));
     vm.expectRevert(BaseAccessControls.CallerNotAdministrator.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
 
     vm.expectRevert(BaseHooks.NotHookedMarket.selector);
-    hooks.proposeAnnualInterestBips(MarketA, 900);
+    hooks.proposeAnnualInterestUnits(MarketA, 4_500);
 
-    vm.expectRevert(bytes4(keccak256('AnnualInterestBipsOutOfBounds()')));
-    hooks.proposeAnnualInterestBips(market, 10_001);
+    vm.expectRevert(bytes4(keccak256('AnnualInterestUnitsOutOfBounds()')));
+    hooks.proposeAnnualInterestUnits(market, 50_005);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalNotReduction.selector);
-    hooks.proposeAnnualInterestBips(market, 1_000);
+    hooks.proposeAnnualInterestUnits(market, 5_000);
 
     vm.warp(FirstWithdrawalWindowStart);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalDuringWithdrawalWindow.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
 
     MarketState memory state;
     vm.prank(market);
     hooks.onCloseMarket(state, '');
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalOnClosedMarket.selector);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     _assertNoPendingAprChange(market);
   }
 
   // ┌─ test_proposalExtension_PreservesResponseWindowWidthChecks ─────
   function test_proposalExtension_PreservesResponseWindowWidthChecks() external {
     PeriodicProposalHooks target = _newProposalHooks();
-    target.setValidationBounds(900, 10_000);
-    address endOverflowMarket = _newAprMarket(1_000);
-    address startOverflowMarket = _newAprMarket(1_000);
+    target.setValidationBounds(4_500, 10_000);
+    address endOverflowMarket = _newAprMarket(5_000);
+    address startOverflowMarket = _newAprMarket(5_000);
     uint32 maxTimestamp = type(uint32).max;
     vm.warp(maxTimestamp - 1 hours);
     _createMarket(
@@ -765,26 +766,26 @@ contract PeriodicTermHooksTest is TestKernel {
 
     // responseWindowEnd overflows before the feature can reject the proposed APR of 800.
     vm.expectRevert(abi.encodeWithSelector(PanicSelector, PanicArithmetic));
-    hooks.proposeAnnualInterestBips(endOverflowMarket, 800);
+    hooks.proposeAnnualInterestUnits(endOverflowMarket, 4_000);
     _assertNoPendingAprChange(endOverflowMarket);
 
     // responseWindowStart no longer fits in uint32, though proposalTimestamp still does.
     vm.warp(maxTimestamp - 1);
     vm.expectRevert(abi.encodeWithSelector(PanicSelector, PanicArithmetic));
-    hooks.proposeAnnualInterestBips(startOverflowMarket, 800);
+    hooks.proposeAnnualInterestUnits(startOverflowMarket, 4_000);
     _assertNoPendingAprChange(startOverflowMarket);
 
     // now proposalTimestamp itself is too large for uint32.
     vm.warp(uint256(maxTimestamp) + 1 minutes);
     vm.expectRevert(abi.encodeWithSelector(PanicSelector, PanicArithmetic));
-    hooks.proposeAnnualInterestBips(startOverflowMarket, 800);
+    hooks.proposeAnnualInterestUnits(startOverflowMarket, 4_000);
     _assertNoPendingAprChange(startOverflowMarket);
   }
 
   // ┌─ _assertPendingAprChange ─────
   function _assertPendingAprChange(
     address market,
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint32 proposalTimestamp,
     uint32 responseWindowStart,
     uint32 responseWindowEnd
@@ -794,7 +795,7 @@ contract PeriodicTermHooksTest is TestKernel {
   {
     (PendingAprChange memory pending, uint32 actualResponseWindowStart, uint32 actualResponseWindowEnd) =
       hooks.getPendingAprChange(market);
-    assertEq(pending.annualInterestBips, annualInterestBips, 'pending APR');
+    assertEq(pending.annualInterestUnits, annualInterestUnits, 'pending APR');
     assertEq(pending.proposalTimestamp, proposalTimestamp, 'proposal timestamp');
     assertEq(actualResponseWindowStart, responseWindowStart, 'response window start');
     assertEq(actualResponseWindowEnd, responseWindowEnd, 'response window end');
@@ -803,8 +804,8 @@ contract PeriodicTermHooksTest is TestKernel {
   // ┌─ _assertNoPendingAprChange ─────
   function _assertNoPendingAprChange(address market) internal view {
     _assertPendingAprChange(market, 0, 0, 0, 0);
-    (uint16 annualInterestBips, uint32 proposalTimestamp) = hooks.pendingAprChanges(market);
-    assertEq(annualInterestBips, 0, 'getter APR');
+    (uint16 annualInterestUnits, uint32 proposalTimestamp) = hooks.pendingAprChanges(market);
+    assertEq(annualInterestUnits, 0, 'getter APR');
     assertEq(proposalTimestamp, 0, 'getter timestamp');
   }
 
@@ -823,29 +824,29 @@ contract PeriodicTermHooksTest is TestKernel {
   // ┌─ test_executePendingAnnualInterestBipsReduction_UsesTheSameGates ─────
   function test_executePendingAnnualInterestBipsReduction_UsesTheSameGates() external {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
 
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration - 1);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.AprChangeNotReady.selector);
     hooks.executePendingAnnualInterestBipsReduction(state);
 
-    state.annualInterestBips = 900;
+    state.annualInterestUnits = 4_500;
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalNotReduction.selector);
     hooks.executePendingAnnualInterestBipsReduction(state);
 
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionExecuted(market, 900);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionExecuted(market, 4_500);
     vm.prank(market);
-    uint16 annualInterestBips = hooks.executePendingAnnualInterestBipsReduction(state);
-    assertEq(annualInterestBips, 900, 'executed APR');
+    uint16 annualInterestUnits = hooks.executePendingAnnualInterestBipsReduction(state);
+    assertEq(annualInterestUnits, 4_500, 'executed APR');
     _assertNoPendingAprChange(market);
 
     vm.prank(market);
@@ -860,99 +861,99 @@ contract PeriodicTermHooksTest is TestKernel {
     vm.warp(PeriodStart);
     _createMarket(MarketA);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     vm.prank(MarketA);
     vm.expectRevert(PeriodicTermPolicy.NoPendingAprChange.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(900, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_500, 0, state, '');
   }
 
   // ┌─ _assertMismatchedReductionReverts ─────
   function _assertMismatchedReductionReverts() internal {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.AprChangeDoesNotMatchProposal.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(899, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_495, 0, state, '');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
   }
 
   // ┌─ _assertEarlyReductionReverts ─────
   function _assertEarlyReductionReverts() internal {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration - 1);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.AprChangeNotReady.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(900, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_500, 0, state, '');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
   }
 
   // ┌─ _assertUnpaidWithdrawalReductionReverts ─────
   function _assertUnpaidWithdrawalReductionReverts() internal {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.scaledPendingWithdrawals = 1;
     vm.warp(FirstWithdrawalWindowStart + WithdrawalWindowDuration);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.UnpaidWithdrawalsExist.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(900, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_500, 0, state, '');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
   }
 
   // ┌─ _assertExpiredReductionReverts ─────
   function _assertExpiredReductionReverts() internal {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     uint256 expiry = FirstWithdrawalWindowStart + uint256(PeriodDuration) * hooks.AprReductionProposalValidityPeriods();
     vm.warp(expiry);
     vm.prank(market);
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalExpired.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(900, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_500, 0, state, '');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
   }
 
   // ┌─ _assertReductionAtLastValidSecondExecutes ─────
   function _assertReductionAtLastValidSecondExecutes() internal {
     vm.warp(PeriodStart);
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 1_000;
     uint256 expiry = FirstWithdrawalWindowStart + uint256(PeriodDuration) * hooks.AprReductionProposalValidityPeriods();
     vm.warp(expiry - 1);
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionExecuted(market, 900);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionExecuted(market, 4_500);
     vm.prank(market);
-    (uint16 annualInterestBips, uint16 reserveRatioBips) =
-      hooks.onSetAnnualInterestAndReserveRatioBips(900, 0, state, '');
-    assertEq(annualInterestBips, 900, 'executed APR');
+    (uint16 annualInterestUnits, uint16 reserveRatioBips) =
+      hooks.onSetAnnualInterestAndReserveRatioBips(4_500, 0, state, '');
+    assertEq(annualInterestUnits, 4_500, 'executed APR');
     assertEq(reserveRatioBips, 1_000, 'preserved reserve ratio');
     _assertNoPendingAprChange(market);
     (uint16 originalApr, uint16 originalReserve, uint32 temporaryExpiry) = hooks.temporaryExcessReserveRatio(market);
@@ -963,42 +964,42 @@ contract PeriodicTermHooksTest is TestKernel {
 
   // ░░▒▒▓▓██ [ APR CANCELLATION AND CLOSURE ] ─────────────────────────────────
 
-  // ┌─ test_onSetAnnualInterestBips_IncreasesAndEqualityDelegateAndCancelPrecisely ─────
-  function test_onSetAnnualInterestBips_IncreasesAndEqualityDelegateAndCancelPrecisely() external {
-    address market = _newAprMarket(1_000);
+  // ┌─ test_onSetAnnualInterestUnits_IncreasesAndEqualityDelegateAndCancelPrecisely ─────
+  function test_onSetAnnualInterestUnits_IncreasesAndEqualityDelegateAndCancelPrecisely() external {
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 1_000;
 
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(market);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(market);
     vm.prank(market);
-    (uint16 annualInterestBips, uint16 reserveRatioBips) =
-      hooks.onSetAnnualInterestAndReserveRatioBips(1_001, 500, state, '');
-    assertEq(annualInterestBips, 1_001, 'increased APR');
+    (uint16 annualInterestUnits, uint16 reserveRatioBips) =
+      hooks.onSetAnnualInterestAndReserveRatioBips(5_005, 500, state, '');
+    assertEq(annualInterestUnits, 5_005, 'increased APR');
     assertEq(reserveRatioBips, 1_000, 'increased reserve ratio');
     _assertNoPendingAprChange(market);
 
     vm.recordLogs();
     vm.prank(market);
-    (annualInterestBips, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(1_001, 500, state, '');
+    (annualInterestUnits, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(5_005, 500, state, '');
     _assertNoCancelledEventRecorded();
-    assertEq(annualInterestBips, 1_001, 'second increased APR');
+    assertEq(annualInterestUnits, 5_005, 'second increased APR');
     assertEq(reserveRatioBips, 1_000, 'second reserve ratio');
 
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     vm.prank(market);
-    (annualInterestBips, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(1_000, 500, state, '');
-    assertEq(annualInterestBips, 1_000, 'unchanged APR');
+    (annualInterestUnits, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(5_000, 500, state, '');
+    assertEq(annualInterestUnits, 5_000, 'unchanged APR');
     assertEq(reserveRatioBips, 1_000, 'unchanged reserve ratio');
     _assertPendingAprChange(
-      market, 900, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
+      market, 4_500, PeriodStart, FirstWithdrawalWindowStart, FirstWithdrawalWindowStart + WithdrawalWindowDuration
     );
 
     vm.expectRevert(BaseHooks.NotHookedMarket.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(999, 0, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(4_995, 0, state, '');
   }
 
   // ┌─ _assertNoCancelledEventRecorded ─────
@@ -1011,14 +1012,14 @@ contract PeriodicTermHooksTest is TestKernel {
 
   // ┌─ test_onCloseMarket_OpensWithdrawalsAndHandlesProposalLifecycle ─────
   function test_onCloseMarket_OpensWithdrawalsAndHandlesProposalLifecycle() external {
-    address market = _newAprMarket(1_000);
+    address market = _newAprMarket(5_000);
     _createMarket(market);
-    hooks.proposeAnnualInterestBips(market, 900);
+    hooks.proposeAnnualInterestUnits(market, 4_500);
     assertFalse(hooks.isWithdrawalWindowOpen(market), 'window before close');
 
     MarketState memory state;
     vm.expectEmit(address(hooks));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(market);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(market);
     vm.expectEmit(address(hooks));
     emit PeriodicTermPolicy.PeriodicTermClosed(market);
     vm.prank(market);
@@ -1030,7 +1031,7 @@ contract PeriodicTermHooksTest is TestKernel {
     vm.prank(market);
     hooks.onQueueWithdrawal(Lender, 0, 1, state, '');
     vm.expectRevert(PeriodicTermPolicy.AprReductionProposalOnClosedMarket.selector);
-    hooks.proposeAnnualInterestBips(market, 800);
+    hooks.proposeAnnualInterestUnits(market, 4_000);
 
     _createMarket(MarketA);
     vm.recordLogs();

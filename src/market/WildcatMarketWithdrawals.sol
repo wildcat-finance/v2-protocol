@@ -355,7 +355,7 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
     state.normalizedUnclaimedWithdrawals -= normalizedAmountWithdrawn;
 
     if (_isSanctioned(accountAddress)) {
-      // escrow holds the assets until Chainalysis clears the account or the borrower overrides the sanction.
+      // escrow holds the assets until the registry flag clears or the borrower overrides the sanction.
       address escrow = _createEscrowForUnderlyingAsset(accountAddress);
       asset.safeTransfer(escrow, normalizedAmountWithdrawn);
 
