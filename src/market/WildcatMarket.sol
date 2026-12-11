@@ -129,12 +129,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   // ┌─ borrow ─────
   /// @notice draw `amount` underlying assets to the operational borrower.
   ///
-  /// @dev can't exceed assets left after every collateral obligation. raw Chainalysis flags on
+  /// @dev can't exceed assets left after every collateral obligation. raw registry sanctions flags on
   ///      either the borrower or principal block the draw even when a sentinel override exists.
   ///
   /// @param amount underlying assets to draw.
   function borrow(uint256 amount) external virtual onlyBorrower nonReentrant sphereXGuardExternal {
-    // raw Chainalysis flags block either borrower identity. sentinel overrides don't permit a draw.
+    // raw registry sanctions flags block either borrower identity. sentinel overrides don't permit a draw.
     address currentBorrower = msg.sender;
     address currentPrincipal = borrowerPrincipal();
     if (_flaggedBorrowerIdentity(currentBorrower, currentPrincipal) != address(0)) {
@@ -223,7 +223,7 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
     MarketState memory state = _getUpdatedState();
 
     if (state.isClosed) revertWithSelector(MarketAlreadyClosed_ErrorSelector);
-    uint256 previousAnnualInterestBips = state.annualInterestBips;
+    uint256 previousAnnualInterestUnits = state.annualInterestUnits;
     uint256 previousReserveRatioBips = state.reserveRatioBips;
 
     uint256 currentlyHeld = totalAssets();
@@ -281,8 +281,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
 
     _onCloseMarket();
     _writeState(state);
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      msg.sender, previousAnnualInterestBips, state.annualInterestBips, previousReserveRatioBips, state.reserveRatioBips
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      msg.sender,
+      previousAnnualInterestUnits,
+      state.annualInterestUnits,
+      previousReserveRatioBips,
+      state.reserveRatioBips
     );
     emit_MarketClosed(msg.sender, block.timestamp);
   }

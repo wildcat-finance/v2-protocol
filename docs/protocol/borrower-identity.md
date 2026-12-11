@@ -144,7 +144,7 @@ function cancelBorrowerTransfer() external;
 function acceptBorrowerTransfer() external;
 
 function acceptBorrowerTransferWithLimits(
-  uint16 maxAnnualInterestBips,
+  uint256 maxAnnualInterestUnits,
   uint256 maxNetDebt,
   uint256 maxTotalDebts
 ) external;
@@ -195,9 +195,11 @@ The current borrower can still draw or change the APR where the market terms all
 Read all three values at the same block when setting the limits. Both debt
 limits use underlying token units.
 
-- `maxAnnualInterestBips` caps `currentState().annualInterestBips` in basis
-  points. Revolving markets apply this rate to drawn principal and accrue the
-  commitment fee separately.
+- `maxAnnualInterestUnits` caps the nominal annual lender rate in 20 ppm units.
+  Pass the market's `annualInterestUnits()` or the exact lens field to accept
+  the current rate. Revolving markets apply this cap to the draw spread and
+  accrue the commitment fee separately. The v2.5.10 handover selector takes
+  a whole-bip limit.
 - `maxNetDebt` caps the shortfall. If `totalDebts()` exceeds `totalAssets()`,
   use the difference. Otherwise net debt is zero.
 - `maxTotalDebts` caps `totalDebts()`, which includes lender balances, paid

@@ -85,13 +85,13 @@ contract AprValidationTest is HookTemplateFixture {
       _deployCode('test/mocks/AprValidationHooks.sol:AprValidationHooks', abi.encode(address(this)))
     );
     _createMarket(target, MarketA, EmptyHooksConfig, _termData(HookKind.Periodic));
-    vm.mockCall(MarketA, abi.encodeWithSignature('annualInterestBips()'), abi.encode(uint256(1_000)));
-    target.proposeAnnualInterestBips(MarketA, 700);
+    vm.mockCall(MarketA, abi.encodeWithSignature('annualInterestUnits()'), abi.encode(uint256(5_000)));
+    target.proposeAnnualInterestUnits(MarketA, 3_500);
   }
 
   // ┌─ _state ─────
   function _state() internal pure returns (MarketState memory state) {
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 2_000;
   }
 
@@ -134,8 +134,8 @@ contract AprValidationTest is HookTemplateFixture {
 
   // ┌─ _proposeFor ─────
   function _proposeFor(BaseHooks replacement, uint16 currentApr) private {
-    vm.mockCall(MarketA, abi.encodeWithSignature('annualInterestBips()'), abi.encode(uint256(currentApr)));
-    PeriodicTermPolicy(address(replacement)).proposeAnnualInterestBips(MarketA, 700);
+    vm.mockCall(MarketA, abi.encodeWithSignature('annualInterestUnits()'), abi.encode(uint256(currentApr)));
+    PeriodicTermPolicy(address(replacement)).proposeAnnualInterestUnits(MarketA, 3_500);
   }
 
   // ┌─ _proposalHashFor ─────
@@ -156,18 +156,18 @@ contract AprValidationTest is HookTemplateFixture {
       AprReplacementPolicy feature = AprReplacementPolicy(address(replacement));
       MarketState memory state = _state();
       vm.prank(MarketA);
-      replacement.onSetAnnualInterestAndReserveRatioBips(1_000, 0, state, '');
-      _seedFor(replacement, TemporaryReserveRatio(1_200, 1_500, StartTimestamp + 1));
+      replacement.onSetAnnualInterestAndReserveRatioBips(5_000, 0, state, '');
+      _seedFor(replacement, TemporaryReserveRatio(6_000, 1_500, StartTimestamp + 1));
       bytes32 temporaryBefore = _temporaryHashFor(replacement);
 
       // MarketC isn't registered. even an otherwise valid update must fail before selection.
-      uint16[2] memory aprs = [uint16(1_100), type(uint16).max];
+      uint16[2] memory aprs = [uint16(5_500), type(uint16).max];
       for (uint256 j; j < aprs.length; j++) {
         vm.prank(MarketC);
         vm.expectRevert(BaseHooks.NotHookedMarket.selector);
         replacement.onSetAnnualInterestAndReserveRatioBips(aprs[j], 0, state, '');
         assertEq(feature.lastSelectedApr(MarketC), 0, 'unknown caller has no feature record');
-        assertEq(feature.lastSelectedApr(MarketA), 1_000, 'registered record preserved');
+        assertEq(feature.lastSelectedApr(MarketA), 5_000, 'registered record preserved');
         assertEq(feature.lastSelectedApr(MarketB), 0, 'other market unchanged');
         assertEq(_temporaryHashFor(replacement), temporaryBefore, 'temporary reserve preserved');
       }
@@ -178,10 +178,10 @@ contract AprValidationTest is HookTemplateFixture {
       }
 
       vm.prank(MarketA);
-      (uint16 apr, uint16 reserve) = replacement.onSetAnnualInterestAndReserveRatioBips(1_100, 0, state, '');
-      assertEq(apr, 1_100, 'registered update APR');
+      (uint16 apr, uint16 reserve) = replacement.onSetAnnualInterestAndReserveRatioBips(5_500, 0, state, '');
+      assertEq(apr, 5_500, 'registered update APR');
       assertEq(reserve, 3_333, 'registered update reserves');
-      assertEq(feature.lastSelectedApr(MarketA), 1_100, 'registered update recorded');
+      assertEq(feature.lastSelectedApr(MarketA), 5_500, 'registered update recorded');
     }
   }
 
@@ -194,13 +194,13 @@ contract AprValidationTest is HookTemplateFixture {
       // periodic routes an initial reduction through its proposal, not the default helper.
       for (uint256 effect = kind == HookKind.Periodic ? 1 : 0; effect < 4; effect++) {
         MarketState memory state = _state();
-        uint16 requestedApr = 600;
+        uint16 requestedApr = 3_000;
         TemporaryReserveRatio memory seeded;
         if (effect != 0) {
-          state.annualInterestBips = 800;
+          state.annualInterestUnits = 4_000;
           state.reserveRatioBips = 6_000;
-          seeded = TemporaryReserveRatio(1_000, 2_000, uint32(vm.getBlockTimestamp() + 7 days));
-          requestedApr = effect == 1 ? 900 : effect == 2 ? 1_000 : 800;
+          seeded = TemporaryReserveRatio(5_000, 2_000, uint32(vm.getBlockTimestamp() + 7 days));
+          requestedApr = effect == 1 ? 4_500 : effect == 2 ? 5_000 : 4_000;
           if (effect == 3) seeded.expiry = uint32(vm.getBlockTimestamp());
         }
         // these inputs would activate, update, cancel, or expire the inherited default's period.
@@ -208,7 +208,7 @@ contract AprValidationTest is HookTemplateFixture {
         bytes32 temporaryBefore = _temporaryHashFor(replacement);
         bytes32 proposalBefore;
         if (kind == HookKind.Periodic) {
-          _proposeFor(replacement, state.annualInterestBips);
+          _proposeFor(replacement, state.annualInterestUnits);
           proposalBefore = _proposalHashFor(replacement);
         }
         vm.recordLogs();
@@ -238,21 +238,21 @@ contract AprValidationTest is HookTemplateFixture {
 
   // ┌─ test_replacementDefaultRetainsInclusiveAprBounds ─────
   function test_replacementDefaultRetainsInclusiveAprBounds() external {
-    uint16[4] memory values = [uint16(0), 10_000, 10_001, type(uint16).max];
+    uint16[4] memory values = [uint16(0), 50_000, 50_001, type(uint16).max];
     for (uint256 i; i < 3; i++) {
       BaseHooks replacement = _newReplacement(HookKind(i));
       MarketState memory state = _state();
-      state.annualInterestBips = 0;
-      _seedFor(replacement, TemporaryReserveRatio(1_000, 2_000, StartTimestamp));
+      state.annualInterestUnits = 0;
+      _seedFor(replacement, TemporaryReserveRatio(5_000, 2_000, StartTimestamp));
       bytes32 temporaryBefore = _temporaryHashFor(replacement);
       for (uint256 j; j < values.length; j++) {
         vm.prank(MarketA);
-        if (values[j] > 10_000) {
-          vm.expectRevert(MarketConstraintHooks.AnnualInterestBipsOutOfBounds.selector);
+        if (values[j] > 50_000) {
+          vm.expectRevert(MarketConstraintHooks.AnnualInterestUnitsOutOfBounds.selector);
           replacement.onSetAnnualInterestAndReserveRatioBips(values[j], 0, state, '');
           assertEq(
             AprReplacementPolicy(address(replacement)).lastSelectedApr(MarketA),
-            10_000,
+            50_000,
             'bounds reject before selected effect'
           );
         } else {
@@ -272,40 +272,40 @@ contract AprValidationTest is HookTemplateFixture {
       AprReplacementPolicy feature = AprReplacementPolicy(address(replacement));
       MarketState memory state = _state();
       vm.prank(MarketA);
-      replacement.onSetAnnualInterestAndReserveRatioBips(1_000, 0, state, '');
-      _seedFor(replacement, TemporaryReserveRatio(2_000, 1_500, StartTimestamp + 7 days));
+      replacement.onSetAnnualInterestAndReserveRatioBips(5_000, 0, state, '');
+      _seedFor(replacement, TemporaryReserveRatio(10_000, 1_500, StartTimestamp + 7 days));
       bytes32 temporaryBefore = _temporaryHashFor(replacement);
       bytes32 proposalBefore;
       if (i == uint256(HookKind.Periodic)) {
-        _proposeFor(replacement, 1_000);
+        _proposeFor(replacement, 5_000);
         proposalBefore = _proposalHashFor(replacement);
       }
       for (uint256 rejectApr; rejectApr < 2; rejectApr++) {
-        feature.setValidationBounds(rejectApr == 1 ? 1_101 : 0, rejectApr == 1 ? 10_000 : 3_332);
+        feature.setValidationBounds(rejectApr == 1 ? 5_505 : 0, rejectApr == 1 ? 10_000 : 3_332);
         vm.prank(MarketA);
         vm.expectRevert(
           rejectApr == 1
-            ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(1_100))
+            ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(5_500))
             : abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(3_333))
         );
         // requested/current reserves pass. only the selected 3,333 exceeds this ceiling.
-        replacement.onSetAnnualInterestAndReserveRatioBips(1_100, 0, state, '');
-        assertEq(feature.lastSelectedApr(MarketA), 1_000, 'selected effect rolled back');
+        replacement.onSetAnnualInterestAndReserveRatioBips(5_500, 0, state, '');
+        assertEq(feature.lastSelectedApr(MarketA), 5_000, 'selected effect rolled back');
         assertEq(_temporaryHashFor(replacement), temporaryBefore, 'seeded default untouched');
         if (i == uint256(HookKind.Periodic)) {
           assertEq(_proposalHashFor(replacement), proposalBefore, 'cancellation rolled back');
         }
       }
-      feature.setValidationBounds(1_100, 3_333);
+      feature.setValidationBounds(5_500, 3_333);
       // record only this successful call. reverted traces may still contain emitted events.
       vm.recordLogs();
       vm.prank(MarketA);
       (uint16 apr, uint16 reserve) =
-        replacement.onSetAnnualInterestAndReserveRatioBips(1_100, type(uint16).max, state, '');
-      _assertSelectionLogs(address(replacement), vm.getRecordedLogs(), 1_100, i == uint256(HookKind.Periodic));
-      assertEq(apr, 1_100, 'effective APR at floor');
+        replacement.onSetAnnualInterestAndReserveRatioBips(5_500, type(uint16).max, state, '');
+      _assertSelectionLogs(address(replacement), vm.getRecordedLogs(), 5_500, i == uint256(HookKind.Periodic));
+      assertEq(apr, 5_500, 'effective APR at floor');
       assertEq(reserve, 3_333, 'effective reserve at ceiling');
-      assertEq(feature.lastSelectedApr(MarketA), 1_100, 'selected effect committed');
+      assertEq(feature.lastSelectedApr(MarketA), 5_500, 'selected effect committed');
       assertEq(_temporaryHashFor(replacement), temporaryBefore, 'successful replacement skips default');
     }
   }
@@ -316,23 +316,23 @@ contract AprValidationTest is HookTemplateFixture {
     AprReplacementPolicy feature = AprReplacementPolicy(address(replacement));
     MarketState memory state = _state();
     vm.prank(MarketA);
-    replacement.onSetAnnualInterestAndReserveRatioBips(1_000, 0, state, '');
-    feature.setValidationBounds(700, 3_333);
+    replacement.onSetAnnualInterestAndReserveRatioBips(5_000, 0, state, '');
+    feature.setValidationBounds(3_500, 3_333);
     vm.warp(FixedTermEnd - 1);
     vm.prank(MarketA);
     vm.expectRevert(FixedTermPolicy.NoReducingAprBeforeTermEnd.selector);
-    replacement.onSetAnnualInterestAndReserveRatioBips(600, 0, state, '');
-    assertEq(feature.lastSelectedApr(MarketA), 1_000, 'maturity guard precedes replacement');
+    replacement.onSetAnnualInterestAndReserveRatioBips(3_000, 0, state, '');
+    assertEq(feature.lastSelectedApr(MarketA), 5_000, 'maturity guard precedes replacement');
 
     vm.warp(FixedTermEnd);
     vm.prank(MarketA);
-    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(600)));
-    replacement.onSetAnnualInterestAndReserveRatioBips(600, 0, state, '');
-    assertEq(feature.lastSelectedApr(MarketA), 1_000, 'validation rolls back replacement at maturity');
-    feature.setValidationBounds(600, 3_333);
+    vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(3_000)));
+    replacement.onSetAnnualInterestAndReserveRatioBips(3_000, 0, state, '');
+    assertEq(feature.lastSelectedApr(MarketA), 5_000, 'validation rolls back replacement at maturity');
+    feature.setValidationBounds(3_000, 3_333);
     vm.prank(MarketA);
-    (uint16 apr, uint16 reserve) = replacement.onSetAnnualInterestAndReserveRatioBips(600, 0, state, '');
-    assertEq(apr, 600, 'reduction allowed at maturity');
+    (uint16 apr, uint16 reserve) = replacement.onSetAnnualInterestAndReserveRatioBips(3_000, 0, state, '');
+    assertEq(apr, 3_000, 'reduction allowed at maturity');
     assertEq(reserve, 3_333, 'selected calculation after maturity');
   }
 
@@ -351,7 +351,7 @@ contract AprValidationTest is HookTemplateFixture {
     if (cancelledProposal) {
       assertEq(logs[0].emitter, replacement, 'cancellation owner');
       assertEq(
-        logs[0].topics[0], keccak256('AnnualInterestBipsReductionProposalCancelled(address)'), 'proposal cancellation'
+        logs[0].topics[0], keccak256('AnnualInterestUnitsReductionProposalCancelled(address)'), 'proposal cancellation'
       );
     }
     assertEq(logs[selectionIndex].emitter, replacement, 'selected-default event owner');
@@ -370,38 +370,38 @@ contract AprValidationTest is HookTemplateFixture {
     AprReplacementPolicy feature = AprReplacementPolicy(address(replacement));
     MarketState memory state = _state();
     vm.prank(MarketA);
-    replacement.onSetAnnualInterestAndReserveRatioBips(1_000, 0, state, '');
-    _seedFor(replacement, TemporaryReserveRatio(1_100, 1_500, StartTimestamp + 7 days));
-    _proposeFor(replacement, 1_000);
+    replacement.onSetAnnualInterestAndReserveRatioBips(5_000, 0, state, '');
+    _seedFor(replacement, TemporaryReserveRatio(5_500, 1_500, StartTimestamp + 7 days));
+    _proposeFor(replacement, 5_000);
     _ready();
     bytes32 temporaryBefore = _temporaryHashFor(replacement);
     bytes32 proposalBefore = _proposalHashFor(replacement);
-    feature.setValidationBounds(rejectApr ? 701 : 0, rejectApr ? 10_000 : 1_999);
+    feature.setValidationBounds(rejectApr ? 3_505 : 0, rejectApr ? 10_000 : 1_999);
     vm.expectRevert(
       rejectApr
-        ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(700))
+        ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(3_500))
         : abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(2_000))
     );
     _replacementReduction(replacement, dedicated, state);
     assertEq(_proposalHashFor(replacement), proposalBefore, 'rejected reduction retains proposal');
     assertEq(_temporaryHashFor(replacement), temporaryBefore, 'rejected reduction retains default state');
-    assertEq(feature.lastSelectedApr(MarketA), 1_000, 'rejected reduction has no replacement effect');
+    assertEq(feature.lastSelectedApr(MarketA), 5_000, 'rejected reduction has no replacement effect');
 
-    feature.setValidationBounds(700, 2_000);
+    feature.setValidationBounds(3_500, 2_000);
     vm.recordLogs();
     (uint16 apr, uint16 reserve) = _replacementReduction(replacement, dedicated, state);
     Vm.Log[] memory logs = vm.getRecordedLogs();
-    assertEq(apr, 700, 'exact proposed APR');
+    assertEq(apr, 3_500, 'exact proposed APR');
     assertEq(reserve, 2_000, 'current reserves, not replacement reserves');
-    assertEq(feature.lastSelectedApr(MarketA), 1_000, 'successful reduction bypasses replacement');
+    assertEq(feature.lastSelectedApr(MarketA), 5_000, 'successful reduction bypasses replacement');
     assertEq(_temporaryHashFor(replacement), temporaryBefore, 'successful reduction skips original default');
     (uint16 pendingApr, uint32 timestamp) = PeriodicTermPolicy(address(replacement)).pendingAprChanges(MarketA);
     assertEq(pendingApr, 0, 'proposal consumed');
     assertEq(timestamp, 0, 'proposal timestamp cleared');
     assertEq(logs.length, 1, 'no original or replacement default event');
     assertEq(logs[0].emitter, address(replacement), 'execution event owner');
-    assertEq(logs[0].topics[0], keccak256('AnnualInterestBipsReductionExecuted(address,uint16)'), 'execution event');
-    assertEq(logs[0].data, abi.encode(uint16(700)), 'executed APR');
+    assertEq(logs[0].topics[0], keccak256('AnnualInterestUnitsReductionExecuted(address,uint16)'), 'execution event');
+    assertEq(logs[0].data, abi.encode(uint16(3_500)), 'executed APR');
   }
 
   // ┌─ _replacementReduction ─────
@@ -420,7 +420,7 @@ contract AprValidationTest is HookTemplateFixture {
         state.reserveRatioBips
       );
     }
-    return replacement.onSetAnnualInterestAndReserveRatioBips(700, 0, state, 'replacement route');
+    return replacement.onSetAnnualInterestAndReserveRatioBips(3_500, 0, state, 'replacement route');
   }
 
   // ┌─ test_replacementRetainsAccessTransferScheduleAndManagementChecks ─────
@@ -436,10 +436,10 @@ contract AprValidationTest is HookTemplateFixture {
       MarketState memory state = _state();
       state.scaleFactor = 1e27;
       vm.prank(MarketA);
-      replacement.onSetAnnualInterestAndReserveRatioBips(1_000, 0, state, '');
+      replacement.onSetAnnualInterestAndReserveRatioBips(5_000, 0, state, '');
       vm.prank(outsider);
       vm.expectRevert(BaseAccessControls.CallerNotAdministrator.selector);
-      feature.setValidationBounds(9_999, 0);
+      feature.setValidationBounds(49_995, 0);
       assertEq(feature.minimumApr(), 0, 'unauthorized floor unchanged');
       assertEq(feature.maximumReserve(), 10_000, 'unauthorized ceiling unchanged');
       vm.prank(outsider);
@@ -449,7 +449,7 @@ contract AprValidationTest is HookTemplateFixture {
       transfers.setRestrictedRecipient(MarketC, restricted);
       vm.prank(outsider);
       vm.expectRevert(BaseAccessControls.CallerNotAdministrator.selector);
-      _seedFor(replacement, TemporaryReserveRatio(1_000, 2_000, StartTimestamp));
+      _seedFor(replacement, TemporaryReserveRatio(5_000, 2_000, StartTimestamp));
 
       vm.prank(MarketA);
       vm.expectRevert(BaseHooks.DepositBelowMinimum.selector);
@@ -514,13 +514,13 @@ contract AprValidationTest is HookTemplateFixture {
     MarketState memory state = _state();
     vm.recordLogs();
     (uint16 apr, uint16 reserve) = _reduce(dedicated, requestedReserve, state, data);
-    assertEq(apr, 700, 'proposal APR');
+    assertEq(apr, 3_500, 'proposal APR');
     assertEq(reserve, state.reserveRatioBips, 'current reserves');
     assertEq(_temporaryHash(), temporaryBefore, 'default state untouched');
     assertEq(target.proposalTimestampAtValidation(), 0, 'proposal removed before validation');
     _assertChange(
       dedicated ? AprRoute.PendingReduction : AprRoute.Ordinary,
-      700,
+      3_500,
       dedicated ? state.reserveRatioBips : requestedReserve,
       apr,
       reserve,
@@ -530,7 +530,7 @@ contract AprValidationTest is HookTemplateFixture {
     Vm.Log[] memory logs = vm.getRecordedLogs();
     assertEq(logs.length, 1, 'execution event only');
     assertEq(logs[0].emitter, address(target), 'event owner');
-    assertEq(logs[0].topics[0], keccak256('AnnualInterestBipsReductionExecuted(address,uint16)'), 'execution event');
+    assertEq(logs[0].topics[0], keccak256('AnnualInterestUnitsReductionExecuted(address,uint16)'), 'execution event');
   }
 
   // ┌─ test_periodicReduction_RejectionRestoresProposalOnBothRoutes ─────
@@ -540,10 +540,10 @@ contract AprValidationTest is HookTemplateFixture {
     bytes32 proposalBefore = _proposalHash();
     bytes32 temporaryBefore = _temporaryHash();
     MarketState memory state = _state();
-    target.setValidationBounds(rejectApr ? 701 : 0, rejectApr ? 10_000 : 1_999);
+    target.setValidationBounds(rejectApr ? 3_505 : 0, rejectApr ? 10_000 : 1_999);
     vm.expectRevert(
       rejectApr
-        ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(700))
+        ? abi.encodeWithSelector(AprValidationPolicy.AprBelowFloor.selector, uint16(3_500))
         : abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(2_000))
     );
     _reduce(dedicated, 0, state, '');
@@ -565,33 +565,33 @@ contract AprValidationTest is HookTemplateFixture {
     target.setValidationBounds(0, 1_999);
     vm.prank(MarketA);
     vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(2_000)));
-    target.onSetAnnualInterestAndReserveRatioBips(1_100, 0, state, '');
+    target.onSetAnnualInterestAndReserveRatioBips(5_500, 0, state, '');
     assertEq(_proposalHash(), proposalBefore, 'cancellation rolled back');
 
     target.setValidationBounds(0, 2_000);
     bytes memory data = abi.encode('increase');
     vm.expectEmit(address(target));
-    emit PeriodicTermPolicy.AnnualInterestBipsReductionProposalCancelled(MarketA);
+    emit PeriodicTermPolicy.AnnualInterestUnitsReductionProposalCancelled(MarketA);
     vm.prank(MarketA);
-    (uint16 apr, uint16 reserve) = target.onSetAnnualInterestAndReserveRatioBips(1_100, type(uint16).max, state, data);
-    assertEq(apr, 1_100, 'increased APR');
+    (uint16 apr, uint16 reserve) = target.onSetAnnualInterestAndReserveRatioBips(5_500, type(uint16).max, state, data);
+    assertEq(apr, 5_500, 'increased APR');
     assertEq(reserve, 2_000, 'requested reserves ignored');
     assertEq(target.proposalTimestampAtValidation(), 0, 'cancellation before validation');
-    _assertChange(AprRoute.Ordinary, 1_100, type(uint16).max, apr, reserve, state, data);
+    _assertChange(AprRoute.Ordinary, 5_500, type(uint16).max, apr, reserve, state, data);
   }
 
   // ┌─ test_periodicEquality_ValidatesRestoredReserveAndRollsBackDefaultEffects ─────
   function test_periodicEquality_ValidatesRestoredReserveAndRollsBackDefaultEffects() external {
     _seedTemporaryReserve(StartTimestamp);
     MarketState memory state = _state();
-    state.annualInterestBips = 800;
+    state.annualInterestUnits = 4_000;
     state.reserveRatioBips = 6_000;
     bytes32 proposalBefore = _proposalHash();
     bytes32 temporaryBefore = _temporaryHash();
     target.setValidationBounds(0, 1_999);
     vm.prank(MarketA);
     vm.expectRevert(abi.encodeWithSelector(AprValidationPolicy.ReserveAboveCeiling.selector, uint16(2_000)));
-    target.onSetAnnualInterestAndReserveRatioBips(800, 0, state, '');
+    target.onSetAnnualInterestAndReserveRatioBips(4_000, 0, state, '');
     assertEq(_temporaryHash(), temporaryBefore, 'default expiry rolled back');
     assertEq(_proposalHash(), proposalBefore, 'equality retains proposal');
 
@@ -599,12 +599,12 @@ contract AprValidationTest is HookTemplateFixture {
     vm.expectEmit(address(target));
     emit MarketConstraintHooks.TemporaryExcessReserveRatioExpired(MarketA);
     vm.prank(MarketA);
-    (uint16 apr, uint16 reserve) = target.onSetAnnualInterestAndReserveRatioBips(800, type(uint16).max, state, '');
+    (uint16 apr, uint16 reserve) = target.onSetAnnualInterestAndReserveRatioBips(4_000, type(uint16).max, state, '');
     assertEq(reserve, 2_000, 'restored reserves pass despite requested and current reserves');
     assertEq(_temporaryHash(), keccak256(abi.encode(uint16(0), uint16(0), uint32(0))), 'expired');
     assertEq(_proposalHash(), proposalBefore, 'proposal still retained');
     assertEq(target.proposalTimestampAtValidation(), StartTimestamp, 'proposal visible to check');
-    _assertChange(AprRoute.Ordinary, 800, type(uint16).max, apr, reserve, state, '');
+    _assertChange(AprRoute.Ordinary, 4_000, type(uint16).max, apr, reserve, state, '');
   }
 
   // ┌─ test_dedicatedReduction_PassesEmptyDataEvenWithTrailingCalldata ─────
@@ -615,8 +615,8 @@ contract AprValidationTest is HookTemplateFixture {
     vm.prank(MarketA);
     (bool success, bytes memory result) = address(target).call(payload);
     assertTrue(success, 'dedicated execution');
-    assertEq(abi.decode(result, (uint16)), 700, 'dedicated APR');
-    _assertChange(AprRoute.PendingReduction, 700, 2_000, 700, 2_000, state, '');
+    assertEq(abi.decode(result, (uint16)), 3_500, 'dedicated APR');
+    _assertChange(AprRoute.PendingReduction, 3_500, 2_000, 3_500, 2_000, state, '');
   }
 
   // ┌─ _ready ─────
@@ -638,7 +638,7 @@ contract AprValidationTest is HookTemplateFixture {
     if (dedicated) {
       return (target.executePendingAnnualInterestBipsReduction(state), state.reserveRatioBips);
     }
-    return target.onSetAnnualInterestAndReserveRatioBips(700, requestedReserve, state, data);
+    return target.onSetAnnualInterestAndReserveRatioBips(3_500, requestedReserve, state, data);
   }
 
   // ┌─ _assertChange ─────
@@ -676,7 +676,7 @@ contract AprValidationTest is HookTemplateFixture {
 
   // ┌─ _seedTemporaryReserve ─────
   function _seedTemporaryReserve(uint32 expiry) internal {
-    target.seedTemporaryReserve(MarketA, TemporaryReserveRatio(1_000, 2_000, expiry));
+    target.seedTemporaryReserve(MarketA, TemporaryReserveRatio(5_000, 2_000, expiry));
   }
 
   // ░░▒▒▓▓██ [ ARTIFACT LIMITS ] ──────────────────────────────────────────────

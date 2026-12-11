@@ -7,7 +7,7 @@ pragma solidity 0.8.25;
 //    V
 //
 //  CONFIGURATION
-//  chainalysisSanctionsList()
+//  kycRegistry()
 //  archController()
 //
 //  SANCTION OVERRIDES
@@ -16,8 +16,8 @@ pragma solidity 0.8.25;
 //  sanctionOverrides(...)
 //
 //  SANCTION QUERIES
-//  isSanctioned(...)
-//  isFlaggedByChainalysis(...)
+//  isSanctioned(borrower, account)
+//  isSanctioned(account)
 //
 //  ESCROW DEPLOYMENT
 //  createEscrow(...)
@@ -29,7 +29,7 @@ pragma solidity 0.8.25;
 // ┌─ IWildcatSanctionsSentinel ────────────────────────────────────────────────
 /// @title Wildcat sanctions sentinel
 ///
-/// @notice wrap the external sanctions list with borrower-scoped overrides and deterministic
+/// @notice wrap the KYC registry's sanctions flag with borrower-scoped overrides and deterministic
 ///         escrows.
 ///
 /// @dev dependency failures are not treated as an unflagged account; they bubble to the caller.
@@ -48,9 +48,9 @@ interface IWildcatSanctionsSentinel {
 
   // ░░▒▒▓▓██ [ CONFIGURATION ] ────────────────────────────────────────────────
 
-  // ┌─ chainalysisSanctionsList ─────
-  /// @notice immutable external sanctions-list contract.
-  function chainalysisSanctionsList() external view returns (address);
+  // ┌─ kycRegistry ─────
+  /// @notice immutable KYC registry supplying the protocol sanctions bit.
+  function kycRegistry() external view returns (address);
 
   // ┌─ archController ─────
   /// @notice immutable ArchController associated with this sentinel.
@@ -76,9 +76,9 @@ interface IWildcatSanctionsSentinel {
   /// @notice return whether `account` is flagged and has no override from `borrower`.
   function isSanctioned(address borrower, address account) external view returns (bool);
 
-  // ┌─ isFlaggedByChainalysis ─────
-  /// @notice return the raw sanctions-list result for `account`.
-  function isFlaggedByChainalysis(address account) external view returns (bool);
+  // ┌─ isSanctioned ─────
+  /// @notice return the raw sanctions flag for `account` in bank 0, bit 160.
+  function isSanctioned(address account) external view returns (bool);
 
   // ░░▒▒▓▓██ [ ESCROW DEPLOYMENT ] ────────────────────────────────────────────
 

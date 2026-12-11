@@ -36,6 +36,7 @@ pragma solidity 0.8.25;
 //  _queueAndExecuteWithdrawal(...)
 // ═════
 
+import { RATE_UNITS_PER_BIP } from 'src/libraries/MathUtils.sol';
 import { IHooks } from 'src/access/IHooks.sol';
 import { WildcatArchController } from 'src/WildcatArchController.sol';
 import { WildcatBorrowerIdentityRegistry } from 'src/WildcatBorrowerIdentityRegistry.sol';
@@ -118,7 +119,7 @@ abstract contract MarketFixture is TestKernel {
   {
     fixture = _deployFixtureDependencies();
     fixture.hooks = hooks;
-    fixture.factory.setRevolvingMarketCommitmentFeeResponse(options.commitmentFeeBips, 32, false);
+    fixture.factory.setRevolvingMarketCommitmentFeeResponse(options.commitmentFeeBips * RATE_UNITS_PER_BIP, 32, false);
 
     HooksConfig requestedHooks = options.requestedHooks.setHooksAddress(address(fixture.hooks));
     HooksConfig marketHooks = requestedHooks.mergeFlags(fixture.hooks.config());
@@ -209,7 +210,7 @@ abstract contract MarketFixture is TestKernel {
     inputs.namePrefix = 'Wildcat ';
     inputs.symbolPrefix = 'WC';
     inputs.maxTotalSupply = options.maxTotalSupply;
-    inputs.annualInterestBips = options.annualInterestBips;
+    inputs.annualInterestUnits = options.annualInterestBips * RATE_UNITS_PER_BIP;
     inputs.delinquencyFeeBips = options.delinquencyFeeBips;
     inputs.withdrawalBatchDuration = options.withdrawalBatchDuration;
     inputs.reserveRatioBips = options.reserveRatioBips;
@@ -288,7 +289,7 @@ abstract contract MarketFixture is TestKernel {
     parameters.wrapperFactory = WrapperFactory;
     parameters.maxTotalSupply = options.maxTotalSupply;
     parameters.protocolFeeBips = options.protocolFeeBips;
-    parameters.annualInterestBips = options.annualInterestBips;
+    parameters.annualInterestUnits = options.annualInterestBips * RATE_UNITS_PER_BIP;
     parameters.delinquencyFeeBips = options.delinquencyFeeBips;
     parameters.withdrawalBatchDuration = options.withdrawalBatchDuration;
     parameters.reserveRatioBips = options.reserveRatioBips;

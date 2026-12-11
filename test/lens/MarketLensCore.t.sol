@@ -13,6 +13,7 @@ pragma solidity 0.8.25;
 //  test_tokenAndMarketReads_MapCanonicalStateAndBatchEndpoints()
 //  test_tokenAndMarketReads_AcceptBytes32MetadataInMixedBatches()
 //  test_legacyHookConstraints_FullReadsPreserveOriginalBounds()
+//  test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits()
 //  test_v2AndLiveReads_TrackRevolvingFieldsAndBorrowerIdentity()
 //  _assertLiveParity(...)
 //  test_periodicMarketRead_MapsTermConfigurationAndClosure()
@@ -29,6 +30,7 @@ pragma solidity 0.8.25;
 //  test_withdrawalReads_PaidShareBelowWithdrawnPreservesUnpaidClaim()
 // ═════
 
+import { MarketParameterConstraints } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { OpenTermHooks } from 'src/access/OpenTermHooks.sol';
 import { IHooks } from 'src/access/IHooks.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
@@ -124,7 +126,7 @@ contract MarketLensCoreTest is MarketFixture {
     MarketDataV2_5 memory v2 = core.getMarketDataV2(address(fixture.market));
     assertEq(v2.borrowerPrincipal, Borrower, 'principal');
     assertEq(v2.borrowerIdentityRegistry, address(fixture.registry), 'registry');
-    assertFalse(v2.commitmentFeeBips.isPresent, 'standard commitment fee');
+    assertFalse(v2.commitmentFeeUnits.isPresent, 'standard commitment fee');
     assertFalse(v2.drawnAmount.isPresent, 'standard drawn amount');
     assertEq(abi.encode(core.getMarketsDataV2(markets)[0]), abi.encode(v2), 'v2 list parity');
 
@@ -178,9 +180,42 @@ contract MarketLensCoreTest is MarketFixture {
     assertTrue(data.lifecycle.isPresent, 'market lifecycle independent of hook generation');
   }
 
+  // ┌─ test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits ─────
+  function test_fifteenWordLegacyMarketReportsWholeBipsAndExactUnits() external {
+    address market = address(fixture.market);
+    MarketState memory state = fixture.market.currentState();
+    state.annualInterestUnits = 954; // v2.5.10 encodes whole bips in this word.
+    vm.mockCall(market, abi.encodeWithSelector(fixture.market.currentState.selector), abi.encode(state));
+    vm.mockCallRevert(market, abi.encodeWithSelector(fixture.market.annualInterestUnits.selector), '');
+    vm.mockCall(
+      address(fixture.hooks),
+      abi.encodeWithSignature('temporaryExcessReserveRatio(address)', market),
+      abi.encode(uint16(1_005), uint16(2_000), uint32(10))
+    );
+    vm.mockCall(market, abi.encodeWithSignature('commitmentFeeBips()'), abi.encode(uint256(125)));
+
+    MarketDataV2_5 memory full = core.getMarketDataV2(market);
+    address[] memory markets = new address[](1);
+    markets[0] = market;
+    MarketLiveDataV2_5 memory current = live.getMarketsLiveDataV2(markets)[0];
+    assertEq(full.market.annualInterestBips, 954);
+    assertEq(full.annualInterestUnits, 4_770);
+    assertEq(current.annualInterestBips, 954);
+    assertEq(current.annualInterestUnits, 4_770);
+    assertEq(full.market.originalAnnualInterestBips, 1_005);
+    assertEq(full.originalAnnualInterestUnits, 5_025);
+    assertTrue(full.commitmentFeeUnits.isPresent && current.commitmentFeeUnits.isPresent);
+    assertEq(full.commitmentFeeUnits.value, 625);
+    assertEq(current.commitmentFeeUnits.value, 625);
+  }
+
   // ┌─ test_v2AndLiveReads_TrackRevolvingFieldsAndBorrowerIdentity ─────
   function test_v2AndLiveReads_TrackRevolvingFieldsAndBorrowerIdentity() external {
     Fixture memory revolving = _newRevolvingMarket(HooksKind.OpenTerm);
+    vm.startPrank(Borrower);
+    revolving.market.setAnnualInterestUnitsAndReserveRatioBips(5_003, 2_000);
+    revolving.market.setAnnualInterestUnitsAndReserveRatioBips(4_761, 2_000);
+    vm.stopPrank();
     _deposit(revolving, Lender, 100e18);
     vm.prank(Borrower);
     revolving.market.borrow(25e18);
@@ -191,13 +226,18 @@ contract MarketLensCoreTest is MarketFixture {
     MarketDataV2_5[] memory full = core.getMarketsDataV2(markets);
     MarketLiveDataV2_5[] memory current = live.getMarketsLiveDataV2(markets);
 
-    assertFalse(full[0].commitmentFeeBips.isPresent, 'standard fee absent');
+    assertFalse(full[0].commitmentFeeUnits.isPresent, 'standard fee absent');
     assertFalse(full[0].drawnAmount.isPresent, 'standard draw absent');
-    assertTrue(full[1].commitmentFeeBips.isPresent, 'revolving fee present');
-    assertEq(full[1].commitmentFeeBips.value, 500, 'revolving fee');
+    assertTrue(full[1].commitmentFeeUnits.isPresent, 'revolving fee present');
+    assertEq(full[1].commitmentFeeUnits.value, 2_500, 'revolving fee');
+    assertEq(full[1].annualInterestUnits, 4_761, 'exact current APR');
+    assertEq(current[1].annualInterestUnits, 4_761, 'exact live APR');
+    assertEq(full[1].market.annualInterestBips, 952, 'whole-bip current APR');
+    assertEq(full[1].originalAnnualInterestUnits, 5_003, 'exact pre-reduction APR');
+    assertEq(full[1].market.originalAnnualInterestBips, 1_000, 'whole-bip pre-reduction APR');
     assertTrue(full[1].drawnAmount.isPresent, 'revolving draw present');
     assertEq(full[1].drawnAmount.value, 25e18, 'revolving draw');
-    assertEq(current[1].commitmentFeeBips.value, 500, 'live fee');
+    assertEq(current[1].commitmentFeeUnits.value, 2_500, 'live fee');
     assertEq(current[1].drawnAmount.value, 25e18, 'live draw');
     _assertLiveParity(full[0].market, current[0]);
     _assertLiveParity(full[1].market, current[1]);

@@ -45,7 +45,7 @@ contract PenaltyLifecycleScenariosTest is PenaltyLifecycleFixture {
     assertEq(market.defaultedAt(), late ? cutoff : 0, 'inclusive penalty cutoff');
     assertFalse(market.previousState().isClosed, 'default does not close');
     assertEq(market.reserveRatioBips(), 2_000, 'no accelerated repayment');
-    assertEq(market.annualInterestBips(), 1_000, 'no rate change');
+    assertEq(market.annualInterestUnits(), 5_000, 'no rate change');
     lifecycle.queueWithdrawal(0, 1e18);
     _assertLifecycle();
   }

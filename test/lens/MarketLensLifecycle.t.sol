@@ -92,8 +92,8 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
     returns (MatrixOptions memory options)
   {
     options = _defaultMatrixOptions(hooksKind, kind);
-    options.annualInterestBips = 0;
-    options.commitmentFeeBips = 0;
+    options.annualInterestUnits = 0;
+    options.commitmentFeeUnits = 0;
     options.delinquencyFeeBips = 0;
     options.fixedTermDuration = 1 days;
     options.repaymentDate = uint32(vm.getBlockTimestamp() + 2 days);
@@ -429,16 +429,17 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
   // ┌─ test_periodicProposal_ExposesRecordedWindowAndAccruedClosure ─────
   function test_periodicProposal_ExposesRecordedWindowAndAccruedClosure() external {
     MatrixOptions memory options = _options(MatrixMarketKind.Standard, MatrixHooksKind.PeriodicTerm, 1 days);
-    options.annualInterestBips = 1_000;
+    options.annualInterestUnits = 5_000;
     MatrixCell memory cell = _cell(options, 0);
     MarketDataV2_5 memory data = _assertReads(cell, false);
     assertTrue(data.market.hooksConfig.pendingAprChange.isPresent, 'proposal getter supported');
     assertEq(data.market.hooksConfig.pendingAprChange.proposalTimestamp, 0, 'no proposal');
     assertFalse(data.market.hooksConfig.periodicWithdrawalWindowOpen, 'before window');
     vm.prank(MatrixBorrower);
-    PeriodicTermHooks(address(cell.hooks)).proposeAnnualInterestBips(address(cell.market), 500);
+    PeriodicTermHooks(address(cell.hooks)).proposeAnnualInterestUnits(address(cell.market), 2_503);
     data = _assertReads(cell, false);
     assertEq(data.market.hooksConfig.pendingAprChange.annualInterestBips, 500, 'proposed APR');
+    assertEq(data.pendingAnnualInterestUnits, 2_503, 'exact proposed APR');
     assertEq(data.market.hooksConfig.pendingAprChange.proposalTimestamp, vm.getBlockTimestamp(), 'proposal time');
     assertEq(
       data.market.hooksConfig.pendingAprChange.responseWindowStart,
@@ -513,28 +514,32 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
   function test_depositCapacity_ZeroBelowOneScaledShare() external {
     for (uint256 i; i < 2; i++) {
       MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(i));
-      options.maxTotalSupply = 7;
-      options.annualInterestBips = 10_000;
-      options.commitmentFeeBips = 5_000;
+      options.maxTotalSupply = 13;
+      options.annualInterestUnits = 50_000;
+      options.commitmentFeeUnits = 25_000;
       MatrixCell memory cell = _cell(options, uint96(i));
       _deposit(stack, cell, MatrixAlice, 2);
       vm.warp(cell.deployedAt + 365 days);
 
-      // one scaled share now costs 2 underlying units on the standard market and 1.5 on the undrawn revolver.
-      uint256 capacity = options.maxTotalSupply - cell.market.totalSupply();
-      _fundAndApprove(stack, cell, MatrixAlice, 6);
+      // leave exactly one atom of headroom after minting another scaled share.
+      uint256 factor = cell.market.scaleFactor();
+      uint256 unit = (factor + 1e27 - 1) / 1e27;
+      uint256 newSupply = (3 * factor + 0.5e27) / 1e27;
+      vm.prank(MatrixBorrower);
+      cell.market.setMaxTotalSupply(uint128(newSupply + 1));
+      _fundAndApprove(stack, cell, MatrixAlice, 10);
       vm.prank(MatrixAlice);
-      assertEq(cell.market.depositUpTo(5), capacity, 'full cap gap accepted');
-      assertEq(cell.market.totalSupply(), 6, 'one unit below cap');
+      cell.market.deposit(unit);
+      assertEq(cell.market.totalSupply(), newSupply, 'one unit below cap');
       assertEq(_assertReads(cell, false).liquidity.maximumDeposit, 0, 'sub-share capacity');
       vm.prank(MatrixAlice);
       vm.expectRevert(IMarketEventsAndErrors.NullMintAmount.selector);
-      cell.market.depositUpTo(2);
+      cell.market.depositUpTo(unit);
 
       vm.prank(MatrixBorrower);
-      cell.market.setMaxTotalSupply(8);
+      cell.market.setMaxTotalSupply(uint128(newSupply + unit));
       uint256 quoted = _assertReads(cell, false).liquidity.maximumDeposit;
-      assertEq(quoted, 2, 'first usable deposit');
+      assertEq(quoted, unit, 'first usable deposit');
       uint256 scaledBefore = cell.market.scaledBalanceOf(MatrixAlice);
       vm.prank(MatrixAlice);
       cell.market.deposit(quoted);
@@ -569,7 +574,7 @@ contract MarketLensLifecycleTest is ProductionMatrixFixture {
     assertEq(abi.encode(current.lifecycle), abi.encode(data.lifecycle), 'live lifecycle parity');
     assertEq(abi.encode(current.liquidity), abi.encode(data.liquidity), 'live liquidity parity');
     assertEq(current.isClosed, data.market.isClosed, 'live closure parity');
-    assertEq(abi.encode(current.commitmentFeeBips), abi.encode(data.commitmentFeeBips), 'commitment fee parity');
+    assertEq(abi.encode(current.commitmentFeeUnits), abi.encode(data.commitmentFeeUnits), 'commitment fee parity');
     assertEq(abi.encode(current.drawnAmount), abi.encode(data.drawnAmount), 'drawn principal parity');
   }
 }

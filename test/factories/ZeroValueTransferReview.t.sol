@@ -122,7 +122,7 @@ contract ZeroValueTransferReviewTest is ProductionMatrixFixture {
         market = factory.deployMarket(inputs, hooksData, salt, feeAsset, feeAmount);
       }
     } else {
-      bytes memory marketData = abi.encode(uint8(1), options.commitmentFeeBips);
+      bytes memory marketData = abi.encode(uint8(2), options.commitmentFeeUnits);
       if (newHooks) {
         (market,) = stack.revolvingFactory
           .deployMarketAndHooks(stack.hooksTemplates[0], '', inputs, hooksData, marketData, salt, feeAsset, feeAmount);
@@ -265,7 +265,7 @@ contract ZeroValueTransferReviewTest is ProductionMatrixFixture {
     emit IHooksFactoryEventsAndErrors.MarketDeploymentConfig(
       expectedMarket,
       options.maxTotalSupply,
-      options.annualInterestBips,
+      options.annualInterestUnits,
       options.delinquencyFeeBips,
       options.withdrawalBatchDuration,
       options.reserveRatioBips,

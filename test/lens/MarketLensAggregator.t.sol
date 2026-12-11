@@ -405,8 +405,8 @@ contract MarketLensAggregatorTest is MarketFixture {
     MarketDataV2_5[] memory factoryMarkets =
       aggregator.getAllMarketsDataV2ForHooksTemplate(address(factoryB), SharedTemplate);
     assertEq(factoryMarkets.length, 2, 'factory markets');
-    assertFalse(factoryMarkets[0].commitmentFeeBips.isPresent, 'standard shape');
-    assertTrue(factoryMarkets[1].commitmentFeeBips.isPresent, 'revolving shape');
+    assertFalse(factoryMarkets[0].commitmentFeeUnits.isPresent, 'standard shape');
+    assertTrue(factoryMarkets[1].commitmentFeeUnits.isPresent, 'revolving shape');
     assertEq(aggregator.getAllMarketsDataV2ForHooksTemplate(SharedTemplate).length, 1, 'default v2 markets');
 
     MarketData[] memory legacyPage =
@@ -434,7 +434,7 @@ contract MarketLensAggregatorTest is MarketFixture {
     assertEq(v2.length, 2, 'v2 length');
     assertEq(v2[0].market.marketToken.token, address(standard.market), 'v2 0');
     assertEq(v2[1].market.marketToken.token, address(revolving.market), 'v2 1');
-    assertTrue(v2[1].commitmentFeeBips.isPresent, 'v2 revolving');
+    assertTrue(v2[1].commitmentFeeUnits.isPresent, 'v2 revolving');
   }
 
   // ┌─ test_templateWideMarketReads_AcceptBytes32UnderlyingMetadata ─────

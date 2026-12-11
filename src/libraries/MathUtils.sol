@@ -3,7 +3,7 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // MathUtils
-//  \ ^ /   Bounded arithmetic, fixed-point scaling, and linear interest.
+//  \ ^ /   Bounded arithmetic, fixed-point scaling, and interest math.
 //    V
 //
 //  BOUNDS AND SELECTION
@@ -28,6 +28,8 @@ pragma solidity 0.8.25;
 //
 //  INTEREST
 //  calculateLinearInterestFromBips(...)
+//  rateUnitsToRay(...)
+//  compoundingMultiplier(...)
 // ═════
 
 import './Errors.sol';
@@ -35,6 +37,9 @@ import './Errors.sol';
 uint256 constant BIP = 1e4;
 uint256 constant HALF_BIP = 0.5e4;
 
+// v2.5 nominal annual rates use 20 ppm per unit. reserve, penalty, and fee ratios stay in bips.
+uint16 constant RATE_UNITS_PER_BIP = 5;
+uint16 constant RATE_SCALE = 10_000 * RATE_UNITS_PER_BIP;
 uint256 constant RAY = 1e27;
 uint256 constant HALF_RAY = 0.5e27;
 
@@ -227,5 +232,24 @@ library MathUtils {
     unchecked {
       return accumulatedInterestRay / SECONDS_IN_365_DAYS;
     }
+  }
+
+  // ┌─ rateUnitsToRay ─────
+  /// @dev convert a nominal annual rate in units of 20 ppm to ray.
+  function rateUnitsToRay(uint256 rate) internal pure returns (uint256) {
+    return rate * (RAY / RATE_SCALE);
+  }
+
+  // ┌─ compoundingMultiplier ─────
+  /// @dev floor approximation of (exp(x) - 1) / x, in ray. halving keeps the cubic
+  ///      accurate over long intervals. M(2h) = M(h) * (1 + h * M(h) / 2).
+  function compoundingMultiplier(uint256 x) internal pure returns (uint256) {
+    if (x > RAY / 256) {
+      uint256 half = x / 2;
+      uint256 m = compoundingMultiplier(half);
+      return m + mulDiv(m, mulDiv(half, m, RAY), 2 * RAY);
+    }
+    uint256 square = x * x / RAY;
+    return RAY + x / 2 + square / 6 + square * x / (24 * RAY);
   }
 }

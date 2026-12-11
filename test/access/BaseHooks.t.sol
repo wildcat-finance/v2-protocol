@@ -250,13 +250,13 @@ contract BaseHooksTest is HookTemplateFixture {
   function test_onCreateMarket_OrdersFactoryBoundsAdministratorAndTemplateValidation() external {
     for (uint256 i; i < hooks.length; i++) {
       DeployMarketInputs memory inputs;
-      inputs.annualInterestBips = 10_001;
+      inputs.annualInterestUnits = 50_005;
       vm.prank(address(0xBAD));
       vm.expectRevert(IHooks.CallerNotFactory.selector);
       hooks[i].onCreateMarket(address(0xBAD), MarketA, inputs, '');
-      vm.expectRevert(MarketConstraintHooks.AnnualInterestBipsOutOfBounds.selector);
+      vm.expectRevert(MarketConstraintHooks.AnnualInterestUnitsOutOfBounds.selector);
       hooks[i].onCreateMarket(address(0xBAD), MarketA, inputs, '');
-      inputs.annualInterestBips = 0;
+      inputs.annualInterestUnits = 0;
       vm.expectRevert(BaseAccessControls.CallerNotAdministrator.selector);
       hooks[i].onCreateMarket(address(0xBAD), MarketA, inputs, '');
       assertFalse(_access(HookKind(i), hooks[i], MarketA).isHooked, 'no failed registration');
@@ -744,7 +744,7 @@ contract BaseHooksTest is HookTemplateFixture {
   // ┌─ test_emptyCallbacks_StayUnguardedAndHaveNoEffects ─────
   function test_emptyCallbacks_StayUnguardedAndHaveNoEffects(bool registeredCaller, bytes calldata extraData) external {
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 500;
     for (uint256 i; i < hooks.length; i++) {
       BaseHooks target = hooks[i];
@@ -777,12 +777,12 @@ contract BaseHooksTest is HookTemplateFixture {
   // ┌─ test_onCloseMarket_DoesNotClearTemporaryReserves ─────
   function test_onCloseMarket_DoesNotClearTemporaryReserves() external {
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 2_000;
     for (uint256 i; i < uint256(HookKind.Periodic); i++) {
       BaseHooks target = _createQueueMarkets(i, EmptyHooksConfig);
       vm.prank(MarketA);
-      target.onSetAnnualInterestAndReserveRatioBips(700, 0, state, '');
+      target.onSetAnnualInterestAndReserveRatioBips(3_500, 0, state, '');
       (uint16 originalApr, uint16 originalReserve, uint32 expiry) = target.temporaryExcessReserveRatio(MarketA);
       assertTrue(expiry > block.timestamp, 'active temporary reserves before close');
       vm.prank(MarketA);
@@ -797,13 +797,13 @@ contract BaseHooksTest is HookTemplateFixture {
   // ┌─ test_onSetApr_OpenAndFixedDoNotRequireRegistration ─────
   function test_onSetApr_OpenAndFixedDoNotRequireRegistration() external {
     MarketState memory state;
-    state.annualInterestBips = 1_000;
+    state.annualInterestUnits = 5_000;
     state.reserveRatioBips = 500;
     for (uint256 i; i < uint256(HookKind.Periodic); i++) {
       vm.prank(MarketA);
       (uint16 apr, uint16 reserve) =
-        hooks[i].onSetAnnualInterestAndReserveRatioBips(1_000, 9_999, state, abi.encode('unused'));
-      assertEq(apr, 1_000, 'APR');
+        hooks[i].onSetAnnualInterestAndReserveRatioBips(5_000, 9_999, state, abi.encode('unused'));
+      assertEq(apr, 5_000, 'APR');
       assertEq(reserve, 500, 'requested reserves ignored');
     }
   }

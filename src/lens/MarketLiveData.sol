@@ -46,10 +46,11 @@ struct MarketLiveDataV2_5 {
   uint256 timeDelinquent;
   uint256 lastInterestAccruedTimestamp;
   uint256 coverageLiquidity;
-  OptionalUintDataV2_5 commitmentFeeBips;
+  OptionalUintDataV2_5 commitmentFeeUnits;
   OptionalUintDataV2_5 drawnAmount;
   MarketLifecycleData lifecycle;
   MarketLiquidityData liquidity;
+  uint256 annualInterestUnits;
 }
 
 /// @notice compact market state paired with one lender's current status.
@@ -69,10 +70,12 @@ library MarketLiveDataLib {
     data.market = address(market);
 
     MarketState memory state = MarketAccountingReader.currentState(market);
+    uint256 rateScale = MarketAccountingReader.rateScale(market);
     data.isClosed = state.isClosed;
     data.protocolFeeBips = state.protocolFeeBips;
     data.reserveRatioBips = state.reserveRatioBips;
-    data.annualInterestBips = state.annualInterestBips;
+    data.annualInterestUnits = state.annualInterestUnits * rateScale;
+    data.annualInterestBips = data.annualInterestUnits / RATE_UNITS_PER_BIP;
     data.scaleFactor = state.scaleFactor;
     data.totalSupply = state.totalSupply();
     data.maxTotalSupply = state.maxTotalSupply;
@@ -98,9 +101,7 @@ library MarketLiveDataLib {
 
     // preserve the target generation's accounting and rounding rules.
     data.coverageLiquidity = market.coverageLiquidity();
-    MarketDataLib._tryFillOptionalUint(
-      data.commitmentFeeBips, address(market), MarketDataLib._COMMITMENT_FEE_BIPS_SELECTOR
-    );
+    MarketDataLib.fillCommitmentFee(data.commitmentFeeUnits, market, rateScale);
     MarketDataLib._tryFillOptionalUint(data.drawnAmount, address(market), MarketDataLib._DRAWN_AMOUNT_SELECTOR);
     // stored principal is cleared when a market write commits the projected closure.
     if (data.isClosed) data.drawnAmount.value = 0;

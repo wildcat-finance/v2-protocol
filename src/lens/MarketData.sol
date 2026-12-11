@@ -10,6 +10,7 @@ pragma solidity 0.8.25;
 //  fillMarketsData(...)
 //  fillMarketsDataV2(...)
 //  fill(...)
+//  _fill(...)
 //  fill(...)
 //  fill(...)
 //  fill(...)
@@ -19,6 +20,7 @@ pragma solidity 0.8.25;
 //  fillConfig(...)
 //  fillTemporaryExcessReserveRatio(...)
 //  fillState(...)
+//  fillCommitmentFee(...)
 //  _tryFillOptionalUint(...)
 //
 //  WITHDRAWAL BATCHES
@@ -104,13 +106,16 @@ struct MarketDataV2_5 {
   address pendingBorrower;
   address pendingBorrowerPrincipal;
   address borrowerIdentityRegistry;
-  OptionalUintDataV2_5 commitmentFeeBips;
+  OptionalUintDataV2_5 commitmentFeeUnits;
   OptionalUintDataV2_5 drawnAmount;
 
   /// @dev the market's registered ERC-4626 wrapper, not an inferred tranche-vault address.
   address registeredWrapper;
   MarketLifecycleData lifecycle;
   MarketLiquidityData liquidity;
+  uint256 annualInterestUnits;
+  uint256 originalAnnualInterestUnits;
+  uint256 pendingAnnualInterestUnits;
 }
 
 /// @notice full market data paired with one lender's current status.
@@ -140,7 +145,7 @@ library MarketDataLib {
 
   error NotV2Market();
 
-  bytes4 internal constant _COMMITMENT_FEE_BIPS_SELECTOR = IWildcatMarketRevolving.commitmentFeeBips.selector;
+  bytes4 internal constant _COMMITMENT_FEE_UNITS_SELECTOR = IWildcatMarketRevolving.commitmentFeeUnits.selector;
   bytes4 internal constant _DRAWN_AMOUNT_SELECTOR = IWildcatMarketRevolving.drawnAmount.selector;
   bytes4 internal constant _TEMPORARY_EXCESS_RESERVE_RATIO_SELECTOR =
     bytes4(keccak256('temporaryExcessReserveRatio(address)'));
@@ -172,25 +177,40 @@ library MarketDataLib {
   /// @dev token decimals, market and known-hooks reads remain strict; cosmetic
   ///      token names and symbols are best effort.
   function fill(MarketData memory data, WildcatMarket market) internal view {
+    _fill(data, market, MarketAccountingReader.rateScale(market));
+  }
+
+  // ┌─ _fill ─────
+  function _fill(
+    MarketData memory data,
+    WildcatMarket market,
+    uint256 rateScale
+  )
+    private
+    view
+    returns (uint256 rateUnits, uint256 originalUnits, uint256 pendingUnits)
+  {
     data.marketToken.fill(address(market));
     data.underlyingToken.fill(market.asset());
     if (!_isV2Market(address(market))) {
       revert NotV2Market();
     }
-    data.fillConfig();
-    data.fillTemporaryExcessReserveRatio();
-    data.fillState();
+    pendingUnits = data.fillConfig(rateScale);
+    rateUnits = data.fillState(rateScale);
+    originalUnits = data.fillTemporaryExcessReserveRatio(rateScale);
   }
 
   // ┌─ fill ─────
   /// @notice fill v2.5 identity fields and optional revolving-market fields.
   function fill(MarketDataV2_5 memory data, WildcatMarket market) internal view {
-    data.market.fill(market);
+    uint256 rateScale = MarketAccountingReader.rateScale(market);
+    (data.annualInterestUnits, data.originalAnnualInterestUnits, data.pendingAnnualInterestUnits) =
+      _fill(data.market, market, rateScale);
     data.borrowerPrincipal = market.borrowerPrincipal();
     data.pendingBorrower = market.pendingBorrower();
     data.pendingBorrowerPrincipal = market.pendingBorrowerPrincipal();
     data.borrowerIdentityRegistry = market.borrowerIdentityRegistry();
-    _tryFillOptionalUint(data.commitmentFeeBips, address(market), _COMMITMENT_FEE_BIPS_SELECTOR);
+    fillCommitmentFee(data.commitmentFeeUnits, market, rateScale);
     _tryFillOptionalUint(data.drawnAmount, address(market), _DRAWN_AMOUNT_SELECTOR);
     // stored principal is cleared when a market write commits the projected closure.
     if (data.market.isClosed) data.drawnAmount.value = 0;
@@ -263,12 +283,12 @@ library MarketDataLib {
   }
 
   // ┌─ fillConfig ─────
-  function fillConfig(MarketData memory data) internal view {
+  function fillConfig(MarketData memory data, uint256 rateScale) internal view returns (uint256 pendingUnits) {
     address marketAddress = address(data.marketToken.token);
     WildcatMarket market = WildcatMarket(marketAddress);
     data.hooksFactory = market.factory();
     data.borrower = market.borrower();
-    data.hooksConfig.fill(marketAddress);
+    pendingUnits = data.hooksConfig.fill(marketAddress, rateScale);
     data.withdrawalBatchDuration = market.withdrawalBatchDuration();
     data.feeRecipient = market.feeRecipient();
     data.delinquencyFeeBips = market.delinquencyFeeBips();
@@ -281,12 +301,19 @@ library MarketDataLib {
   /// @notice probe optional temporary reserve-ratio state on the market's hooks instance.
   ///
   /// @dev a missing, reverting, or short getter leaves the related fields empty.
-  function fillTemporaryExcessReserveRatio(MarketData memory data) internal view {
+  function fillTemporaryExcessReserveRatio(
+    MarketData memory data,
+    uint256 rateScale
+  )
+    internal
+    view
+    returns (uint256 originalUnits)
+  {
     address marketAddress = data.marketToken.token;
     address hooksAddress = data.hooks.hooksAddress;
     uint256 selectorWord = uint32(_TEMPORARY_EXCESS_RESERVE_RATIO_SELECTOR);
     bool success;
-    uint256 originalAnnualInterestBips;
+    uint256 rawAnnualInterest;
     uint256 originalReserveRatioBips;
     uint256 temporaryReserveRatioExpiry;
     assembly ('memory-safe') {
@@ -306,15 +333,14 @@ library MarketDataLib {
       if success {
         // load the fixed tuple into Solidity locals now that the whole response is available.
         // anything after these three words doesn't affect the result.
-        originalAnnualInterestBips := mload(ptr)
+        rawAnnualInterest := mload(ptr)
         originalReserveRatioBips := mload(add(ptr, 0x20))
         temporaryReserveRatioExpiry := mload(add(ptr, 0x40))
       }
     }
-    if (!success) {
-      return;
-    }
-    data.originalAnnualInterestBips = originalAnnualInterestBips;
+    if (!success || rawAnnualInterest > type(uint16).max) return 0;
+    originalUnits = rawAnnualInterest * rateScale;
+    data.originalAnnualInterestBips = originalUnits / RATE_UNITS_PER_BIP;
     data.originalReserveRatioBips = originalReserveRatioBips;
     data.temporaryReserveRatioExpiry = temporaryReserveRatioExpiry;
     data.temporaryReserveRatio = data.temporaryReserveRatioExpiry > 0;
@@ -322,14 +348,15 @@ library MarketDataLib {
 
   // ┌─ fillState ─────
   /// @notice fill accrued accounting state and unpaid withdrawal expiries.
-  function fillState(MarketData memory data) internal view {
+  function fillState(MarketData memory data, uint256 rateScale) internal view returns (uint256 rateUnits) {
     WildcatMarket market = WildcatMarket(data.marketToken.token);
     data.unpaidWithdrawalBatchExpiries = market.getUnpaidBatchExpiries();
     MarketState memory state = MarketAccountingReader.currentState(market);
     data.isClosed = state.isClosed;
     data.protocolFeeBips = state.protocolFeeBips;
     data.reserveRatioBips = state.reserveRatioBips;
-    data.annualInterestBips = state.annualInterestBips;
+    rateUnits = state.annualInterestUnits * rateScale;
+    data.annualInterestBips = rateUnits / RATE_UNITS_PER_BIP;
     data.scaleFactor = state.scaleFactor;
     data.totalSupply = state.totalSupply();
     data.maxTotalSupply = state.maxTotalSupply;
@@ -363,6 +390,13 @@ library MarketDataLib {
 
     // preserve the target generation's accounting and rounding rules.
     data.coverageLiquidity = market.coverageLiquidity();
+  }
+
+  // ┌─ fillCommitmentFee ─────
+  function fillCommitmentFee(OptionalUintDataV2_5 memory fee, WildcatMarket market, uint256 rateScale) internal view {
+    bytes4 selector = rateScale == 1 ? _COMMITMENT_FEE_UNITS_SELECTOR : bytes4(keccak256('commitmentFeeBips()'));
+    _tryFillOptionalUint(fee, address(market), selector);
+    fee.value *= rateScale;
   }
 
   // ┌─ _tryFillOptionalUint ─────

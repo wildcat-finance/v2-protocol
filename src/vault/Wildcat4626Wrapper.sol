@@ -838,7 +838,7 @@ contract Wildcat4626Wrapper is ERC4626, ReentrancyGuard {
     if (!success || word > 1) return (false, false);
     if (word == 1) return (true, false);
     (success, word) = _tryStaticcallWord(
-      address(sanctionsSentinel), abi.encodeCall(IWildcatSanctionsSentinel.isSanctioned, (principal, account))
+      address(sanctionsSentinel), abi.encodeWithSignature('isSanctioned(address,address)', principal, account)
     );
     if (!success || word > 1) return (false, false);
     return (true, word == 1);
