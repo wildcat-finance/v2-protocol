@@ -2,7 +2,7 @@
 
 These terms describe supported v2.5 behavior. Names in `code` match the source.
 v2.5.11 nominal interest and commitment rates use 20 ppm per unit (50,000 units
-= 100%). Reserve, penalty and protocol fee ratios use basis points (10,000
+= 100%). Reserve, penalty, and protocol fee ratios use basis points (10,000
 bips = 100%).
 
 For the mechanics, see [markets](./markets.md),

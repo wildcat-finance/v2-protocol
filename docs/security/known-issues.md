@@ -97,7 +97,8 @@ earlier retirement under the scale-factor bound below.
 `MarketState.scaleFactor` is a `uint112`. Checked casts revert rather than
 truncate if the next compounded scale factor exceeds the representation. Since
 ordinary market actions accrue first, a market at the ceiling cannot recover
-through the usual close, rate-change, transfer, or withdrawal paths.
+through the usual close, rate-change, transfer, or withdrawal paths, including
+executing an already funded withdrawal batch.
 
 Starting from one ray, continuous growth at a constant combined nominal rate
 `r` reaches the ceiling after about `ln((2^112 − 1) / 10^27) / r` 365-day

@@ -13,6 +13,8 @@ pragma solidity 0.8.25;
 // ┌─ IKYCSanctionsRegistry ────────────────────────────────────────────────────
 /// @notice KYCRegistry read used by the sanctions sentinel.
 interface IKYCSanctionsRegistry {
+  // ░░▒▒▓▓██ [ FLAGS ] ────────────────────────────────────────────────────────
+
   // ┌─ hasBit ─────
   /// @notice return whether the bit is set, regardless of its expiry.
   function hasBit(address account, uint16 bank, uint8 bit) external view returns (bool);

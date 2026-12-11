@@ -64,7 +64,7 @@ library KYCFlags {
   uint256 internal constant MaskSourceSoma = 1 << BitSourceSoma;
   uint256 internal constant MaskSourceWildcat = 1 << BitSourceWildcat;
 
-  // ░░▒▒▓▓██ [ BANK 0: PROTOCOL SANCTIONS ] ──────────────────────────────────
+  // ░░▒▒▓▓██ [ BANK 0: PROTOCOL SANCTIONS ] ───────────────────────────────────
 
   /// @dev outside MaskAllRestrictions so a borrower can override the sentinel check independently of KYC policy.
   uint8 internal constant BitSanctioned = 160;

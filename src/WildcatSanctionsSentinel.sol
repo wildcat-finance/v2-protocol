@@ -14,8 +14,8 @@ pragma solidity 0.8.25;
 //  removeSanctionOverride(...)
 //
 //  SANCTION QUERIES
-//  isSanctioned(borrower, account)
-//  isSanctioned(account)
+//  isSanctioned(...)
+//  isSanctioned(...)
 //
 //  ESCROW DEPLOYMENT
 //  createEscrow(...)

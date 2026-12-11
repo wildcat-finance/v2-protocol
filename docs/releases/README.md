@@ -19,19 +19,21 @@ registry ABI and flag schema from `audit/kyc-role-provider-v2` at `5ce5f1d6`.
 The sentinel reads bank 0 bit 160 from its immutable `kycRegistry()`.
 `isSanctioned(address)` replaces `isFlaggedByChainalysis(address)` for raw
 borrower checks. Lender checks and escrow release keep the borrower-scoped
-`isSanctioned(address,address)` call. [Sanctions](../protocol/markets.md#token-transfers-and-sanctions)
+`isSanctioned(address,address)` call. See
+[Sanctions](../protocol/markets.md#token-transfers-and-sanctions).
 
 New markets compound lender interest over idle periods and calculate when
 required reserves first exceed recorded cash. For performing standard markets,
 the largest one-year quote shortfall across the idle and irregular schedules
-tested was 0.543651 basis points.
-Nominal annual rates use 20 ppm per unit (five units per basis point).
-[Interest and fees](../protocol/accounting.md#interest-and-fees)
+tested was 0.543651 basis points. Nominal annual rates use 20 ppm per unit
+(five units per basis point). See
+[Interest and fees](../protocol/accounting.md#interest-and-fees).
 
 Use the v2.5.11 lens for new markets. The v2.5.10 lens accepts their state
 tuple and reports nominal rates five times too high. Both generations report
 `"2.5"`. Direct readers can probe `annualInterestUnits()` to distinguish
-the encodings. [Lens compatibility](../integrations/lenses.md#accounting-tuple-compatibility)
+the encodings. See
+[Lens compatibility](../integrations/lenses.md#accounting-tuple-compatibility).
 
 | Deployment call | Standard factory | Revolving factory |
 | --- | --- | --- |
@@ -41,19 +43,21 @@ the encodings. [Lens compatibility](../integrations/lenses.md#accounting-tuple-c
 - `DeployMarketInputs` ends with `uint16 annualInterestUnits`. The mandatory
   `onCreateMarket` hook selector is `0x6c3a6eaa`. Revolving factories take
   `abi.encode(uint8(2), uint16(commitmentFeeUnits))`. Read the rate from the
-  resulting market with `commitmentFeeUnits()`. [Hooks](../integrations/hooks.md)
+  resulting market with `commitmentFeeUnits()`. See
+  [Hooks](../integrations/hooks.md).
 - `acceptBorrowerTransferWithLimits(uint256,uint256,uint256)` (`0x31f504e2`)
   takes the rate ceiling in exact units. Use `setAnnualInterestUnitsAndReserveRatioBips`
   to change the rate and `proposeAnnualInterestUnits` for a periodic proposal.
-  The full v2.5.11 lens read exposes `pendingAnnualInterestUnits`.
-  [Borrower handover](../protocol/borrower-identity.md)
+  The full v2.5.11 lens read exposes `pendingAnnualInterestUnits`. See
+  [Borrower handover](../protocol/borrower-identity.md).
 - Subscribe to the new `MarketDeploymentConfig` topic
   `0x07316a01f219c4674a36afee4644684f0bba73544bb3faef28bfc0265e10f1ef`
   and `RevolvingMarketDeployed` topic
   `0xf3baf1a2a3e285840ce0a591efd1cb8801e4272acbb1ef67dd2fb49a6f4ddb95`.
   Rate changes emit `AnnualInterestUnitsAndReserveRatioBipsUpdated`. Periodic
-  proposals, cancellations and executions use the `AnnualInterestUnitsReduction*`
-  events. Keep the earlier topics for historical markets. [Events](../integrations/events.md#market-creation)
+  proposals, cancellations, and executions use the
+  `AnnualInterestUnitsReduction*` events. Keep the earlier topics for historical
+  markets. See [Events](../integrations/events.md#market-creation).
 
 ## v2.5.8
 

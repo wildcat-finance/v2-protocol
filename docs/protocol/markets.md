@@ -22,7 +22,8 @@ Markets are configured with the following values:
   source but is not supported until v2.6.
 - `feeRecipient`: the immutable recipient of protocol fees. A market with a zero
   recipient cannot adopt a positive protocol fee later.
-- `sentinel`: the contract that reads the KYC registry's sanctions flag and applies borrower overrides
+- `sentinel`: the contract that reads the KYC registry's sanctions flag and
+  applies borrower overrides
 - `maxTotalSupply`: the cap on normalized market-token supply. It limits new
   deposits, not withdrawals.
 - `protocolFeeBips`: the protocol's fraction of base lender interest, charged

@@ -85,10 +85,14 @@ interface ILegacyQuoteFactory {
 // ┌─ LegacyCoverageSentinel ───────────────────────────────────────────────────
 /// @dev the legacy factory pins a sentinel with the v2.0/v2.1 selectors. all wallets in this fixture are clear.
 contract LegacyCoverageSentinel {
+  // ░░▒▒▓▓██ [ LEGACY SANCTIONS INTERFACE ] ───────────────────────────────────
+
+  // ┌─ isSanctioned ─────
   function isSanctioned(address, address) external pure returns (bool) {
     return false;
   }
 
+  // ┌─ isFlaggedByChainalysis ─────
   function isFlaggedByChainalysis(address) external pure returns (bool) {
     return false;
   }
