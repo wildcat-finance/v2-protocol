@@ -12,3 +12,4 @@
     - templates/
         - [Access Control Hooks](./hooks/templates/Access%20Control%20Hooks.md)
 - [KYC role provider v2 audit scope](./releases/kyc-role-provider-v2-audit-scope.md)
+- [KYC role provider v2 deployment and verification](./releases/kyc-role-provider-v2-deployment.md)
