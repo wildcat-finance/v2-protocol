@@ -188,8 +188,8 @@ contract Wildcat4626WrapperFactory {
     IHooksFactoryBase(INukeProtectionMarket(market).factory()).registerNukeProtectedAccount(market, wrapper);
     IWrapperAwareMarket(market).registerWrapper(wrapper);
 
-    // probe after registration so built-in hooks apply the wrapper exemption. a false return
-    // still deploys because custom hooks may deny deposits; only a revert fails creation.
+    // probe after registration so built-in hooks apply the wrapper exemption.
+    // the response must decode as a bool. false is valid because custom hooks may deny deposits.
     try transferPolicy.isMarketTransferRecipientAllowed(market, wrapper) returns (bool) {
       emit WrapperDeployed(market, wrapper);
     } catch {

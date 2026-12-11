@@ -190,9 +190,13 @@ while the batch is pending, even if assets have been reserved for it.
 Automatic closure can fully fund and release the current batch before its
 scheduled expiry. The lens then reports it as `Complete` and exposes the
 collectible amount, including when closure is still an accrued view. Batches
-queued after closure remain `Pending` until their expiry timestamp passes. An
-expired but not yet stored batch remains `Expired`; an older partially funded
-batch is `Unpaid`. Unknown batch keys retain the empty, zero-claim result.
+queued after closure remain `Pending` through their expiry timestamp. Once it
+passes, a fully funded batch reads `Complete` and its claim is collectible
+even before the next market write.
+
+On an open market, the stored pending batch reads `Expired` after its expiry
+until a market write processes it. An older partially funded batch reads
+`Unpaid`. Unknown batch keys retain the empty, zero-claim result.
 
 These are amounts owed to the lender. Sanctions may redirect collection into
 escrow. Reading a collectible amount does not guarantee that an arbitrary
