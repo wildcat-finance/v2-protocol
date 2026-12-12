@@ -48,6 +48,9 @@ contract MarketLensDeploymentTest is ProductionMatrixFixture {
       MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(i));
       address[] memory markets = new address[](1);
       markets[0] = address(cell.market);
+      _assertForwarded(
+        live, address(lens), abi.encodeCall(lens.getScheduledRepaymentQuote, (markets[0], block.timestamp))
+      );
       vm.warp(options.repaymentDate);
       assertTrue(cell.market.isClosed(), 'empty market previews closure');
       _assertForwarded(core, address(lens), abi.encodeWithSignature('getMarketDataV2(address)', markets[0]));

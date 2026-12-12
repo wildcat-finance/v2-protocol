@@ -9,6 +9,9 @@ pragma solidity 0.8.25;
 //  LIVE MARKET DATA
 //  getMarketsLiveDataV2(...)
 //  getMarketsLiveDataWithLenderStatusV2(...)
+//
+//  SCHEDULED REPAYMENT
+//  getScheduledRepaymentQuote(...)
 // ═════
 
 import '../MarketLiveData.sol';
@@ -18,6 +21,9 @@ import '../MarketLiveData.sol';
 ///
 /// @notice current accounting data without the heavier static configuration and hooks metadata.
 interface IMarketLensLive {
+  /// @dev the market, funding window, or projected accounting is outside the supported range.
+  error RepaymentQuoteUnavailable();
+
   // ░░▒▒▓▓██ [ LIVE MARKET DATA ] ─────────────────────────────────────────────
 
   // ┌─ getMarketsLiveDataV2 ─────
@@ -35,4 +41,26 @@ interface IMarketLensLive {
     external
     view
     returns (MarketLiveDataWithLenderStatusV2_5[] memory data);
+
+  // ░░▒▒▓▓██ [ SCHEDULED REPAYMENT ] ──────────────────────────────────────────
+
+  // ┌─ getScheduledRepaymentQuote ─────
+  /// @notice quote a prepayment for automatic closure at the scheduled repayment date.
+  ///
+  /// @dev assumes unchanged terms and no further balance changes beyond this repayment and
+  ///      ordinary checkpoints. call `repay(repaymentAmount)` by `repayBy`. if zero, checkpoint
+  ///      any direct transfer with `updateState()`. recover surplus after closure.
+  ///
+  /// @param market  open v2.5.11 market with a future repayment date.
+  /// @param repayBy latest funding timestamp, from now through the repayment date inclusive.
+  ///
+  /// @return targetAssets    conservative total underlying balance, in asset atoms.
+  /// @return repaymentAmount additional underlying to send, in asset atoms.
+  function getScheduledRepaymentQuote(
+    address market,
+    uint256 repayBy
+  )
+    external
+    view
+    returns (uint256 targetAssets, uint256 repaymentAmount);
 }

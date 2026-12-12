@@ -69,6 +69,7 @@ not acquire this accounting from a lens update.
 | Full v2.5 configuration, hook metadata, borrower identity, canonical wrapper, and current accounting | `getMarketDataV2` or `getMarketsDataV2`                                                                       |
 | Frequent accounting, repayment/default, and available-liquidity refreshes                            | `getMarketsLiveDataV2`                                                                                        |
 | The same compact data with lender balances and access status                                         | `getMarketsLiveDataWithLenderStatusV2`                                                                        |
+| Prefunding a v2.5.11 market for closure at its repayment date                                         | [`getScheduledRepaymentQuote`](#scheduled-repayment-quote)                                                      |
 | v2.5 markets discovered by template                                                                  | `getAllMarketsDataV2ForHooksTemplate`, its paginated form, or `getAggregatedAllMarketsDataV2ForHooksTemplate` |
 | Lender batch claims and amounts currently collectible                                                | `getWithdrawalBatchDataWithLenderStatus` and its batch/lender array forms                                     |
 | Template commitments and fees with factory provenance                                                | `getAggregatedHooksTemplatesForBorrowerWithFactory` or an explicit-factory template query                     |
@@ -135,6 +136,45 @@ getters exist. They can record a default when the decaying Grace Tracker exceeds
 the configured grace plus 90 days.
 See [repayment and default](../protocol/repayment-and-default.md) for inclusive
 cutoffs, observed funding and automatic closure.
+
+## Scheduled repayment quote
+
+Call `MarketLens.getScheduledRepaymentQuote(market, repayBy)` before the
+repayment date. The live helper returns two amounts in underlying atomic units.
+
+- `targetAssets` is the conservative balance needed for automatic closure.
+- `repaymentAmount` is the additional amount to send, after subtracting the
+  market's current cash and flooring the difference at zero.
+
+Choose a short transaction inclusion window. `repayBy` is the latest timestamp
+at which the market will record the payment. It must fall between the current
+block timestamp and `repaymentDate`, inclusive. The quote assumes fixed rates
+and no other cash or position changes. Additional `updateState()` calls and
+the existing batch's expiry are covered. Refresh the quote if the window
+passes, a rate changes, or someone deposits, draws, repays or queues a withdrawal.
+
+Call `repay(repaymentAmount)` by `repayBy`. If the amount is zero, use
+`updateState()` to record any direct transfers. A plain token transfer leaves
+revolving principal outstanding. Check closure at the repayment date. The
+borrower can recover any excess afterward with `rescueTokens(asset)`.
+
+For atomic execution, pass `block.timestamp` and repay in the same transaction.
+This uses the accrued state. A later funding window starts from the last
+stored checkpoint because reading the lens does not commit the projection.
+On a long-idle market, calling `updateState()` before requesting a delayed
+quote can reduce the surplus.
+
+The estimate keeps all opening shares earning, allows for the drawn spread
+until repayment and any residual draw afterward, and includes the penalty
+while the Grace Tracker recovers. It bounds exponential growth by
+`(1 - x / 2^32)^(-2^32)` with upward rounding. When fees apply, it allows
+for [fee rounding](../security/known-issues.md#protocol-fees) once per second.
+The margin depends on the market and funding window.
+
+The quote requires an open market with a future repayment date and the
+v2.5.11 rate encoding. Unsupported markets, invalid windows and estimates
+outside the index or fee storage range revert with `RepaymentQuoteUnavailable()`.
+The quote cannot prevent a separate Grace Tracker default before payment.
 
 ## Capacity and surplus
 
@@ -261,6 +301,9 @@ when adopting the source, and preserve historical market provenance.
   both real factories and all three term templates, repayment/default
   boundaries, zero periods, automatic closure, protected surplus, periodic
   proposals, and full/live/aggregation/facade propagation
+- [`ScheduledRepaymentQuote.t.sol`](../../test/lens/ScheduledRepaymentQuote.t.sol):
+  one-atom funding shortfall, checkpoint rounding, delayed repayment, penalty
+  recovery, outstanding revolving principal and reserved withdrawal claims
 - [`MarketLensOptionalData.t.sol`](../../test/lens/MarketLensOptionalData.t.sol):
   legacy constraint tuples, malformed responses, integer-width validation,
   missing lifecycle/proposal getters, and valid zeros
