@@ -196,6 +196,7 @@ contract MarketLensFacadeTest is TestKernel {
       abi.encodeWithSignature('getMarketsLiveDataWithLenderStatusV2(address,address[])', lender, addresses),
       LiveResponse
     );
+    _assertRoute(abi.encodeWithSignature('getScheduledRepaymentQuote(address,uint256)', market, 123), LiveResponse);
   }
 
   // ┌─ _aggregationRoute ─────

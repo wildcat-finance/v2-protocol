@@ -58,6 +58,9 @@ pragma solidity 0.8.25;
 //  getMarketsLiveDataV2(...)
 //  getMarketsLiveDataWithLenderStatusV2(...)
 //
+//  SCHEDULED REPAYMENT
+//  getScheduledRepaymentQuote(...)
+//
 //  LENDER DATA
 //  getMarketDataWithLenderStatus(...)
 //  getMarketsDataWithLenderStatus(...)
@@ -466,6 +469,21 @@ contract MarketLens is IMarketLensAggregator, IMarketLensCore, IMarketLensLive {
     external
     view
     returns (MarketLiveDataWithLenderStatusV2_5[] memory data)
+  {
+    _delegateLiveHelper();
+  }
+
+  // ░░▒▒▓▓██ [ SCHEDULED REPAYMENT ] ──────────────────────────────────────────
+
+  // ┌─ getScheduledRepaymentQuote ─────
+  /// @inheritdoc IMarketLensLive
+  function getScheduledRepaymentQuote(
+    address market,
+    uint256 repayBy
+  )
+    external
+    view
+    returns (uint256 targetAssets, uint256 repaymentAmount)
   {
     _delegateLiveHelper();
   }
