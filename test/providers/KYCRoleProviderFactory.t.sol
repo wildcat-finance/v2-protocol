@@ -48,6 +48,7 @@ pragma solidity 0.8.25;
 //  test_reclaimClosedMarket_BlocksReentrantMarket()
 //  test_reclaimClosedMarket_PerMarketWithoutHookRetirement()
 //  test_reclaimClosedMarket_CommitsProjectedClosureViaUpdateState()
+//  test_reclaimClosedMarket_MarketHasOutstandingSupply()
 //  test_reclaimClosedMarket_GuardsAndToggle()
 //  test_inlineReclaim_AuthorizeAndAttachAtCap()
 //  test_batchReclaimAndFourArgAuthorizeHooks()
@@ -72,6 +73,7 @@ import { KYCRoleProviderFactory } from 'src/providers/KYCRoleProviderFactory.sol
 contract MockMarketForFactory {
   bool public isClosed;
   bool public projectedClosure;
+  uint256 public scaledTotalSupply;
   uint256 public updateStateCalls;
   KYCRoleProviderFactory public reenterFactory;
   address public reenterHooks;
@@ -85,6 +87,11 @@ contract MockMarketForFactory {
   // ┌─ setProjectedClosure ─────
   function setProjectedClosure(bool projected) external {
     projectedClosure = projected;
+  }
+
+  // ┌─ setScaledTotalSupply ─────
+  function setScaledTotalSupply(uint256 newScaledTotalSupply) external {
+    scaledTotalSupply = newScaledTotalSupply;
   }
 
   // ┌─ armReentrancy ─────
@@ -1086,6 +1093,32 @@ contract KYCRoleProviderFactoryTest is Test {
     assertEq(factory.usedSlots(BorrowerA), 0);
   }
 
+  // ┌─ test_reclaimClosedMarket_MarketHasOutstandingSupply ─────
+  function test_reclaimClosedMarket_MarketHasOutstandingSupply() external {
+    MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
+    MockMarketForFactory market = hooksFactory.createMarket(address(hooks));
+
+    vm.prank(Admin);
+    factory.setBorrowerAllowance(BorrowerA, 1);
+    vm.prank(BorrowerA);
+    factory.authorizeHooks(address(hooksFactory), address(hooks), 1);
+
+    market.close();
+    market.setScaledTotalSupply(1);
+    vm.expectRevert(IKYCRoleProviderFactory.MarketHasOutstandingSupply.selector);
+    factory.reclaimClosedMarket(address(hooks), 0);
+
+    assertFalse(factory.closedMarketReclaimed(address(market)), 'mark rolled back');
+    assertEq(factory.usedSlots(BorrowerA), 1, 'slot remains charged');
+    assertTrue(factory.isHooksAuthorized(address(hooks)), 'credentials remain available');
+
+    market.setScaledTotalSupply(0);
+    factory.reclaimClosedMarket(address(hooks), 0);
+    assertTrue(factory.closedMarketReclaimed(address(market)), 'market reclaimed');
+    assertEq(factory.usedSlots(BorrowerA), 0, 'slot returned');
+    assertFalse(factory.isHooksAuthorized(address(hooks)), 'last slot reclaimed');
+  }
+
   // ┌─ test_reclaimClosedMarket_GuardsAndToggle ─────
   function test_reclaimClosedMarket_GuardsAndToggle() external {
     MockHooksForFactory hooks = hooksFactory.createHooks(BorrowerA);
@@ -1140,6 +1173,7 @@ contract KYCRoleProviderFactoryTest is Test {
     vm.prank(BorrowerA);
     factory.authorizeHooks(address(hooksFactory), address(hooks1), 1);
     m1.close();
+    m1.setScaledTotalSupply(1);
 
     // at cap (1/1), borrower reclaims m1 and attaches KYC to hooks2 in a single tx.
     ClosedMarketClaim[] memory claims = new ClosedMarketClaim[](1);
@@ -1151,6 +1185,12 @@ contract KYCRoleProviderFactoryTest is Test {
       closedMarketsToReclaim: claims
     });
 
+    vm.expectRevert(IKYCRoleProviderFactory.MarketHasOutstandingSupply.selector);
+    hooks2.callCreateRoleProvider(factory, abi.encode(inputs));
+    assertFalse(factory.closedMarketReclaimed(address(m1)));
+    assertEq(factory.usedSlots(BorrowerA), 1);
+
+    m1.setScaledTotalSupply(0);
     assertEq(hooks2.callCreateRoleProvider(factory, abi.encode(inputs)), providerA);
     assertEq(factory.usedSlots(BorrowerA), 1);
     assertTrue(factory.closedMarketReclaimed(address(m1)));
