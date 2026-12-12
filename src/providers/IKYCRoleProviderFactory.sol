@@ -210,6 +210,9 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @dev market must be permanently closed before reclaiming its slot.
   error MarketNotClosed();
 
+  /// @dev closed market still has market-token supply that may need credential-gated withdrawal access.
+  error MarketHasOutstandingSupply();
+
   /// @dev pagination `start` exceeds `end`.
   error InvalidPaginationRange();
 
@@ -306,7 +309,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function migrateHooksBorrower(address hooksInstance) external;
 
   // ┌─ reclaimClosedMarket ─────
-  /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
+  /// @notice reclaim the slot for a permanently closed market with no outstanding market-token supply.
   ///
   /// @dev refunds `usedSlots` when deployed markets are within `approvedMarketCount`. if the hooks
   ///      are over their ceiling, raises `approvedMarketCount` by one to cover the next market and

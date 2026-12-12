@@ -13,6 +13,7 @@ pragma solidity 0.8.25;
 //  IKYCHooksInstance.borrower()
 //  IKYCMarket.updateState()
 //  IKYCMarket.isClosed()
+//  IKYCMarket.scaledTotalSupply()
 //
 //  SETUP
 //  constructor(...)
@@ -98,13 +99,16 @@ interface IKYCHooksInstance {
 }
 
 // ┌─ IKYCMarket ───────────────────────────────────────────────────────────────
-/// @dev minimal state-sync and closure surface shared by v2.0/v2.1 and v2.5 markets.
+/// @dev minimal reclamation surface shared by v2.0/v2.1 and v2.5 markets.
 interface IKYCMarket {
   // ┌─ updateState ─────
   function updateState() external;
 
   // ┌─ isClosed ─────
   function isClosed() external view returns (bool);
+
+  // ┌─ scaledTotalSupply ─────
+  function scaledTotalSupply() external view returns (uint256);
 }
 
 // ┌─ KYCRoleProviderFactory ───────────────────────────────────────────────────
@@ -528,7 +532,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
   }
 
   // ┌─ reclaimClosedMarket ─────
-  /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
+  /// @notice reclaim the slot for a permanently closed market with no outstanding market-token supply.
   ///
   /// @dev refunds `usedSlots` when deployed markets are within `approvedMarketCount`. if the hooks
   ///      are over their ceiling, raises `approvedMarketCount` by one to cover the next market and
@@ -603,6 +607,7 @@ contract KYCRoleProviderFactory is IKYCRoleProviderFactory, ManagedRoleProvider,
     // v2.5 can project a scheduled closure before it's stored; commit it before crediting the slot.
     IKYCMarket(market).updateState();
     if (!IKYCMarket(market).isClosed()) revert MarketNotClosed();
+    if (IKYCMarket(market).scaledTotalSupply() != 0) revert MarketHasOutstandingSupply();
   }
 
   // ┌─ isHooksAuthorized ─────

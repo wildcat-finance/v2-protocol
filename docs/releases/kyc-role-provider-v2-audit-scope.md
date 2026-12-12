@@ -4,12 +4,13 @@ KYC v2 replaces the v1 membership list with bitmask-backed lender flags. Keepers
 shared registry, each provider evaluates one immutable policy against it, and the factory tracks
 how many market slots each borrower has reserved.
 
-Seven Solidity files (765 nSLOC) are in scope. For the full design and operational details, see
+Seven Solidity files (767 nSLOC) are in scope. For the full design and operational details, see
 the [provider spec](../hooks/kyc-role-provider.md).
 
 - **Audit branch:** `audit/kyc-role-provider-v2` (branched from `feat/kyc-v2` at `02e527322eb067feddd12c4e836ab7140d791ac5`)
+- **Remediation branch:** `audit/kyc-role-provider-v2-remediations` (branched from the audit target at `5ce5f1d671e8c8a7f7f9e900dd68f9f4088fb504`)
 - **Feature diff:** [`develop` (`91ce3715`) -> `feat/kyc-v2` (`02e52732`)](https://github.com/wildcat-finance/v2-protocol/compare/91ce3715de0bc622f390a469199db39cbf0013a7...02e527322eb067feddd12c4e836ab7140d791ac5)
-- **Report target:** pin the final report to the full audit-branch commit SHA you reviewed
+- **Report target:** pin the final report to the full remediation-branch commit SHA you reviewed
 
 ## Contracts in scope
 
@@ -17,12 +18,12 @@ the [provider spec](../hooks/kyc-role-provider.md).
 | --- | --- | ---: | ---: | ---: |
 | [IKYCRegistry.sol](../../src/providers/IKYCRegistry.sol) | Registry interface and bank types | 262 | 91 | 56 |
 | [IKYCRoleProvider.sol](../../src/providers/IKYCRoleProvider.sol) | Policy provider interface | 65 | 14 | 9 |
-| [IKYCRoleProviderFactory.sol](../../src/providers/IKYCRoleProviderFactory.sol) | Factory interface and slot types | 372 | 123 | 81 |
+| [IKYCRoleProviderFactory.sol](../../src/providers/IKYCRoleProviderFactory.sol) | Factory interface and slot types | 375 | 125 | 82 |
 | [KYCFlags.sol](../../src/providers/KYCFlags.sol) | Flag schema and bit identifiers | 85 | 38 | 38 |
 | [KYCRegistry.sol](../../src/providers/KYCRegistry.sol) | Lender flags and expiries | 376 | 216 | 189 |
 | [KYCRoleProvider.sol](../../src/providers/KYCRoleProvider.sol) | Policy checks and credentials | 130 | 69 | 69 |
-| [KYCRoleProviderFactory.sol](../../src/providers/KYCRoleProviderFactory.sol) | Policy deployment, hooks auth, and slot accounting | 684 | 424 | 323 |
-| **Total** | **7 files, 3 deployable contracts** | **1,974** | **975** | **765** |
+| [KYCRoleProviderFactory.sol](../../src/providers/KYCRoleProviderFactory.sol) | Policy deployment, hooks auth, and slot accounting | 689 | 426 | 324 |
+| **Total** | **7 files, 3 deployable contracts** | **1,982** | **979** | **767** |
 
 V2 reuses the `KYCRoleProvider` filename; the other six files are new. `KYCRegistry` and
 `KYCRoleProviderFactory` inherit two-step admin handoff from `ManagedRoleProvider` and
@@ -31,7 +32,7 @@ V2 reuses the `KYCRoleProvider` filename; the other six files are new. `KYCRegis
 
 Physical SLOC drops blanks and comments. `solidity-code-metrics@0.0.28` (same tool as v1) also
 collapses multiline headers for nSLOC; line wrapping accounts for the difference between the feature
-commit (757) and this checkout (765):
+commit (757) and this checkout (767):
 
 ```sh
 npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/providers/*KYC*.sol
@@ -62,8 +63,8 @@ npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/provi
 - `getCredential` and `validateCredential` return zero unless the lender qualifies and the calling
   hooks instance has an unreclaimed slot (`approvedMarketCount > reclaimedMarketCount`).
 - Valid lookups return `block.timestamp` as a checked `uint32` (reverting past `type(uint32).max`).
-- Reclaiming the last slot stops new credentials, and a first authorization fully offset by closed
-  markets grants none.
+- Reclaiming the last slot stops new credentials only after each reclaimed market has zero scaled
+  supply. A first authorization fully offset by such markets grants none.
 
 ### Borrower allowances (`KYCRoleProviderFactory`)
 
@@ -77,8 +78,11 @@ npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/provi
 
 ### Closed markets and reclamation (`KYCRoleProviderFactory`)
 
-- Reclamation looks up the market by index, calls `updateState()`, then checks `isClosed()`.
-  Each market can only be reclaimed once.
+- Reclamation looks up the market by index, calls `updateState()`, checks `isClosed()`, then requires
+  `scaledTotalSupply() == 0`. Each market can only be reclaimed once.
+- Paid-but-unclaimed withdrawals do not pin a slot: payment burns the scaled supply, and later claim
+  execution is not credential-gated. A holder who never queues can pin it; the administrator can
+  grant additional borrower allowance for a replacement market.
 - When deployed markets exceed the ceiling, a standalone reclaim rolls that slot onto the next
   uncovered market and leaves `usedSlots` unchanged; `getHooksOverage` reports the excess.
 - Cutting an allowance or removing a hooks factory leaves existing slots active. Disabling a policy
@@ -110,11 +114,15 @@ npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/provi
 - **Custom providers:** the factory only tracks slots for its own providers; any custom provider
   can read `KYCRegistry` directly.
 - **Trusted Wildcat dependencies:** the factory trusts allowlisted hooks factories to identify
-  their hooks and markets, and trusts each market to report closure accurately after `updateState()`.
+  their hooks and markets, and trusts each market to report closure and scaled supply accurately
+  after `updateState()`.
 - **Everything outside the seven files:** existing protocol contracts, shared libraries, third-party
   dependencies, tests, deploy tooling, and apps are out of scope.
 
-## Sepolia deployment
+## Pre-remediation Sepolia deployment
+
+These immutable Sepolia contracts predate the zero-supply reclaim gate. They remain useful for
+bytecode provenance but must not be promoted as the remediated production artifact.
 
 | Contract | Sepolia address | Deployment block |
 | --- | --- | ---: |
@@ -126,9 +134,10 @@ npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/provi
   and compile with its `deploy` profile
   ([compiler settings](https://github.com/wildcat-finance/v2-protocol/blob/02955b151f19f2b6487b90e720f81cabd6e8adca/foundry.toml),
   [deployment inventory](https://github.com/wildcat-finance/v2-protocol/blob/576741f4bd6cb4eb5fc32a286d77fd0c2e259650/deployments/sepolia/v2.5.10.json)).
-- **Source equivalence:** the seven audit files differ from the feature and release sources only in
-  comments and line wrapping. Compiling them with the release's pinned dependencies and settings
-  reproduces creation and runtime bytecode for all three contracts.
+- **Remediated source:** the audit checkout and the v2.5 release source now intentionally differ
+  from this deployment. Apply
+  [`compat/v2.5/zero-supply-reclaim.patch`](../../compat/v2.5/zero-supply-reclaim.patch) to the
+  pinned release checkout before building the v2.5 artifact.
 - **Dependency gotcha:** don't just copy the optimizer settings onto this checkout. The feature
   branch uses a different `SafeCastLib`, which changes provider and factory bytecode.
 - **Onchain match:** the registry and factory creation transactions in the
@@ -153,15 +162,15 @@ FOUNDRY_PROFILE=ir forge test --match-path 'test/providers/*.t.sol' --summary
 | --- | --- | ---: |
 | [KYCRegistryTest](../../test/providers/KYCRegistry.t.sol) | Keeper writes, bank updates, expiry, and pruning | 15 |
 | [KYCRoleProviderTest](../../test/providers/KYCRoleProvider.t.sol) | Policy validation, eligibility, and caller-gated credentials | 9 |
-| [KYCRoleProviderFactoryTest](../../test/providers/KYCRoleProviderFactory.t.sol) | Catalog, authorization, slot accounting, migration, and reclamation | 23 |
+| [KYCRoleProviderFactoryTest](../../test/providers/KYCRoleProviderFactory.t.sol) | Catalog, authorization, slot accounting, migration, and reclamation | 24 |
 | [KYCRoleProviderHooksTest](../../test/providers/KYCRoleProviderHooks.t.sol) | Hook attachment, multiple policies, caching, and allowances | 5 |
 | [KYCRoleProviderMarketsTest](../../test/providers/KYCRoleProviderMarkets.t.sol) | v2.0/v2.1 open- and fixed-term markets and slot reuse | 4 |
-| **Total** | **No failures or skips in either profile** | **56** |
+| **Total** | **No failures or skips in either profile** | **57** |
 
 ### v2.5 compatibility
 
 Five hooks tests and three
 [v2.5 market tests](../../compat/v2.5/test/providers/KYCRoleProviderMarketsV25.t.sol) run against the
-Sepolia release source in a local EVM, covering standard and revolving markets. All eight passed
-with the feature `ir` artifacts and again with the release `deploy` artifacts; see the
+patched v2.5.10 release source in a local EVM, covering standard and revolving markets. All eight
+passed with the feature `ir` artifacts and again with the patched release `deploy` artifacts; see the
 [reproduction steps](../hooks/kyc-role-provider.md#test-both-builds-against-v25) to run both sets.

@@ -230,7 +230,7 @@ and subgraph; any restriction against doing that sits in the borrower agreement 
 
 `usedSlots[borrower]` counts unreclaimed market reservations across all of that borrower's hooks.
 Detaching the last KYC provider from an open market leaves the slot charged until the market closes
-and gets reclaimed.
+with no outstanding market-token supply and gets reclaimed.
 
 ### Policy catalog and allowances
 
@@ -264,9 +264,10 @@ struct HooksAuthorization {
 `approvedMarketCount > reclaimedMarketCount`. An allowance cut or an extra market deployed onto
 shared hooks won't break existing slots, but reclaiming the last slot stops new credentials (the
 record stays in `getBorrowerAuthorizedHooks`, and reserving another slot resumes issuance). The
-hooks' TTL governs any cached credentials. After closure, known lenders can still queue withdrawals
-and claim their shares, though a gated transfer to a new recipient who needs a fresh credential
-still requires an active slot.
+hooks' TTL governs any cached credentials. Reclamation is blocked while any covered closed market
+has outstanding market-token supply, so an unknown holder can still obtain the credential needed
+to queue. Once every market token has been paid and burned, the withdrawal can be claimed after
+reclamation because execution isn't credential-gated.
 
 **Shared hooks.** `getHooksOverage(hooksInstance)` reports how many deployed markets exceed the
 recorded ceiling, even after all slots are reclaimed; it returns zero if there's no record or
@@ -308,7 +309,15 @@ an empty hooks instance to zero deletes its record.
 administrator can toggle it off). `marketIndex` must sit below both `approvedMarketCount` and the
 deployed market count. The factory looks up the market from the hooks factory, marks
 `closedMarketReclaimed[market]` before calling `market.updateState()` (which commits a v2.5
-scheduled closure), and reverts the whole call, mark included, if `market.isClosed()` is still false.
+scheduled closure), then checks `market.isClosed()` and `market.scaledTotalSupply()`. An open market
+reverts with `MarketNotClosed`; nonzero supply reverts with `MarketHasOutstandingSupply`. Either
+revert rolls back the reclaim mark and `updateState()`.
+
+The zero-supply gate does not wait for withdrawal claims. Market-token supply is burned when queued
+withdrawals are paid, so `normalizedUnclaimedWithdrawals` may remain after
+`scaledTotalSupply() == 0`; executing those claims does not call the KYC hook. A holder who never
+queues, or whose queue remains unpaid, keeps the slot charged. If that blocks a replacement market,
+the factory administrator can raise the borrower's allowance instead of stranding the holder.
 
 A successful reclaim increments `reclaimedMarketCount`. When deployed markets are within the
 ceiling, it decrements `usedSlots[auth.borrower]` by one and leaves `approvedMarketCount` alone.
@@ -351,7 +360,7 @@ revoke cached hooks credentials.
 | `IRoleProvider` | The hooks instance calls the provider. | Same caller and interface. |
 | `HooksFactory` | `isHooksInstance`, `getMarketsForHooksInstanceCount`, `getMarketsForHooksInstance(hooks, start, end)` | Same getters. |
 | `IHooks.borrower()` | Immutable hooks borrower. | Alias for `administrator`. After rotation, call `migrateHooksBorrower` to move slot accounting. |
-| `IWildcatMarket.updateState()` and `isClosed()` | Reclamation updates the market before checking closure. | Same calls; `updateState()` commits any projected scheduled closure. |
+| `IWildcatMarket.updateState()`, `isClosed()`, and `scaledTotalSupply()` | Reclamation updates the market, checks permanent closure, then requires zero scaled supply. | Same calls; `updateState()` commits any projected scheduled closure. |
 
 ## Canonical build and verification
 
@@ -368,11 +377,11 @@ FOUNDRY_PROFILE=ir forge build --sizes \
   src/providers/KYCRoleProviderFactory.sol
 ```
 
-| Contract | v2.0/v2.1 feature runtime (`ir`) | Sepolia v2.5.10 runtime (`deploy`) |
+| Contract | v2.0/v2.1 feature runtime (`ir`) | Patched v2.5.10-compatible runtime (`deploy`) |
 | --- | ---: | ---: |
 | `KYCRegistry` | 8,609 B | 5,736 B |
 | `KYCRoleProvider` | 2,989 B | 2,037 B |
-| `KYCRoleProviderFactory` | 23,492 B | 14,630 B |
+| `KYCRoleProviderFactory` | 23,295 B | 14,710 B |
 
 Run the five KYC suites in both feature-branch profiles:
 
@@ -383,15 +392,17 @@ FOUNDRY_PROFILE=ir forge test --match-path 'test/providers/*.t.sol' --summary
 
 ### Test both builds against v2.5
 
-From the audit checkout, create a disposable worktree at the Sepolia release commit and copy in the
-feature artifacts built above plus the three test fixtures (the release checkout supplies its own
-contracts and libraries):
+From the audit checkout, create a disposable worktree at the Sepolia release commit, apply the
+equivalent v2.5 source patch, and copy in the feature artifacts plus the three test fixtures. The
+release checkout supplies its own protocol contracts and libraries:
 
 ```sh
 V25_CHECKOUT="$(mktemp -d)/v2-protocol"
 git fetch --no-tags origin release/v2.5.10
 git worktree add --detach "$V25_CHECKOUT" 02955b151f19f2b6487b90e720f81cabd6e8adca
 git -C "$V25_CHECKOUT" submodule update --init --recursive
+git -C "$V25_CHECKOUT" apply --index --unidiff-zero \
+  "$PWD/compat/v2.5/zero-supply-reclaim.patch"
 
 cp test/providers/KYCMarketLifecycle.sol test/providers/KYCRoleProviderHooks.t.sol \
   compat/v2.5/test/providers/KYCRoleProviderMarketsV25.t.sol "$V25_CHECKOUT/test/providers/"
