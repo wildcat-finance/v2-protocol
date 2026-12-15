@@ -11,8 +11,9 @@ registry and initially approves only the chain's existing `HooksFactory`.
 | Plasma testnet | 9746 | `0x5Ad00b665eA71E27628D75102B1497CC75E531FB` |
 | Sepolia | 11155111 | `0x10A64ABa0159720F8a23E1A552800CA4eb21576C` |
 
-Sepolia already has a [registry and factory](./kyc-role-provider-v2-audit-scope.md#sepolia-deployment).
-Rehearse on a fork. A live broadcast creates a new pair.
+Sepolia's [existing factory](./kyc-role-provider-v2-audit-scope.md#pre-remediation-sepolia-deployment)
+predates the zero-supply check on slot reclamation. Rehearse on a fork. A live broadcast creates
+a new registry and factory.
 
 ## Rehearse on an Anvil fork
 
@@ -85,6 +86,7 @@ contract addresses, transaction hashes, deployment blocks, roles and source comm
 Labs creates [policies and borrower allowances](../hooks/kyc-role-provider.md#policy-catalog-and-allowances)
 separately. Borrowers attach a policy to their hooks.
 
-Reserve bank 0 bit 160 for v2.5 sanctions. A full bank replacement can clear that flag.
-Hydra should use [masked updates](../hooks/kyc-role-provider.md#registration-and-keeper-writes)
-for KYC syncs and leave bit 160 out of both `setMask` and `clearMask`.
+Check that [Hydra](../hooks/kyc-role-provider.md#hydra-keeper-reconciliation) uses separate
+masked updates in `syncFlags`. Soma writes (`sourceId = 2`) leave bank 0 bit 160 out of both
+`setMask` and `clearMask`. Only RedStone writes (`sourceId = 3`) set or clear that sanctions
+flag. A full bank replacement can erase it.

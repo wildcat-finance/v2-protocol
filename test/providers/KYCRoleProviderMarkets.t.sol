@@ -17,7 +17,6 @@ pragma solidity 0.8.25;
 
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { BaseAccessControls } from 'src/access/BaseAccessControls.sol';
-import { IHooks } from 'src/access/IHooks.sol';
 import {
   CreateProviderInputs,
   ExistingProviderInputs,
@@ -26,7 +25,11 @@ import {
 import { DeployMarketInputs } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { WildcatMarket } from 'src/market/WildcatMarket.sol';
 import { BankPolicy, BankReplacement } from 'src/providers/IKYCRegistry.sol';
-import { ClosedMarketClaim, KYCRoleProviderAttachInputs } from 'src/providers/IKYCRoleProviderFactory.sol';
+import {
+  ClosedMarketClaim,
+  IKYCRoleProviderFactory,
+  KYCRoleProviderAttachInputs
+} from 'src/providers/IKYCRoleProviderFactory.sol';
 import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 import { KYCRoleProvider } from 'src/providers/KYCRoleProvider.sol';
@@ -63,6 +66,7 @@ contract KYCRoleProviderMarketsTest is Test {
     MockERC20 asset = new MockERC20('Market Asset', 'AST', 18);
     address borrower = address(0xB01);
     address lender = address(0xA11CE);
+    address holder = address(0xB0B);
     kycFactory.setBorrowerAllowance(borrower, 1);
 
     registry.replaceBank(BankReplacement(lender, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
@@ -77,7 +81,7 @@ contract KYCRoleProviderMarketsTest is Test {
     inputs.hooksTemplate = hooksTemplate;
     deployHooksInstance(inputs, false);
     address hooks1 = inputs.hooksConfig.hooksAddress();
-    inputs.hooksConfig = inputs.hooksConfig.setFlag(Bit_Enabled_Transfer).setFlag(Bit_Enabled_QueueWithdrawal);
+    inputs.hooksConfig = inputs.hooksConfig.setFlag(Bit_Enabled_QueueWithdrawal);
     deployMarket(inputs);
     WildcatMarket market1 = market;
 
@@ -94,12 +98,33 @@ contract KYCRoleProviderMarketsTest is Test {
     vm.startPrank(lender);
     asset.approve(address(market1), 1e18);
     market1.deposit(1e18);
+    market1.transfer(holder, 1e18);
     vm.stopPrank();
+    assertFalse(BaseAccessControls(hooks1).isKnownLenderOnMarket(holder, address(market1)));
 
     // close market 1 cleanly (deposit covers principal, zero interest).
     vm.prank(borrower);
     market1.closeMarket();
     assertTrue(market1.isClosed());
+    assertGt(market1.scaledTotalSupply(), 0, 'lender still needs withdrawal access');
+
+    // outstanding shares keep the slot and credential path alive, even after permanent closure.
+    vm.expectRevert(IKYCRoleProviderFactory.MarketHasOutstandingSupply.selector);
+    kycFactory.reclaimClosedMarket(hooks1, 0);
+    assertFalse(kycFactory.closedMarketReclaimed(address(market1)));
+    assertTrue(kycFactory.isHooksAuthorized(hooks1));
+
+    // the unknown holder needs a fresh credential, which the retained slot allows it to obtain.
+    vm.prank(holder);
+    vm.expectRevert(BaseAccessControls.NotApprovedLender.selector);
+    market1.queueFullWithdrawal();
+
+    // once the holder is eligible, queueing a paid withdrawal burns all market-token supply.
+    registry.replaceBank(BankReplacement(holder, KYCFlags.BankCore, NonUSReq, KYCFlags.SourceSoma));
+    vm.prank(holder);
+    uint32 expiry = market1.queueFullWithdrawal();
+    assertEq(market1.scaledBalanceOf(holder), 0, 'shares queued');
+    assertEq(market1.scaledTotalSupply(), 0, 'no outstanding market-token supply');
 
     // deploy market 2 on a fresh hooks instance; inline-reclaim market 1's slot at cap in one tx.
     MarketInputParameters memory inputs2;
@@ -111,6 +136,7 @@ contract KYCRoleProviderMarketsTest is Test {
     deployHooksInstance(inputs2, false);
     address hooks2 = inputs2.hooksConfig.hooksAddress();
     deployMarket(inputs2);
+    WildcatMarket market2 = market;
     attach.closedMarketsToReclaim = new ClosedMarketClaim[](1);
     attach.closedMarketsToReclaim[0] = ClosedMarketClaim({ hooksInstance: hooks1, marketIndex: 0 });
     vm.prank(borrower);
@@ -121,14 +147,17 @@ contract KYCRoleProviderMarketsTest is Test {
     assertTrue(kycFactory.isHooksAuthorized(hooks2));
 
     vm.startPrank(lender);
-    asset.approve(address(market), 1e18);
-    market.deposit(1e18);
+    asset.approve(address(market2), 1e18);
+    market2.deposit(1e18);
     vm.stopPrank();
-    assertEq(market.scaledBalanceOf(lender), 1e18);
+    assertEq(market2.scaledBalanceOf(lender), 1e18);
 
-    kycFactory.setBorrowerAllowance(borrower, 2);
-    vm.expectCall(hooks1, abi.encodeWithSelector(IHooks.onQueueWithdrawal.selector), 1);
-    KYCMarketLifecycle.checkClosedMarketTransfers(vm, market1, kycFactory);
+    // the paid withdrawal remains claimable after the last slot is reclaimed.
+    uint256 balanceBefore = asset.balanceOf(holder);
+    vm.warp(uint256(expiry) + 1);
+    vm.prank(holder);
+    assertEq(market1.executeWithdrawal(holder, expiry), 1e18);
+    assertEq(asset.balanceOf(holder) - balanceBefore, 1e18);
   }
 
   // ┌─ test_deployMarketAndHooks_AndPreAllocationFlows ─────
