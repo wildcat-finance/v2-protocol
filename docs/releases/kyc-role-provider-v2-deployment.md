@@ -22,7 +22,8 @@ Use Python 3 and the Foundry version in `.foundry-version`. Run `git submodule u
 from the protocol root. The [deployment script](../../script/deploy-kyc.py) selects the
 [audited `ir` profile](../hooks/kyc-role-provider.md#canonical-build-and-verification).
 
-Set `FORK_RPC_URL` to the upstream RPC for the chosen chain. Start Anvil in one terminal.
+Set `FORK_RPC_URL` to the Wildcat gateway for the chosen chain, for example
+`https://rpc.wildcat.finance/9746`. Start Anvil in one terminal.
 
 ```sh
 anvil --silent --fork-url "$FORK_RPC_URL" --fork-state-by-number
@@ -41,22 +42,33 @@ It saves fork receipts under `broadcast/kyc-rehearsal/` and skips explorer submi
 
 ## Deploy and verify
 
-Use the release commit with clean build inputs and deployment scripts. Before broadcasting,
-the script checks both creation code hashes against the [remediation build](./kyc-role-provider-v2-audit-scope.md#contracts-in-scope).
+For a new broadcast, `src/`, `lib/`, `script/DeployKYC.s.sol`, `foundry.toml`, `remappings.txt`
+and `.foundry-version` must match the release commit. Local edits to the Python runner or
+unrelated scripts do not block deployment. The runner checks both creation code hashes
+against the [remediation build](./kyc-role-provider-v2-audit-scope.md#contracts-in-scope).
 The hashes exclude constructor arguments, so check the addresses during simulation.
 
-Export `KYC_RPC_URL` for the target chain and three public addresses. Keep them unchanged
-through verification.
+The chain argument selects `https://rpc.wildcat.finance/<chainId>`. You can remove
+`KYC_RPC_URL` from your settings. An existing Wildcat URL works across chains because
+the runner replaces its numeric suffix. It checks the returned chain ID before proceeding.
+Only `rehearse` accepts a local Anvil URL.
+
+Put the settings in `.env_kyc` at the protocol root and restrict access with
+`chmod 600 .env_kyc`. The runner reads literal `NAME=value` lines, including quoted
+values and optional `export` prefixes. Exported environment variables take precedence.
+No shell sourcing is required. Keep the three addresses unchanged through verification.
 
 - `KYC_DEPLOYER` signs both transactions.
 - `KYC_ADMIN` is the initial administrator EOA for both contracts.
 - `KYC_KEEPER` is Hydra's initial keeper EOA. Its signing key stays with Hydra.
+- For authenticated gateway access, set `FOUNDRY_ETH_RPC_HEADERS` to a single-quoted JSON
+  array containing the full Authorization header. The file reader does no variable expansion.
 
 ```sh
 python3 script/deploy-kyc.py simulate 9746
 ```
 
-Check the chain, accounts, hooks factory and predicted addresses. Export `KYC_KEYSTORE`
+Check the chain, accounts, hooks factory and predicted addresses. Set `KYC_KEYSTORE`
 with the path to the Labs deployer's encrypted keystore. Use an [Etherscan V2 API key](https://docs.etherscan.io/v2-migration)
 for `ETHERSCAN_API_KEY` on all four chains. Forge prompts for the password unless
 `ETH_PASSWORD` points to a password file.
@@ -65,6 +77,18 @@ for `ETHERSCAN_API_KEY` on all four chains. Forge prompts for the password unles
 python3 script/deploy-kyc.py broadcast 9746
 ```
 
+Before a new broadcast, the runner simulates both transactions and asks the selected
+chain to estimate each constructor with `eth_estimateGas`. Forge's local gas schedule
+can differ from the network's, especially for [code storage after Glamsterdam](https://eips.ethereum.org/EIPS/eip-8037).
+If needed, the runner repeats the simulation with a higher gas multiplier to cover
+both RPC estimates with 30% headroom. It passes the same multiplier to the broadcast.
+The final per-contract lines show the network estimates and the planned gas limits.
+
+The runner checks that confirmed and pending nonces agree with the plan and that the
+deployer can cover the remaining gas limits at the higher of the RPC gas price and twice
+the base fee plus the suggested tip. Fees can move before inclusion. An insufficient
+balance or gas limit stops the run before the signing prompt.
+
 Forge waits for the registry receipt before sending the factory transaction. The script
 checks both receipts, then calls [`check()`](../../script/DeployKYC.s.sol) against the mined
 contracts. It writes `deployments/<network>/kyc-v2.json` only after the explorer verifies
@@ -72,25 +96,60 @@ both contracts.
 
 ## Recover a partial deployment or failed verification
 
-Keep the original commit, settings, `broadcast/` and `ir-cache/`. Keep the cache private
-because Forge saves the RPC URL there. If a transaction is missing, check the recorded hashes
-and confirm the deployer nonce matches the next unsent transaction. Forge's
-[`--resume`](https://www.getfoundry.sh/forge/scripting-internals) reuses the saved run without
-simulating it again. For Plasma testnet, run the following and enter the keystore password
-when prompted. On other chains, substitute the original chain ID.
+Forge can save a plan before the first transaction is sent. Keep `broadcast/`, `ir-cache/`,
+the original build and the role settings. Keep the cache private. Check the saved run and
+the gateway without signing.
 
 ```sh
-env -u ETH_PASSWORD -u ETH_KEYSTORE -u ETH_KEYSTORE_ACCOUNT \
-  FOUNDRY_PROFILE=ir FOUNDRY_OUT=ir-out FOUNDRY_BROADCAST=broadcast KYC_CHAIN_ID=9746 \
-  forge script script/DeployKYC.s.sol:DeployKYC --rpc-url "$KYC_RPC_URL" \
-  --sender "$KYC_DEPLOYER" --keystore "$KYC_KEYSTORE" --broadcast --slow --resume
+python3 script/deploy-kyc.py status 9746
 ```
 
-Once both transactions succeed, retry verification without signing or redeploying.
+Older rehearsals could leave local RPC URLs in the live cache directory. If there is no
+manifest or broadcast record and every saved cache contains only the two identical
+`http://127.0.0.1:<port>` entries, use `broadcast` for a fresh deployment. The runner never
+connects to those URLs. If a live cache or a timestamped broadcast survives without
+`run-latest.json`, restore the missing record before continuing.
+
+If the plan has unsent transactions, `resume` checks the saved gateway, release inputs,
+bytecode, constructor arguments, receipts, nonce and remaining balance before asking Forge
+to sign. It submits only the remaining transactions and runs verification afterward.
+The Python runner can be updated during recovery. The Solidity scripts, libraries and
+compiler settings must still match the recorded commit.
+
+```sh
+python3 script/deploy-kyc.py resume 9746
+```
+
+Forge 1.8.3 [looks up the chain ID during resume](https://github.com/foundry-rs/foundry/blob/cae51ad458f6abb64852b7709eb784352429825d/crates/script/src/build.rs#L295-L302)
+without the configured RPC headers. That one request can hit Wildcat's public quota.
+The runner starts a temporary listener on `127.0.0.1` for Forge's startup reads. It serves
+only the chain ID, latest block and deployer nonce just read from Wildcat. It cannot forward
+requests or accept transactions. Forge submits through the checked Wildcat URLs saved in
+`ir-cache/` using the configured headers. No additional configuration is needed.
+
+If a submitted hash has no receipt, wait and check `status` again. Never delete the run
+to force a second broadcast.
+
+If the registry transaction mined unsuccessfully at its gas limit, the deployer spent
+that nonce. When the factory was unsent, both addresses are empty and the next nonce
+is confirmed with nothing pending, `status` directs you to `broadcast` again. This
+preserves the failed run's timestamped records, simulates from the next nonce and
+recomputes both addresses and the factory constructor. The old predicted factory
+address becomes the new registry address. Never use `--resume` on that plan.
+Inspect other failed receipts, unexpected code or nonce mismatches before continuing.
+
+If both contracts have mined, `resume` only verifies. The runner saves each accepted
+Etherscan verification ID under `ir-cache/DeployKYC.s.sol/<chainId>/` by transaction hash.
+It checks the queue every 15 seconds for about ten minutes per contract. If the queue
+is still pending or you interrupted the wait, continue with the same ID without signing.
 
 ```sh
 python3 script/deploy-kyc.py verify 9746
 ```
+
+Forge skips contracts the explorer has already verified. If the explorer rejects the
+source, inspect the error before retrying. The runner clears the rejected ID so the
+next `verify` can submit again. Keep the broadcast records intact throughout.
 
 ## Handoff
 
