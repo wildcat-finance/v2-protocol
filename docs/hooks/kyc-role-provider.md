@@ -135,8 +135,8 @@ it in contract storage.
 | Soma | `[0][128]` | `2` |
 | RedStone | None | `3` |
 
-Hydra uses ID `3` for both setting and clearing `[0][160]`. This convention is pending SDK support.
-`[0][3]` remains `BitUnknownRestriction`.
+Hydra uses ID `3` (`SourceRedStone`) for both setting and clearing `[0][160]` (`MaskSanctioned`).
+This convention is pending SDK support. `[0][3]` remains `BitUnknownRestriction`.
 
 Hydra leaves provenance bits set after revocation. A source bit alone can't establish current
 coverage or identify who attested a particular tier. Use a dedicated vendor bank (`2+`) if a
@@ -352,12 +352,15 @@ allowance, credits the old borrower, and charges the new one for the unreclaimed
 
 ### Borrower flows
 
+Use fresh hooks for new v2.0/v2.1 and v2.5 markets. Adding KYC to existing markets is
+discouraged. Discuss slot accounting with Labs first because the initial ceiling must cover
+every market on those hooks, including closed markets with outstanding supply.
+
 | Situation | Calls in order | Slot effect |
 | --- | --- | --- |
-| Attach the first policy to an existing market | `hooks.createRoleProvider(kycFactory, ttl, inputs)` | Closed markets on the same hooks offset the requested slots if passed in `closedMarketsToReclaim`. |
-| Attach a second policy (e.g. Reg D alongside Reg S) | `hooks.addRoleProvider(provider2, ttl)` or `hooks.createRoleProvider(...)` | Uses no extra slot at the same ceiling. |
 | Deploy market and hooks together | 1. `deployMarketAndHooks` with `existingProviders: [provider]`<br/>2. `kycFactory.authorizeHooks(hooksFactory, hooks, 1)` | The hooks factory registers the instance after its constructor runs, so the provider returns zero until step 2. |
 | Reserve before deploying a market | 1. `deployHooksInstance`<br/>2. `hooks.createRoleProvider(...)` with `targetApprovedMarketCount = 1`<br/>3. `deployMarket` | Step 2 checks allowance; if it succeeds, the provider can issue credentials from market creation. |
+| Attach a second policy (e.g. Reg D alongside Reg S) | `hooks.addRoleProvider(provider2, ttl)` or `hooks.createRoleProvider(...)` | Uses no extra slot at the same ceiling. |
 | Add a market to authorized shared hooks | 1. `kycFactory.authorizeHooks(hooksFactory, hooks, current + 1)`<br/>2. `deployMarket` | Raising the ceiling first keeps `getHooksOverage == 0`. Deploying first leaves live slots active and reports the excess in `getHooksOverage`. |
 | Move slots after a v2.5 hooks-admin transfer | `kycFactory.migrateHooksBorrower(hooks)` | The new hooks admin or factory admin moves remaining slots so the new borrower can reserve more. |
 

@@ -2,9 +2,9 @@ name: Forge tests
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, release/kyc-role-provider-v2]
   push:
-    branches: [develop]
+    branches: [develop, release/kyc-role-provider-v2]
 
 permissions:
   contents: read

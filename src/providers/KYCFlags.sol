@@ -64,10 +64,16 @@ library KYCFlags {
   uint256 internal constant MaskSourceSoma = 1 << BitSourceSoma;
   uint256 internal constant MaskSourceWildcat = 1 << BitSourceWildcat;
 
+  // ░░▒▒▓▓██ [ BANK 0: PROTOCOL SANCTIONS ] ───────────────────────────────────
+
+  uint8 internal constant BitSanctioned = 160;
+  uint256 internal constant MaskSanctioned = 1 << BitSanctioned;
+
   // ░░▒▒▓▓██ [ EVENT SOURCE IDS ] ─────────────────────────────────────────────
 
   uint8 internal constant SourceWildcat = 1;
   uint8 internal constant SourceSoma = 2;
+  uint8 internal constant SourceRedStone = 3;
 
   // ░░▒▒▓▓██ [ HELPERS ] ──────────────────────────────────────────────────────
 

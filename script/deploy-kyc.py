@@ -44,7 +44,7 @@ def read_deployment(run, chain, deployer):
             or tx["transaction"]["from"].lower() != deployer.lower()
             or not receipt
             or receipt["status"] != "0x1"
-            or receipt["contractAddress"] != tx["contractAddress"]
+            or receipt["contractAddress"].lower() != tx["contractAddress"].lower()
         ):
             raise SystemExit(f"Unexpected or unsuccessful {name} deployment in {run}")
         contracts[name] = {
@@ -60,7 +60,7 @@ def verify(chain, tx, rehearsal):
     artifact = ROOT / "ir-out" / f"{name}.sol" / f"{name}.json"
     bytecode = json.loads(artifact.read_text())["bytecode"]["object"]
     creation = tx["transaction"]["input"]
-    if not creation.startswith(bytecode):
+    if not creation.lower().startswith(bytecode.lower()):
         raise SystemExit(f"{name} creation code differs from the local ir build")
 
     # constructor arguments follow the creation code in the mined CREATE input.
@@ -108,14 +108,14 @@ def main():
         accounts = json.loads(output("cast", "rpc", "--rpc-url", rpc, "eth_accounts"))
         if len(accounts) < 3:
             raise SystemExit("Rehearsal requires three unlocked Anvil accounts")
-        os.environ["KYC_DEPLOYER"], os.environ["KYC_ADMIN"], os.environ["HYDRA_KEEPER"] = accounts[:3]
+        os.environ["KYC_DEPLOYER"], os.environ["KYC_ADMIN"], os.environ["KYC_KEEPER"] = accounts[:3]
 
         # Forge caches the RPC URL for --resume. keep fork data separate from live runs.
         os.environ["FOUNDRY_CACHE_PATH"] = "ir-cache/kyc-rehearsal"
 
     deployer = required("KYC_DEPLOYER")
-    admin = os.environ.setdefault("KYC_ADMIN", deployer)
-    keeper = required("HYDRA_KEEPER")
+    admin = required("KYC_ADMIN")
+    keeper = required("KYC_KEEPER")
     broadcast = Path("broadcast/kyc-rehearsal" if rehearsal else "broadcast")
     os.environ["FOUNDRY_BROADCAST"] = str(broadcast)
     run = broadcast / "DeployKYC.s.sol" / str(args.chain) / "run-latest.json"
@@ -128,6 +128,9 @@ def main():
     if rehearsal:
         subprocess.run([*script, "--broadcast", "--slow", "--unlocked"], check=True)
     else:
+        inputs = ["src", "lib", "script", "foundry.toml", "remappings.txt", ".foundry-version"]
+        if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", *inputs]).returncode:
+            raise SystemExit("Use a clean release checkout for broadcast and verification")
         required("ETHERSCAN_API_KEY")
         if args.mode == "broadcast":
             if run.exists() or manifest.exists():
@@ -138,6 +141,12 @@ def main():
             subprocess.run([*script, "--broadcast", "--slow", *wallet], check=True)
 
     data, contracts = read_deployment(run, args.chain, deployer)
+    if not rehearsal:
+        if not data.get("commit"):
+            raise SystemExit(f"Missing source commit in {run}")
+        source_commit = output("git", "rev-parse", "--verify", data["commit"] + "^{commit}")
+        if source_commit != output("git", "rev-parse", "HEAD"):
+            raise SystemExit(f"Verify from the original deployment commit {source_commit}")
     addresses = [contracts[name]["address"] for name in CONTRACTS]
     subprocess.run([*script, "--sig", "check(address,address)", *addresses], check=True)
     for tx in data["transactions"]:
@@ -146,7 +155,7 @@ def main():
     if not rehearsal:
         record = {
             "chainId": args.chain,
-            "sourceCommit": output("git", "rev-parse", "--verify", data["commit"] + "^{commit}"),
+            "sourceCommit": source_commit,
             "profile": "ir",
             "deployer": deployer,
             "administrator": admin,

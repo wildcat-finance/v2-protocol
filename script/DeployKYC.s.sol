@@ -3,7 +3,7 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // DeployKYC
-//  \ ^ /   KYC registry and policy factory deployment for v2.0/v2.1 hooks.
+//  \ ^ /   KYC registry and policy factory deployment.
 //    V
 //
 //  DEPLOYMENT
@@ -22,7 +22,7 @@ import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 import { KYCRoleProviderFactory } from 'src/providers/KYCRoleProviderFactory.sol';
 
 // ┌─ DeployKYC ────────────────────────────────────────────────────────────────
-/// @notice deploy the shared KYC registry and policy factory for existing v2.0/v2.1 hooks.
+/// @notice deploy the shared KYC registry and policy factory for new markets.
 ///
 /// @dev run through `script/deploy-kyc.py` to use the audited `ir` profile.
 contract DeployKYC is Script {
@@ -41,7 +41,7 @@ contract DeployKYC is Script {
 
     address administrator = vm.envAddress('KYC_ADMIN');
     address[] memory keepers = new address[](1);
-    keepers[0] = vm.envAddress('HYDRA_KEEPER');
+    keepers[0] = vm.envAddress('KYC_KEEPER');
     address[] memory hooksFactories = new address[](1);
     hooksFactories[0] = _hooksFactory();
 
@@ -50,6 +50,17 @@ contract DeployKYC is Script {
     console2.log('Administrator', administrator);
     console2.log('Hydra keeper', keepers[0]);
     console2.log('HooksFactory', hooksFactories[0]);
+
+    // Pin the ir creation code from the audit remediation (20f54c4b), excluding constructor arguments.
+    require(
+      keccak256(type(KYCRegistry).creationCode) == 0x328c4b7717fc77110e929d0b0342d7dab34c80b2aa46d282ae90900a8646698e,
+      'Unexpected KYCRegistry build'
+    );
+    require(
+      keccak256(type(KYCRoleProviderFactory).creationCode)
+        == 0x7bd6548d20ea98e4b1307635b8f9d13dca3b1d2ff31eee26421c18a86abb1773,
+      'Unexpected KYCRoleProviderFactory build'
+    );
 
     vm.startBroadcast(deployer);
     registry = new KYCRegistry(administrator, keepers);
@@ -66,12 +77,12 @@ contract DeployKYC is Script {
   ///
   /// @dev `run()` checks simulated state. the runner calls `check()` again with the addresses from the mined receipts.
   ///
-  /// @param registry registry that grants `HYDRA_KEEPER` write access.
+  /// @param registry registry that grants `KYC_KEEPER` write access.
   /// @param factory  policy factory that must use `registry` and approve only this chain's `HooksFactory`.
   function check(KYCRegistry registry, KYCRoleProviderFactory factory) public view {
     address administrator = vm.envAddress('KYC_ADMIN');
     require(registry.administrator() == administrator, 'Wrong registry administrator');
-    require(registry.isKeeper(vm.envAddress('HYDRA_KEEPER')), 'Missing Hydra keeper');
+    require(registry.isKeeper(vm.envAddress('KYC_KEEPER')), 'Missing Hydra keeper');
     require(factory.administrator() == administrator, 'Wrong factory administrator');
     require(address(factory.registry()) == address(registry), 'Wrong registry');
 

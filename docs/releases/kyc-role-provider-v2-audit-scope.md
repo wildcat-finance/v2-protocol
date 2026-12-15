@@ -4,15 +4,19 @@ KYC v2 replaces the v1 membership list with bitmask-backed lender flags. Keepers
 shared registry, each provider evaluates one immutable policy against it, and the factory tracks
 how many market slots each borrower has reserved.
 
-Seven Solidity files (767 nSLOC) are in scope. For the full design and operational details, see
-the [provider spec](../hooks/kyc-role-provider.md).
+Seven Solidity files (767 nSLOC at the remediation commit) are in scope. For the full design
+and operational details, see the [provider spec](../hooks/kyc-role-provider.md).
 
 - **Audit branch:** `audit/kyc-role-provider-v2` (branched from `feat/kyc-v2` at `02e527322eb067feddd12c4e836ab7140d791ac5`)
 - **Remediation branch:** `audit/kyc-role-provider-v2-remediations` (branched from the audit target at `5ce5f1d671e8c8a7f7f9e900dd68f9f4088fb504`)
 - **Feature diff:** [`develop` (`91ce3715`) -> `feat/kyc-v2` (`02e52732`)](https://github.com/wildcat-finance/v2-protocol/compare/91ce3715de0bc622f390a469199db39cbf0013a7...02e527322eb067feddd12c4e836ab7140d791ac5)
-- **Report target:** pin the final report to the full remediation-branch commit SHA you reviewed
+- **Remediation commit:** `20f54c4b1ef76c1a6e5038aa1fe35e74482eef3c`
 
 ## Contracts in scope
+
+The table measures the remediation commit. The release adds three internal constants to
+`KYCFlags.sol` (`BitSanctioned`, `MaskSanctioned`, `SourceRedStone`). The three deployable
+contracts have identical ABIs and `ir` creation and runtime bytecode in both builds.
 
 | File | Role | Lines | Physical SLOC | nSLOC |
 | --- | --- | ---: | ---: | ---: |
@@ -30,9 +34,9 @@ V2 reuses the `KYCRoleProvider` filename; the other six files are new. `KYCRegis
 `IManagedRoleProvider`, which haven't changed since the
 [v1 audit scope](https://github.com/wildcat-finance/v2-protocol/blob/25c94d78e1ce13f4b02404d6099828a273f53d81/docs/releases/kyc-role-provider-audit-scope.md).
 
-Physical SLOC drops blanks and comments. `solidity-code-metrics@0.0.28` (same tool as v1) also
-collapses multiline headers for nSLOC; line wrapping accounts for the difference between the feature
-commit (757) and this checkout (767):
+Physical SLOC drops blanks and comments. `solidity-code-metrics@0.0.28` also collapses multiline
+headers for nSLOC. Formatting took the feature from 757 to 765 nSLOC. The zero-supply check
+brought the count to 767 and the release constants bring it to 770.
 
 ```sh
 npx --yes --package solidity-code-metrics@0.0.28 solidity-code-metrics src/providers/*KYC*.sol
@@ -156,12 +160,12 @@ FOUNDRY_PROFILE=ir forge test --match-path 'test/providers/*.t.sol' --summary
 
 | Suite | Coverage | Passed per profile |
 | --- | --- | ---: |
-| [KYCRegistryTest](../../test/providers/KYCRegistry.t.sol) | Keeper writes, bank updates, expiry, and pruning | 15 |
+| [KYCRegistryTest](../../test/providers/KYCRegistry.t.sol) | Keeper writes, RedStone sanctions, bank updates, expiry, and pruning | 16 |
 | [KYCRoleProviderTest](../../test/providers/KYCRoleProvider.t.sol) | Policy validation, eligibility, and caller-gated credentials | 9 |
 | [KYCRoleProviderFactoryTest](../../test/providers/KYCRoleProviderFactory.t.sol) | Catalog, authorization, slot accounting, migration, and reclamation | 24 |
 | [KYCRoleProviderHooksTest](../../test/providers/KYCRoleProviderHooks.t.sol) | Hook attachment, multiple policies, caching, and allowances | 5 |
 | [KYCRoleProviderMarketsTest](../../test/providers/KYCRoleProviderMarkets.t.sol) | v2.0/v2.1 open- and fixed-term markets and slot reuse | 4 |
-| **Total** | **No failures or skips in either profile** | **57** |
+| **Total** | **No failures or skips in either profile** | **58** |
 
 ### v2.5 compatibility
 
