@@ -34,6 +34,7 @@ import {
 import { KYCFlags } from 'src/providers/KYCFlags.sol';
 
 /// @notice compiler-reported immutable reference offset inside `deployedBytecode.immutableReferences`.
+///
 /// @dev field order matches Foundry's alphabetical JSON ABI decoding (`length`, `start`).
 struct ImmutableRef {
   uint256 length;

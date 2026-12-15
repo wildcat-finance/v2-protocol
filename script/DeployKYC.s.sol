@@ -34,7 +34,7 @@ contract DeployKYC is Script {
   /// @dev `KYC_DEPLOYER` signs both transactions. `KYC_ADMIN` can be a different account.
   ///
   /// @return registry new registry with Hydra as its initial keeper.
-  /// @return factory  policy factory bound to `registry` and initialized with the chain's existing `HooksFactory`.
+  /// @return factory  policy factory bound to `registry` and initialized with the chain's v2.0/v2.1 `HooksFactory`.
   function run() external returns (KYCRegistry registry, KYCRoleProviderFactory factory) {
     address deployer = vm.envAddress('KYC_DEPLOYER');
     require(msg.sender == deployer && deployer != address(0), 'Wrong signer');
@@ -51,7 +51,7 @@ contract DeployKYC is Script {
     console2.log('Hydra keeper', keepers[0]);
     console2.log('HooksFactory', hooksFactories[0]);
 
-    // Pin the ir creation code from the audit remediation (20f54c4b), excluding constructor arguments.
+    // pin the ir creation code from the audit remediation (20f54c4b), excluding constructor arguments.
     require(
       keccak256(type(KYCRegistry).creationCode) == 0x328c4b7717fc77110e929d0b0342d7dab34c80b2aa46d282ae90900a8646698e,
       'Unexpected KYCRegistry build'
@@ -78,7 +78,7 @@ contract DeployKYC is Script {
   /// @dev `run()` checks simulated state. the runner calls `check()` again with the addresses from the mined receipts.
   ///
   /// @param registry registry that grants `KYC_KEEPER` write access.
-  /// @param factory  policy factory that must use `registry` and approve only this chain's `HooksFactory`.
+  /// @param factory  policy factory that must use `registry` and approve only this chain's v2.0/v2.1 `HooksFactory`.
   function check(KYCRegistry registry, KYCRoleProviderFactory factory) public view {
     address administrator = vm.envAddress('KYC_ADMIN');
     require(registry.administrator() == administrator, 'Wrong registry administrator');
@@ -96,7 +96,7 @@ contract DeployKYC is Script {
   // ┌─ _hooksFactory ─────
   /// @dev the factory must point to the expected controller and still be registered there.
   ///
-  /// @return hooksFactory existing `HooksFactory` on the requested chain.
+  /// @return hooksFactory v2.0/v2.1 `HooksFactory` on the requested chain.
   function _hooksFactory() internal view returns (address hooksFactory) {
     require(block.chainid == vm.envUint('KYC_CHAIN_ID'), 'Wrong chain');
 

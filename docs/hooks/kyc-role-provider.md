@@ -91,9 +91,9 @@ them. `meetsPolicies` evaluates every bank in one call.
 
 ## Canonical Wildcat bit-spec (`KYCFlags`)
 
-[`KYCFlags`](../../src/providers/KYCFlags.sol) defines the KYC masks for this release. Hydra uses
-bank 0 bit 160 for protocol sanctions. The registry and policy contracts evaluate masks without
-assigning meaning to individual bits.
+[`KYCFlags`](../../src/providers/KYCFlags.sol) defines the KYC masks and the RedStone protocol
+sanctions bit (`[0][160]`) for this release. The registry and policy contracts evaluate masks
+without assigning meaning to individual bits.
 
 ### Bank `0`: Core compliance flags (all active-high)
 

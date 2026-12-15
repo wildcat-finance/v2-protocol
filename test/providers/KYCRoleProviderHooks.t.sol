@@ -156,9 +156,8 @@ contract KYCRoleProviderHooksTest is Test {
       providerImmutables[5] = bytes32(0);
       KYCMarketLifecycle.assertRuntimeMatchesArtifact(vm, address(nonUSProvider), providerArtifact, providerImmutables);
     } else {
-      registry = IKYCRegistry(
-        deployCode('src/providers/KYCRegistry.sol:KYCRegistry', abi.encode(address(this), keepers))
-      );
+      registry =
+        IKYCRegistry(deployCode('src/providers/KYCRegistry.sol:KYCRegistry', abi.encode(address(this), keepers)));
       factory = IKYCRoleProviderFactory(
         deployCode(
           'src/providers/KYCRoleProviderFactory.sol:KYCRoleProviderFactory',

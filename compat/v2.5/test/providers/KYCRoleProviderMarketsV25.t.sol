@@ -142,9 +142,8 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
   // ┌─ _checkFactory ─────
   function _checkFactory(MatrixMarketKind kind) internal {
     ProductionStack memory stack = _deployProductionStack();
-    address activeHooksFactory = kind == MatrixMarketKind.Standard
-      ? address(stack.standardFactory)
-      : address(stack.revolvingFactory);
+    address activeHooksFactory =
+      kind == MatrixMarketKind.Standard ? address(stack.standardFactory) : address(stack.revolvingFactory);
 
     (IKYCRegistry registry, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) =
       _deployKYCStack(activeHooksFactory);

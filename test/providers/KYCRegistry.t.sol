@@ -35,13 +35,7 @@ pragma solidity 0.8.25;
 
 import { Test } from 'forge-std/Test.sol';
 import { IManagedRoleProvider } from 'src/access/IManagedRoleProvider.sol';
-import {
-  BankPolicy,
-  BankReplacement,
-  BankUpdate,
-  BitExpiryInput,
-  IKYCRegistry
-} from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, BankReplacement, BankUpdate, BitExpiryInput, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { KYCFlags } from 'src/providers/KYCFlags.sol';
 import { KYCRegistry } from 'src/providers/KYCRegistry.sol';
 
@@ -289,9 +283,8 @@ contract KYCRegistryTest is Test {
       KYCFlags.MaskVerified | KYCFlags.MaskAccredited | KYCFlags.MaskCountryUS | KYCFlags.MaskSourceSoma;
     BankReplacement[] memory batch = new BankReplacement[](2);
     batch[0] = BankReplacement(Alice, KYCFlags.BankCore, aliceFlags, KYCFlags.SourceSoma);
-    batch[1] = BankReplacement(
-      Bob, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma
-    );
+    batch[1] =
+      BankReplacement(Bob, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma);
     registry.replaceBanks(batch);
 
     assertTrue(registry.isRegistered(Alice));
@@ -368,8 +361,7 @@ contract KYCRegistryTest is Test {
     registry.updateBanks(updates);
     vm.stopPrank();
 
-    uint256 expected =
-      KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS | KYCFlags.MaskPaused | KYCFlags.MaskSourceSoma;
+    uint256 expected = KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS | KYCFlags.MaskPaused | KYCFlags.MaskSourceSoma;
     assertEq(registry.getFlags(Alice, KYCFlags.BankCore), expected);
     assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
     assertFalse(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitCountryUS));
@@ -381,7 +373,7 @@ contract KYCRegistryTest is Test {
     vm.startPrank(Keeper);
     registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, soma, 0, KYCFlags.SourceSoma));
 
-    // RedStone uses event ID 3 and only changes bit 160. Bit 3 remains UnknownRestriction.
+    // RedStone uses event ID 3 and only changes bit 160. bit 3 remains `BitUnknownRestriction`.
     vm.expectEmit(true, true, true, true, address(registry));
     emit IKYCRegistry.BankUpdated(Keeper, Alice, 0, soma, soma | (1 << 160), 3);
     registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskSanctioned, 0, KYCFlags.SourceRedStone));
@@ -431,13 +423,11 @@ contract KYCRegistryTest is Test {
     // all three arrays touch (Alice, BankCore): replacement sets Retail, update swaps Retail -> Accredited,
     // then expiry attaches to Accredited. any other order either reverts `BitNotSet` or leaves wrong flags.
     BankReplacement[] memory replacements = new BankReplacement[](1);
-    replacements[0] = BankReplacement(
-      Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskRetail, KYCFlags.SourceWildcat
-    );
+    replacements[0] =
+      BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskRetail, KYCFlags.SourceWildcat);
     BankUpdate[] memory updates = new BankUpdate[](1);
-    updates[0] = BankUpdate(
-      Alice, KYCFlags.BankCore, KYCFlags.MaskAccredited, KYCFlags.MaskRetail, KYCFlags.SourceWildcat
-    );
+    updates[0] =
+      BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskAccredited, KYCFlags.MaskRetail, KYCFlags.SourceWildcat);
     BitExpiryInput[] memory expiries = new BitExpiryInput[](1);
     expiries[0] = BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitAccredited, Start + 30 days);
 
@@ -488,6 +478,7 @@ contract KYCRegistryTest is Test {
     uint256 flags = KYCFlags.MaskVerified | KYCFlags.MaskRetail | KYCFlags.MaskAccredited;
     vm.startPrank(Keeper);
     registry.replaceBank(BankReplacement(Alice, KYCFlags.BankCore, flags, KYCFlags.SourceWildcat));
+
     // lowest required bit (Verified, bit 32) lives longer; higher required bit (Accredited, bit 34) expires sooner;
     // unrequired bit (Retail, bit 33) expires earliest and must not block a policy that doesn't require it.
     registry.setBitExpiry(BitExpiryInput(Alice, KYCFlags.BankCore, KYCFlags.BitVerified, Start + 90 days));

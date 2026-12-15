@@ -34,13 +34,7 @@ pragma solidity 0.8.25;
 
 import { Test } from 'forge-std/Test.sol';
 import { IRoleProvider } from 'src/access/IRoleProvider.sol';
-import {
-  BankPolicy,
-  BankReplacement,
-  BankUpdate,
-  BitExpiryInput,
-  IKYCRegistry
-} from 'src/providers/IKYCRegistry.sol';
+import { BankPolicy, BankReplacement, BankUpdate, BitExpiryInput, IKYCRegistry } from 'src/providers/IKYCRegistry.sol';
 import { IKYCRoleProvider } from 'src/providers/IKYCRoleProvider.sol';
 import { IKYCRoleProviderFactory } from 'src/providers/IKYCRoleProviderFactory.sol';
 import { KYCFlags } from 'src/providers/KYCFlags.sol';
@@ -253,9 +247,7 @@ contract KYCRoleProviderTest is Test {
 
     vm.prank(Keeper);
     registry.replaceBank(
-      BankReplacement(
-        Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma
-      )
+      BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma)
     );
     assertTrue(nonUSProvider.meetsPolicy(Alice));
     assertFalse(usAccreditedProvider.meetsPolicy(Alice));
@@ -280,9 +272,7 @@ contract KYCRoleProviderTest is Test {
   function test_policy_FutureRestrictionBitBlocksAutomatically() external {
     vm.prank(Keeper);
     registry.replaceBank(
-      BankReplacement(
-        Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma
-      )
+      BankReplacement(Alice, KYCFlags.BankCore, KYCFlags.MaskVerified | KYCFlags.MaskCountryNonUS, KYCFlags.SourceSoma)
     );
     assertTrue(nonUSProvider.meetsPolicy(Alice));
 

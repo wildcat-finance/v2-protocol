@@ -9,6 +9,7 @@ pragma solidity 0.8.25;
 //  MOCKS
 //  MockMarketForFactory.close()
 //  MockMarketForFactory.setProjectedClosure(...)
+//  MockMarketForFactory.setScaledTotalSupply(...)
 //  MockMarketForFactory.armReentrancy(...)
 //  MockMarketForFactory.updateState()
 //  MockHooksForFactory.constructor(...)
@@ -131,13 +132,7 @@ contract MockHooksForFactory {
   }
 
   // ┌─ callCreateRoleProvider ─────
-  function callCreateRoleProvider(
-    KYCRoleProviderFactory kycFactory,
-    bytes calldata data
-  )
-    external
-    returns (address)
-  {
+  function callCreateRoleProvider(KYCRoleProviderFactory kycFactory, bytes calldata data) external returns (address) {
     return kycFactory.createRoleProvider(data);
   }
 }

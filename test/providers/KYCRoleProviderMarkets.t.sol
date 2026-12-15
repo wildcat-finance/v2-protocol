@@ -17,11 +17,7 @@ pragma solidity 0.8.25;
 
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { BaseAccessControls } from 'src/access/BaseAccessControls.sol';
-import {
-  CreateProviderInputs,
-  ExistingProviderInputs,
-  NameAndProviderInputs
-} from 'src/access/ProviderStructs.sol';
+import { CreateProviderInputs, ExistingProviderInputs, NameAndProviderInputs } from 'src/access/ProviderStructs.sol';
 import { DeployMarketInputs } from 'src/interfaces/WildcatStructsAndEnums.sol';
 import { WildcatMarket } from 'src/market/WildcatMarket.sol';
 import { BankPolicy, BankReplacement } from 'src/providers/IKYCRegistry.sol';
