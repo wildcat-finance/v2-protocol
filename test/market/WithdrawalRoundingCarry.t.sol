@@ -17,6 +17,7 @@ pragma solidity 0.8.25;
 //  test_finalFractionReleasedOnlyWhenBatchCannotGrow_AcrossMarketKinds()
 //  test_fundedRemainderReleaseClosesAtExpiry_AcrossMarketKinds()
 //  test_lateFundingAfterRemainderReleaseClosesAtObservation_AcrossMarketKinds()
+//  test_boundedAcceptanceIncludesUnreleasedRemainder()
 //  _paidBatchAtExpiry(...)
 //  test_fundedRemainderReleaseBeforeRepaymentWaitsForDate_AcrossMarketKinds()
 //  test_closeReturnsOnlyTrueSurplusThroughRescue_AcrossMarketKinds()
@@ -213,6 +214,29 @@ contract WithdrawalRoundingCarryTest is MarketFixture {
       emit IMarketEventsAndErrors.MarketClosed(Borrower, observedAt);
       f.market.updateState();
       assertEq(keccak256(abi.encode(f.market.previousState())), keccak256(abi.encode(preview)), 'view matches write');
+    }
+  }
+
+  // ┌─ test_boundedAcceptanceIncludesUnreleasedRemainder ─────
+  function test_boundedAcceptanceIncludesUnreleasedRemainder() external {
+    address nextBorrower = address(0xB02202);
+    for (uint256 i; i < 2; ++i) {
+      (Fixture memory f, MarketState memory atExpiry) = _paidBatchAtExpiry(i != 0, true, 0);
+      f.archController.registerBorrower(nextBorrower);
+      vm.prank(Borrower);
+      f.market.requestBorrowerTransfer(nextBorrower);
+
+      uint256 debts = f.market.totalDebts();
+      f.asset.mint(address(f.market), 1);
+      assertEq(f.market.totalDebts(), debts - 1, 'projected closure releases the remainder');
+
+      vm.startPrank(nextBorrower);
+      vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
+      f.market.acceptBorrowerTransferWithLimits(atExpiry.annualInterestUnits, 0, debts - 1);
+      f.market.acceptBorrowerTransferWithLimits(atExpiry.annualInterestUnits, 0, debts);
+      vm.stopPrank();
+      assertEq(f.market.borrower(), nextBorrower, 'live cash covers the shortfall');
+      assertEq(f.market.previousState().withdrawalRemainder, atExpiry.withdrawalRemainder, 'carry unchanged');
     }
   }
 

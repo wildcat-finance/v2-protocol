@@ -487,11 +487,11 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   {
     address newBorrowerPrincipal = _validatePendingBorrower();
 
-    // direct token transfers can change the balance between market writes.
-    // use one live balance for the lifecycle preview and the shortfall.
+    // acceptance doesn't checkpoint cash. count direct transfers toward the shortfall,
+    // but only let closure backed by checkpointed assets zero the rate and release the batch remainder.
     uint256 assets = totalAssets();
     LifecycleTransition memory next = _allocateTransition.asTransitionAllocator()();
-    _calculateTransition(next, assets, _runtimeConstant(1) != 0);
+    _calculateTransition(next, assets, _runtimeConstant(0) != 0);
     uint256 debts = next.state.totalDebts();
     if (
       next.state.annualInterestUnits > maxAnnualInterestUnits || debts > maxTotalDebts

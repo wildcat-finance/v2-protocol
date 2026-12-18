@@ -9,6 +9,7 @@ pragma solidity 0.8.25;
 //  AUTHORITY HANDOFF
 //  test_termsAndDefaultSurviveBorrowerPrincipalAndHookAdminTransfers()
 //  test_boundedAcceptanceUsesProjectedClosureAprOnBothMarketTypes()
+//  test_boundedAcceptanceKeepsAprUntilDirectFundingIsRecorded()
 //
 //  COLLECTION CONFIGURATION
 //  test_queueVetoEndsAtRepaymentAndCollectionCannotBeVetoed()
@@ -99,6 +100,45 @@ contract LifecycleAuthorityTest is ProductionMatrixFixture {
       cell.market.acceptBorrowerTransferWithLimits(0, 0, 0);
       assertEq(cell.market.borrower(), nextBorrower, 'borrower at projected zero APR');
       assertTrue(!cell.market.previousState().isClosed, 'acceptance committed projected closure');
+    }
+  }
+
+  // ┌─ test_boundedAcceptanceKeepsAprUntilDirectFundingIsRecorded ─────
+  function test_boundedAcceptanceKeepsAprUntilDirectFundingIsRecorded() external {
+    vm.warp(1_800_000_000);
+    ProductionStack memory stack = _deployProductionStack();
+    address nextBorrower = address(0xB02202);
+    stack.archController.registerBorrower(nextBorrower);
+    for (uint256 model; model < 2; ++model) {
+      MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
+      options.repaymentDate = uint32(vm.getBlockTimestamp() + 1 days);
+      options.repaymentPeriod = 1 days;
+      MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(820 + model));
+      _authorize(stack, cell, MatrixAlice);
+      _deposit(stack, cell, MatrixAlice, 1_000e18);
+      _borrow(cell, 800e18);
+      vm.prank(MatrixBorrower);
+      cell.market.requestBorrowerTransfer(nextBorrower);
+
+      vm.warp(uint256(options.repaymentDate) + 1);
+      uint256 debts = cell.market.totalDebts();
+      uint256 shortfall = debts - cell.market.totalAssets();
+      stack.asset.mint(address(this), shortfall);
+      stack.asset.transfer(address(cell.market), shortfall);
+      assertTrue(cell.market.currentState().isClosed, 'live balance projects closure');
+      assertEq(cell.market.annualInterestUnits(), options.annualInterestUnits, 'stored rate');
+
+      vm.prank(nextBorrower);
+      vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
+      cell.market.acceptBorrowerTransferWithLimits(0, 0, debts);
+      assertEq(cell.market.borrower(), MatrixBorrower, 'borrower unchanged');
+      assertEq(cell.market.pendingBorrower(), nextBorrower, 'request still pending');
+
+      cell.market.updateState();
+      assertTrue(cell.market.previousState().isClosed, 'closure recorded');
+      vm.prank(nextBorrower);
+      cell.market.acceptBorrowerTransferWithLimits(0, 0, debts);
+      assertEq(cell.market.borrower(), nextBorrower, 'same limits pass after closure');
     }
   }
 }
