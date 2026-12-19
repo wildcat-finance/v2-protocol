@@ -170,6 +170,13 @@ Notes:
   market's nonzero `registeredWrapper()` to receive market tokens when transfers
   are enabled. Hook administrators cannot veto the canonical wrapper through a
   credential or local deposit block.
+- Wrapper shares are separate ERC-20 claims. Minting and transferring them does
+  not invoke the market's `onTransfer` callback or role providers, so
+  `transferRequiresAccess` does not require wrapper-share recipients to hold a
+  market credential. An uncredentialed shareholder must still satisfy ordinary
+  market-token recipient policy before withdrawing or redeeming to itself. A
+  market cannot simultaneously offer this unrestricted wrapper and enforce KYC
+  over beneficial ownership of the wrapped position.
 - Noncanonical wrappers follow ordinary recipient policy. Restricted markets can
   authorize them through their configured role providers. A local deposit block
   rejects an unknown wrapper only when the market calls `onTransfer`.

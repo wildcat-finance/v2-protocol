@@ -222,6 +222,15 @@ receiver. When the callback runs, a known lender remains eligible after a
 deposit block and an unknown blocked receiver is rejected. Market sanctions
 checks apply independently to both the wrapper and receiver.
 
+Wrapper shares are separate ERC-20 claims. Minting or transferring them does
+not invoke the market's `onTransfer` callback or its role providers. Therefore,
+`transferRequiresAccess` governs direct market-token custody, not ownership of
+canonical-wrapper shares. An account without a market credential can receive
+and transfer wrapper shares, but still has to pass the ordinary market-token
+recipient policy to `withdraw` or `redeem` to itself. A transfers-enabled market
+cannot combine this unrestricted wrapper with KYC enforcement over beneficial
+ownership of the wrapped position.
+
 These are the original templates' credential exemptions. A custom composition
 still runs additional `_checkTransfer` rules for known recipients and the
 registered wrapper. Its recipient query must reflect additional recipient
