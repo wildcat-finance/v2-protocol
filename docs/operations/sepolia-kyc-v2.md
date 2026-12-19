@@ -1,10 +1,12 @@
-# Sepolia KYC v2
+# Sepolia v2.5.10 KYC demo
 
-The v2.5.10 ceremony deploys the shared registry and policy factory. Use their
-addresses and the two approved hooks factory addresses from the finalized
-release handoff. The factory administrator deploys policy providers separately.
+This demo uses the earlier Sepolia registry and factory. For v2.5.12, use
+the [shared deployments](./kyc-v2.md). The shared Non-US policy has a
+different forbidden mask and policy hash from the one in this demo.
+
+Use the registry, KYC factory and two approved hooks factory addresses from
+the [v2.5.10 handoff](./sepolia-v2.5.10.md) to reproduce this demo.
 One provider can serve multiple hooks instances across both factories.
-[Sepolia v2.5.10 activation](./sepolia-v2.5.10.md)
 
 For a demo on an existing v2.5.9 hooks instance, the KYC factory administrator
 must first enable its originating hooks factory with `setHooksFactory(factory, true)`.

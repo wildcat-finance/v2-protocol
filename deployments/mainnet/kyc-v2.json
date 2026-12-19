@@ -1,0 +1,21 @@
+{
+  "chainId": 1,
+  "sourceCommit": "3f30eb6eed3603be28084b00ccbb2d46f0f2beed",
+  "profile": "ir",
+  "deployer": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+  "administrator": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+  "keeper": "0x917501AA12785E1226a12b17917b0D6C142e60eC",
+  "hooksFactory": "0xdd7dd3b5076Cf89440d05585FF56d246386207BE",
+  "contracts": {
+    "KYCRegistry": {
+      "address": "0x7f8c54c7ef1c549582fd5f616777ce528c30eb34",
+      "transactionHash": "0xa06b234d4dccedae585d24ae744b7bebee75717393d91f9890f57229f73409d3",
+      "blockNumber": 26638501
+    },
+    "KYCRoleProviderFactory": {
+      "address": "0x2c985cd00c07cafc9ba47df872933e89c73e5c5f",
+      "transactionHash": "0xe17ac91ffb3e5f0f8039c4b3df4d22de054229543fbef8b93a56d58df88e7748",
+      "blockNumber": 26638503
+    }
+  }
+}

@@ -9,7 +9,7 @@ pragma solidity 0.8.25;
 //  MARKET MATRIX
 //  test_standardMarkets_KYCLifecycle()
 //  test_revolvingMarkets_KYCLifecycle()
-//  test_scheduledClosure_ReclaimCommitsClosedState()
+//  test_scheduledClosure_ReclaimRequiresZeroSupply()
 //  _deployKYCStack(...)
 //  _checkFactory(...)
 // ═════
@@ -42,8 +42,8 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     _checkFactory(MatrixMarketKind.Revolving);
   }
 
-  // ┌─ test_scheduledClosure_ReclaimCommitsClosedState ─────
-  function test_scheduledClosure_ReclaimCommitsClosedState() external {
+  // ┌─ test_scheduledClosure_ReclaimRequiresZeroSupply ─────
+  function test_scheduledClosure_ReclaimRequiresZeroSupply() external {
     ProductionStack memory stack = _deployProductionStack();
     address activeHooksFactory = address(stack.standardFactory);
     (IKYCRegistry registry, IKYCRoleProviderFactory kycFactory, IKYCRoleProvider provider) =
@@ -74,13 +74,31 @@ contract KYCRoleProviderMarketsV25Test is ProductionMatrixFixture {
     assertFalse(cell.market.previousState().isClosed, 'not committed yet');
     assertTrue(cell.market.isClosed(), 'projected closed');
 
-    // reclaiming calls `updateState()`, permanently committing closure and returning the slot.
+    // reclamation attempts to commit projected closure, but outstanding shares keep the slot active.
+    vm.assertGt(cell.market.scaledTotalSupply(), 0, 'lender still needs withdrawal access');
+    vm.expectRevert(IKYCRoleProviderFactory.MarketHasOutstandingSupply.selector);
     kycFactory.reclaimClosedMarket(address(cell.hooks), 0);
-    assertTrue(cell.market.previousState().isClosed, 'closure committed');
-    assertEq(kycFactory.usedSlots(MatrixBorrower), 0, 'slot returned');
-    KYCMarketLifecycle.checkClosedMarketTransfers(vm, cell.market, kycFactory);
+    assertFalse(cell.market.previousState().isClosed, 'reverted closure commit');
+    assertFalse(kycFactory.closedMarketReclaimed(address(cell.market)), 'reverted reclaim mark');
+    assertEq(kycFactory.usedSlots(MatrixBorrower), 1, 'slot remains charged');
 
-    // closure persists even after 30 days of elapsed time.
+    // queueing a fully paid withdrawal burns the market-token supply; claiming can happen later.
+    vm.prank(MatrixAlice);
+    uint32 expiry = cell.market.queueFullWithdrawal();
+    assertEq(cell.market.scaledTotalSupply(), 0, 'no outstanding market-token supply');
+    assertTrue(cell.market.previousState().isClosed, 'closure committed');
+
+    kycFactory.reclaimClosedMarket(address(cell.hooks), 0);
+    assertEq(kycFactory.usedSlots(MatrixBorrower), 0, 'slot returned');
+
+    uint256 balanceBefore = stack.asset.balanceOf(MatrixAlice);
+    vm.warp(uint256(expiry) + 1);
+    vm.prank(MatrixAlice);
+    uint256 claimed = cell.market.executeWithdrawal(MatrixAlice, expiry);
+    vm.assertGt(claimed, 0, 'withdrawal claimed');
+    assertEq(stack.asset.balanceOf(MatrixAlice) - balanceBefore, claimed, 'underlying received');
+
+    // closure stays committed 30 days later.
     vm.warp(uint256(options.repaymentDate) + 30 days);
     assertTrue(cell.market.isClosed(), 'stays closed');
   }

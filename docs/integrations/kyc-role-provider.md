@@ -4,14 +4,26 @@ Bitmask-backed lender registry, immutable policy providers, and onchain borrower
 market-slot entitlements for Wildcat hooks. Wallet addresses, flags, expiries,
 and events are public onchain; keep identity records and other PII offchain.
 
+## Shared deployments
+
+Reuse the [existing registries, factories and policy providers](../operations/kyc-v2.md)
+on Ethereum, Plasma, Sepolia and Plasma testnet. Resolve the provider by
+policy hash on the target chain and check
+[hooks factory approval](../operations/kyc-v2.md#hooks-factory-approvals) before
+authorizing v2.5 hooks.
+
+The [v2.5.10 Sepolia ceremony](../operations/sepolia-v2.5.10.md) used an earlier
+registry and factory. That factory predates the
+[zero-supply check](https://github.com/wildcat-finance/v2-protocol/pull/248).
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Keeper["Offchain Keeper\n(reconciles SomaGuard + API)"] -->|"replaceBank / updateBank /\nsyncFlags"| Registry["KYCRegistry\n(lenders + 256-bit banks)"]
+  Keeper["Hydra\n(SomaGuard + RedStone)"] -->|"syncFlags"| Registry["KYCRegistry\n(lenders + 256-bit banks)"]
   Lender["Lender"] -->|"optional register()"| Registry
-  Admin["Wildcat Admin"] -->|"manage keepers"| Registry
-  Admin -->|"deploy policies,\nset allowances,\nallowlist HooksFactories"| Factory["KYCRoleProviderFactory\n(policies + entitlements)"]
+  RegistryAdmin["Registry administrator"] -->|"manage keepers"| Registry
+  FactoryAdmin["Factory administrator"] -->|"deploy policies,\nset allowances,\nallowlist HooksFactories"| Factory["KYCRoleProviderFactory\n(policies + entitlements)"]
   Borrower["Borrower / Hooks"] -->|"authorizeHooks() or\nhooks.createRoleProvider()"| Factory
   Factory -->|"verifies hooks &\nmarket count"| HooksFactory["Wildcat HooksFactory\n(v2.0 / v2.1 / v2.5 / ...)"]
   Hooks["Market Hooks Instance"] -->|"getCredential(lender)\nmsg.sender == hooks"| Provider["KYCRoleProvider\n(immutable policy)"]
@@ -124,7 +136,8 @@ live in [`KYCFlags.sol`](../../src/providers/KYCFlags.sol):
 | `32..63` | Verification and investor tiers | `32`: `VERIFIED`, `33`: `RETAIL`, `34`: `ACCREDITED`, `35`: `INSTITUTIONAL`, `36..63`: reserved |
 | `64..127` | Macro jurisdictions and regions | `64`: `COUNTRY_US`, `65`: `COUNTRY_NON_US`, `66..127`: reserved |
 | `128..159` | Source provenance | `128`: `SOURCE_SOMA`, `129`: `SOURCE_WILDCAT`, `130..159`: reserved |
-| `160..255` | Reserved extension | 96 spare bits |
+| `160` | Protocol sanctions | `BitSanctioned` (`MaskSanctioned`) |
+| `161..255` | Reserved extension | 95 spare bits |
 
 ### Bank `1` and beyond
 
@@ -140,12 +153,14 @@ live in [`KYCFlags.sol`](../../src/providers/KYCFlags.sol):
 
 - **Reserving bits `0..31` for restrictions:** official policies deployed by
   Wildcat include `MaskAllRestrictions` (`0xFFFFFFFF` in bits `0..31`) in
-  `forbiddenMask`. Any future restriction bit allocated in `4..31` (e.g.
-  `OFAC_SANCTIONED` or `COURT_FREEZE`) automatically blocks wallets across every
-  immutable `KYCRoleProvider` deployed with `MaskAllRestrictions`, with zero
-  borrower hook changes. `KYCRoleProviderFactory` stays schema-agnostic, so the
-  deployment ceremony (tracked separately) must enforce `MaskAllRestrictions`
-  when publishing official policies.
+  `forbiddenMask`. New restrictions in `4..31` block wallets under existing
+  policies that use this mask. The factory accepts custom masks, so check
+  `forbiddenMask` when publishing official policies.
+- **Protocol sanctions:** bit `160` falls outside `MaskAllRestrictions`.
+  A wallet can pass the deployed policies below and still be sanctioned.
+- **Event sources:** `BankUpdated.sourceId` labels one write. Keepers use
+  `1` for Wildcat, `2` for Soma and `3` for RedStone. The registry emits the
+  supplied ID without validating it. Bank 0 bit `3` remains `BitUnknownRestriction`.
 - **Canonical flags and `SOURCE_*` provenance:** Bank 0 holds merged canonical
   flags so adding Wildcat's own KYC or another vendor later works on existing
   markets with zero borrower migration. `MaskSourceSoma` / `MaskSourceWildcat`
@@ -154,25 +169,31 @@ live in [`KYCFlags.sol`](../../src/providers/KYCFlags.sol):
   strict single-vendor attestation for specific tiers once multiple sources
   exist, isolate that vendor's flags in a dedicated bank (`2+`).
 
-### Example canonical policies
+### Deployed policies
 
-| Policy | Bank `0` `requiredMask` | Bank `0` `forbiddenMask` |
-| --- | --- | --- |
-| Non-US (Reg S) | `MaskVerified \| MaskCountryNonUS` | `MaskAllRestrictions \| MaskCountryUS` |
-| US Accredited (Reg D) | `MaskVerified \| MaskAccredited \| MaskCountryUS` | `MaskAllRestrictions` |
-| US Institutional | `MaskVerified \| MaskInstitutional \| MaskCountryUS` | `MaskAllRestrictions` |
+The five policies in the [deployment snapshot](../operations/kyc-v2.md#policy-providers)
+each use bank 0 with `forbiddenMask = MaskAllRestrictions` (`4294967295`).
+
+| Policy | Required flags | `requiredMask` |
+| --- | --- | ---: |
+| Accredited (US and Non-US) | Verified and accredited | `21474836480` |
+| Non-US Institutional | Verified, institutional and non-US | `36893488186073808896` |
+| US Institutional | Verified, institutional and US | `18446744112364257280` |
+| Non-US | Verified and non-US | `36893488151714070528` |
+| US | Verified and US | `18446744078004518912` |
+
+The accredited policy has no country requirement. Neither country policy
+forbids the opposite country bit. Adding that bit to the forbidden mask
+changes the policy hash.
 
 ## Soma `SomaGuard` integration spec
 
-Soma stores packed wallet permissions on Ethereum Mainnet in `SomaGuard` v1.0.0
-at `0x5fa5fE11DfEe13fb2a3E9c64D53d679bA1EDcF20` (immutable; referenced via
-`ISOMA` at `0x0f3dc00189dbcd1d0c574e48031270cae04c4adf`).
-
-- `SomaGuard.privileges(account)` returns `bytes32`: `_privileges[account] == 0 ? DEFAULT_PRIVILEGES : _privileges[account]`, where `DEFAULT_PRIVILEGES = uint256(2**64 - 1)` (`0x0000...0000_ffff_ffff_ffff_ffff`).
-- Soma doesn't expose issuance or expiry timestamps onchain or via API; Soma
-  manages expiry internally and flips bits onchain.
-- Verified live bit map from `GET https://whitelist.soma.finance/privileges`
-  and `GET https://whitelist.soma.finance/decode/{hex}`:
+Hydra reads packed wallet permissions from `SomaGuard.batchFetch` on Ethereum
+mainnet. `ISOMA` at `0x0f3dc00189dbcd1d0c574e48031270cae04c4adf` identifies
+the active guard. The mapping below targets `SomaGuard` v1.0.0 at
+`0x5fa5fE11DfEe13fb2a3E9c64D53d679bA1EDcF20`. A zero stored word reads as
+`DEFAULT_PRIVILEGES = uint256(2**64 - 1)`. Hydra checks the indices and
+polarity against `GET https://whitelist.soma.finance/privileges`.
 
 | Soma bit | Soma polarity | Soma key | Wildcat Bank `0` mapping |
 | ---: | --- | --- | --- |
@@ -188,62 +209,25 @@ at `0x5fa5fE11DfEe13fb2a3E9c64D53d679bA1EDcF20` (immutable; referenced via
 | `124` | Active-high | `placeholder1` | Ignored |
 | `125` | Active-high | `placeholder2` | Ignored |
 | `126` | Active-high | `lockpartition` | Ignored (Soma partitioned-token transfer lock) |
-| `255` | Active-high (`system: true`) | `systempaused` | Token/engine pause (never assigned to users); alert ops if ever seen on a lender wallet |
+| `255` | Active-high (`system: true`) | `systempaused` | Apply the pause rules to this wallet |
 
 ### Deriving `BitVerified` and `BitSourceSoma` from Soma
 
-Soma's schema has no standalone `verified` bit, so the keeper derives Wildcat's
-markers deterministically from the raw `SomaGuard` word:
-
-- **`BitSourceSoma` (`128`):** set iff `SomaGuard.privileges(wallet) != DEFAULT_PRIVILEGES`
-  (any Soma permission or restriction bit is active on the wallet).
-- **`BitVerified` (`32`, from Soma):** set iff the wallet holds **at least one
-  Soma tier bit (`trade | accredited | corporate`) AND exactly one jurisdiction
-  bit (`countryUS ^ countryNonUS`)**. Default wallets (`DEFAULT_PRIVILEGES`),
-  restriction-only wallets, wallets missing a tier or jurisdiction, and wallets
-  with both country bits set stay `BitVerified = 0`.
+`BitVerified` requires at least one tier (`trade | accredited | corporate`)
+and exactly one jurisdiction (`countryUS ^ countryNonUS`). A wallet can
+qualify and still carry a restriction. A non-default word sets
+`BitSourceSoma`. Returning to the default word leaves that provenance bit set.
 
 ### Keeper arbitration and multi-chain sync
 
-Because Soma doesn't guarantee permanent bit stability and Wildcat deploys
-registries across multiple chains (Ethereum, Plasma, Ink, etc.), the offchain
-keeper is authoritative for translating Soma state into each chain's
-`KYCRegistry`:
+Hydra reads Soma and RedStone at a finalized Ethereum block and reconciles
+each destination registry independently. It uses masked `syncFlags` updates
+to preserve unrelated flags. Soma writes restrictions, tiers and jurisdiction.
+RedStone sets or clears only bit `160`. A stale sanctions feed can add a
+sanction, but clearing one requires a fresh negative membership check.
 
-1. **Schema check:** before syncing, fetch `GET /privileges` and assert every
-   mapped key keeps its expected `index` and `negation`. If anything drifted,
-   halt positive grants and alert ops while still pushing restrictions.
-2. **Global pause check:** `SomaGuard.batchFetch()` returns wallet words
-   unchanged when `SomaGuard` or `ISOMA` pauses, and `SomaGuard.batchUpdate`
-   has no pause gate so Soma can still blacklist or restrict wallets during a
-   pause. Poll `SomaGuard.paused()` and watch `Paused` / `Unpaused` events on
-   `SomaGuard` and `ISOMA` on every sweep. While globally paused, keep syncing
-   restrictions and removals (so newly blacklisted wallets block immediately),
-   halt new positive Soma grants, and alert ops; unaffected mirrored lenders
-   stay live unless ops explicitly triggers a freeze, and normal syncing
-   resumes once unpaused. If bit `255` ever shows up on a lender wallet, treat
-   it as an anomaly and alert ops.
-3. **Event + sweep ingestion:** subscribe to `SomaGuard.BatchUpdate` and
-   `SomaGuard.BatchUpdateSingle`, reconcile registered Wildcat wallets via
-   `SomaGuard.batchFetch(accounts)`, and watch `ISOMA.SOMAUpgraded` for any
-   future `SomaGuard` replacement.
-4. **Fail-closed restriction mapping:** if `uint64(uint256(raw)) != type(uint64).max`,
-   map cleared bits `0..2` to `BLACKLISTED`/`LOCKED`/`PAUSED` and any cleared
-   bit in `3..63` to `UNKNOWN_RESTRICTION`. Don't assume Soma clears permission
-   bits when pausing or locking a wallet.
-5. **Multi-source flag and expiry merging:** if a wallet is attested by both
-   Soma and a future Wildcat KYC source, the keeper ORs positive flags across
-   active sources, ORs restrictions across all sources (so any vendor's block
-   wins), and sets the applicable `SOURCE_*` bits. If active sources disagree on
-   `COUNTRY_US` vs. `COUNTRY_NON_US`, fail closed (`BitVerified = 0`) and alert
-   ops instead of keeping conflicting jurisdictions active. Because
-   `replaceBank` keeps existing expiries on bits that stay set, the keeper must
-   use `syncFlags` whenever a bit's supporting sources change: set
-   `expiresAt = 0` if any active supporting source is non-expiring, otherwise
-   set `expiresAt` to the latest expiry across active supporting sources.
-6. **Billing reconciliation:** billable Soma wallets are computed offchain by
-   diffing `KYCRegistry.getRegisteredLenders` against wallets carrying Soma data
-   (`SomaGuard.batchFetch` / `MaskSourceSoma`).
+See the [keeper reconciliation rules](https://github.com/wildcat-finance/v2-protocol/blob/45e42af930f4dffc2603c17a4480bc826a431900/docs/hooks/kyc-role-provider.md#hydra-keeper-reconciliation)
+for discovery, expiry handling and partial reads.
 
 ## `KYCRoleProvider` and policy design
 
@@ -263,8 +247,8 @@ Each `KYCRoleProvider` is immutable, ownerless, and `view`-only
   `block.timestamp.toUint32()` when `meetsPolicy(account)` is true (reverting
   instead of wrapping past `type(uint32).max`) and `0` otherwise.
 - **OR-composition:** `BaseAccessControls` loops over attached pull providers
-  and takes the first match. To allow *US Accredited OR Non-US*, attach both
-  canonical providers to the same hooks instance (0 extra market slots).
+  and takes the first match. Attaching the US and Non-US institutional
+  providers to the same hooks instance admits either group at no extra slot cost.
 
 ## `KYCRoleProviderFactory` and entitlements
 
@@ -278,9 +262,8 @@ borrower market-slot reservations onchain for offchain billing reconciliation.
   SDK, and subgraph, and outside the borrower's agreement.
 - `usedSlots[borrower]` tracks unreclaimed market-slot reservations across
   authorized hooks, not historical deposit count.
-- Detaching the last `KYCRoleProvider` from an open market leaves its slot
-  charged until the market permanently closes (`isClosed()`), preventing
-  slot-recycling across live markets.
+- Detaching a provider leaves the slot charged. Reclaiming it requires
+  permanent closure and zero scaled supply.
 
 ### Policy catalog and allowances
 
@@ -341,19 +324,16 @@ struct HooksAuthorization {
     attaching another KYC policy takes 0 slots and works even at cap (as long
     as `approvedMarketCount >= deployedMarkets`, so over-cap hooks can't attach
     new policies through `createRoleProvider` without trueing up first).
-  - On first authorization or ceiling expansion of a shared hook with closed
-    markets on `hooksInstance`, pass those indices in `closedMarketsToReclaim`
-    (while `slotReclamationEnabled` is true) to offset the charge and pay only
-    for net open or pre-allocated slots. A zero-net or net-refund expansion
-    (`closedOnHooks >= delta`) bypasses `borrowerAllowance` so a borrower can
-    still true up a shared hook after closing markets even if the admin cut
-    their allowance below `usedSlots` (first authorization still checks
-    `borrowerAllowance`, and a removed `HooksFactory` still blocks `delta > 0`).
-  - Already-reclaimed markets in inline claim lists are skipped so
-    permissionless reclaims don't break borrower attaches; standalone
-    `reclaimClosedMarket(s)` still reverts `MarketAlreadyReclaimed`.
-  - `HooksAuthorized` always emits before any inline `ClosedMarketSlotReclaimed`
-    logs so indexers see the authorization record and raised ceiling first.
+  - Pass closed markets with zero scaled supply in `closedMarketsToReclaim`.
+    On first authorization or a ceiling increase, eligible markets on the
+    target hooks offset the charge. Other hooks refund through their own
+    records. First authorization checks `borrowerAllowance` even if the net
+    charge is zero. An increase checks allowance only if it adds net slots.
+  - Inline claims skip markets already reclaimed. Standalone duplicate
+    claims revert with `MarketAlreadyReclaimed`.
+  - First authorization and ceiling increases emit `HooksAuthorized` before
+    the inline `ClosedMarketSlotReclaimed` events. An unchanged ceiling can
+    process reclaims without another authorization event.
 - **`reduceUnusedSlots(hooksInstance, newApprovedMarketCount)`:** refunds unused
   pre-allocated slots down to `newApprovedMarketCount >= currentMarkets`,
   clearing the record when reduced to `0` on an empty hooks instance.
@@ -361,9 +341,18 @@ struct HooksAuthorization {
   permissionless while `slotReclamationEnabled` is true (default `true`,
   admin-toggleable). Requires `marketIndex < approvedMarketCount` and
   `marketIndex < currentMarkets`, reads the market address from `HooksFactory`,
-  marks `closedMarketReclaimed[market] = true`, calls `market.updateState()` so
-  any v2.5 projected scheduled closure commits permanently before checking
-  `market.isClosed()`, and increments `reclaimedMarketCount`. When
+  and marks `closedMarketReclaimed[market] = true`. After `updateState()`, the
+  factory checks `isClosed()` and requires `scaledTotalSupply() == 0`. An open
+  market triggers `MarketNotClosed`. Outstanding supply triggers
+  `MarketHasOutstandingSupply`. Either revert rolls back the reclaim mark
+  and the state update. Inline claims use the same checks.
+
+  An unqueued balance or an unpaid withdrawal keeps the slot active. Payment
+  burns the scaled tokens, so a lender can collect an already paid withdrawal
+  after reclamation. If a holder never queues, the factory administrator can
+  raise the borrower's allowance for a replacement market.
+
+  A successful reclaim increments `reclaimedMarketCount`. When
   `currentMarkets <= approvedMarketCount`, it decrements `usedSlots[auth.borrower]`
   while keeping `approvedMarketCount` unchanged so other open markets on that
   hook keep running. When the hook is over-cap (`currentMarkets > approvedMarketCount`),
@@ -378,9 +367,13 @@ struct HooksAuthorization {
 
 ### Borrower flows
 
+Use fresh hooks for new markets. When adding KYC to existing hooks, the first
+ceiling must cover every deployed market, including closed markets with
+outstanding supply.
+
 | Flow | Transactions | Notes |
 | --- | --- | --- |
-| Existing market, first KYC provider | 1 tx: `hooks.createRoleProvider(kycFactory, ttl, inputs)` | Pass pre-closed market indices on the same hook in `closedMarketsToReclaim` to pay only net open slots |
+| Existing market, first KYC provider | 1 tx: `hooks.createRoleProvider(kycFactory, ttl, inputs)` | Only closed markets with zero scaled supply can offset the charge through `closedMarketsToReclaim` |
 | Existing market, 2nd KYC provider (e.g. Reg D + Reg S) | 1 tx: `hooks.addRoleProvider(provider2, ttl)` or `createRoleProvider` | `delta == 0`; takes 0 extra slots |
 | New market via `deployMarketAndHooks` | Tx 1: `deployMarketAndHooks` with `existingProviders: [provider]`<br/>Tx 2: `kycFactory.authorizeHooks(hooksFactory, hooks, 1)` | Fail-closed until Tx 2 because the hooks constructor runs before `HooksFactory` marks `isHooksInstance` |
 | Hooks-first pre-allocation | Tx 1: `deployHooksInstance`<br/>Tx 2: `hooks.createRoleProvider(...)` (`target = 1`)<br/>Tx 3: `deployMarket` | Fails fast if out of allowance; KYC is live at block 0 of the market |
@@ -409,14 +402,14 @@ struct HooksAuthorization {
 | `IRoleProvider` | Identical | Identical | Both call with `msg.sender == hooksInstance` |
 | `HooksFactory` getters | Identical | Identical | `isHooksInstance`, `getMarketsForHooksInstanceCount`, `getMarketsForHooksInstance(hooks, start, end)` |
 | `IHooks.borrower()` | Immutable borrower | Alias for `administrator` | `auth.borrower` pinned at activation; rotate via `migrateHooksBorrower` |
-| `IWildcatMarket.updateState()` / `isClosed()` | Identical | Identical | Calling `updateState()` before `isClosed()` commits v2.5 scheduled closure permanently |
+| `updateState()`, `isClosed()`, `scaledTotalSupply()` | Identical | Identical | Reclamation requires a closed market with zero scaled supply after the update. |
 
 ## Build and verify
 
-From the v2.5.10 checkout, build the Sepolia contracts with the release
-deployment profile and run the registry, policy, factory, hooks, and market
-tests. The market tests exercise deposits, transfers, withdrawals, and slot
-reclamation on standard and revolving markets.
+The seven KYC source files match the
+[standalone release](https://github.com/wildcat-finance/v2-protocol/blob/45e42af930f4dffc2603c17a4480bc826a431900/docs/releases/kyc-role-provider-v2-audit-scope.md).
+The v2.5 checkout uses different compiler settings and a different `SafeCastLib`.
+Use the following commands to test the local build with v2.5 hooks and markets.
 
 ```sh
 export FOUNDRY_PROFILE=deploy
@@ -428,20 +421,32 @@ forge build --sizes \
 forge test --match-path 'test/providers/KYC*.t.sol' --summary
 ```
 
-The same suites can exercise the v2.0/v2.1 KYC build against v2.5 hooks and
-markets. Build the three contracts with `FOUNDRY_PROFILE=ir` in the
-`feat/kyc-v2` checkout. From this release checkout, set `KYC_CHECKOUT` to that
-checkout's path and run the commands below. The hook and market tests compare
-deployed runtime bytecode and constructor immutables against the supplied
-artifacts.
+To test with the shared deployment build, set `KYC_CHECKOUT` to a separate
+checkout of `Lender_Registry`. The commands below compare its build inputs
+with [`3f30eb6e`](https://github.com/wildcat-finance/v2-protocol/tree/3f30eb6eed3603be28084b00ccbb2d46f0f2beed),
+the source commit in all four records, then compile with the standalone
+`ir` profile (50,000 optimizer runs). The hooks and market tests check the
+registry, factory and policy runtimes against those artifacts with their
+constructor immutables applied.
 
 ```sh
-mkdir -p deployments/anvil/kyc-compat
-for contract in KYCRegistry KYCRoleProviderFactory KYCRoleProvider; do
-  cp "$KYC_CHECKOUT/ir-out/$contract.sol/$contract.json" "deployments/anvil/kyc-compat/$contract.json"
-done
-KYC_V25_TEST_REGISTRY_ARTIFACT=deployments/anvil/kyc-compat/KYCRegistry.json \
-KYC_V25_TEST_FACTORY_ARTIFACT=deployments/anvil/kyc-compat/KYCRoleProviderFactory.json \
-KYC_V25_TEST_PROVIDER_ARTIFACT=deployments/anvil/kyc-compat/KYCRoleProvider.json \
-  forge test --match-contract '^KYCRoleProvider(Hooks|MarketsV25)Test$'
+(
+  set -eu
+  (
+    cd "${KYC_CHECKOUT:?Set KYC_CHECKOUT to the standalone release checkout}"
+    git submodule update --init
+    git diff --exit-code 3f30eb6eed3603be28084b00ccbb2d46f0f2beed -- \
+      src lib script/DeployKYC.s.sol foundry.toml remappings.txt .foundry-version
+    FOUNDRY_PROFILE=ir forge build script/DeployKYC.s.sol
+  )
+  mkdir -p deployments/anvil/kyc-compat
+  for contract in KYCRegistry KYCRoleProviderFactory KYCRoleProvider; do
+    cp "$KYC_CHECKOUT/ir-out/$contract.sol/$contract.json" "deployments/anvil/kyc-compat/$contract.json"
+  done
+  FOUNDRY_PROFILE=deploy \
+  KYC_V25_TEST_REGISTRY_ARTIFACT=deployments/anvil/kyc-compat/KYCRegistry.json \
+  KYC_V25_TEST_FACTORY_ARTIFACT=deployments/anvil/kyc-compat/KYCRoleProviderFactory.json \
+  KYC_V25_TEST_PROVIDER_ARTIFACT=deployments/anvil/kyc-compat/KYCRoleProvider.json \
+    forge test --match-contract '^KYCRoleProvider(Hooks|MarketsV25)Test$'
+)
 ```

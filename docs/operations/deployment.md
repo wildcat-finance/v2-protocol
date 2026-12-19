@@ -25,6 +25,9 @@ runbook and frozen plan for the release being executed. Sepolia runbooks cover:
 
 ## Machine-readable authority
 
+- [Shared KYC deployments](./kyc-v2.md) lists the registries, factories and
+  policy providers already deployed on all four chains. Each v2.5 hooks
+  factory needs separate approval from the KYC factory administrator.
 - `deployments/<network>/deployments.json`: Deployed addresses,
   release-labelled history, and current aliases.
 - `factory-inventory.json`: Append-only factory generations, lifecycle,

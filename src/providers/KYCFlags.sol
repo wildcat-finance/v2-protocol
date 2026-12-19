@@ -14,9 +14,9 @@ pragma solidity 0.8.25;
 // ┌─ KYCFlags ─────────────────────────────────────────────────────────────────
 /// @notice canonical Wildcat bit-bank constants for `KYCRegistry` and policy deployment.
 ///
-/// @dev `KYCRegistry` itself is schema-agnostic. every bit here is active-high (`1` = present,
-///      `0` = absent). bits `0..31` of `BankCore` are reserved for hard-stop restrictions so
-///      policies forbidding `MaskAllRestrictions` block future restriction bits automatically.
+/// @dev active-high: a set bit means present, and the registry leaves each bit's meaning to the
+///      policy. `BankCore` reserves bits `0..31` for restrictions, so any policy forbidding
+///      `MaskAllRestrictions` blocks new restrictions added in that range later.
 library KYCFlags {
   // ░░▒▒▓▓██ [ BANKS ] ────────────────────────────────────────────────────────
 
@@ -64,21 +64,27 @@ library KYCFlags {
   uint256 internal constant MaskSourceSoma = 1 << BitSourceSoma;
   uint256 internal constant MaskSourceWildcat = 1 << BitSourceWildcat;
 
+  // ░░▒▒▓▓██ [ BANK 0: PROTOCOL SANCTIONS (160) ] ─────────────────────────────
+
+  uint8 internal constant BitSanctioned = 160;
+  uint256 internal constant MaskSanctioned = 1 << BitSanctioned;
+
   // ░░▒▒▓▓██ [ EVENT SOURCE IDS ] ─────────────────────────────────────────────
 
   uint8 internal constant SourceWildcat = 1;
   uint8 internal constant SourceSoma = 2;
+  uint8 internal constant SourceRedStone = 3;
 
   // ░░▒▒▓▓██ [ HELPERS ] ──────────────────────────────────────────────────────
 
   // ┌─ mask ─────
-  /// @notice return the single-bit mask for `bit` inside a 256-bit register bank.
+  /// @notice return the single-bit mask for `bit` inside a 256-bit bank.
   function mask(uint8 bit) internal pure returns (uint256) {
     return uint256(1) << bit;
   }
 
   // ┌─ bitId ─────
-  /// @notice pack `(bank, bit)` into the flat storage key used by sparse per-bit expiries.
+  /// @notice pack `(bank, bit)` into the storage key used for per-bit expiries.
   function bitId(uint16 bank, uint8 bit) internal pure returns (uint256) {
     return (uint256(bank) << 8) | uint256(bit);
   }
