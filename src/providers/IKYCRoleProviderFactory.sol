@@ -50,8 +50,8 @@ import './IKYCRegistry.sol';
 
 /// @notice authorization record and market-slot ceiling for one hooks instance.
 ///
-/// @param hooksFactory         allowlisted `HooksFactory` that deployed this hooks instance.
-/// @param borrower             pinned allowance account charged for slots and credited on refunds or reclaims.
+/// @param hooksFactory         factory that deployed these hooks and was allowlisted at first authorization.
+/// @param borrower             account charged for these slots and credited on refunds or reclaims.
 /// @param approvedMarketCount  ceiling checked against `HooksFactory.getMarketsForHooksInstanceCount`.
 /// @param reclaimedMarketCount closed markets already reclaimed on this hooks instance.
 struct HooksAuthorization {
@@ -69,8 +69,8 @@ struct ClosedMarketClaim {
 
 /// @notice calldata payload decoded by `IRoleProviderFactory.createRoleProvider`.
 ///
-/// @dev deploys nothing. authorizes `msg.sender` (the calling hooks instance) and returns an
-///      existing admin-deployed `provider` so `BaseAccessControls` attaches it in one tx.
+/// @dev deploys nothing; authorizes the calling hooks instance and returns an existing
+///      `provider` for `BaseAccessControls` to attach in the same transaction.
 struct KYCRoleProviderAttachInputs {
   address hooksFactory;
   address provider;
@@ -79,10 +79,10 @@ struct KYCRoleProviderAttachInputs {
 }
 
 // ┌─ IKYCRoleProviderFactory ──────────────────────────────────────────────────
-/// @notice singleton factory for canonical KYC policies and onchain borrower market entitlements.
+/// @notice deploy Wildcat KYC policies and track each borrower's market slots.
 ///
-/// @dev entitlements count markets across every `KYCRoleProvider` deployed here. lowering a
-///      borrower's allowance caps new slots only; live authorized hooks keep working.
+/// @dev policies on the same hooks instance share one slot ceiling. cutting a borrower's allowance
+///      only caps new slots; hooks with an unreclaimed slot can still get credentials.
 interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory {
   // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
 
@@ -98,7 +98,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @notice emitted when closed-market slot reclamation is toggled.
   event SlotReclamationEnabledUpdated(address indexed administrator, bool enabled);
 
-  /// @notice emitted when a borrower's forward-looking market allowance changes.
+  /// @notice emitted when the administrator changes a borrower's market-slot allowance.
   event BorrowerAllowanceUpdated(
     address indexed administrator,
     address indexed borrower,
@@ -115,7 +115,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
     uint32 newApprovedMarketCount
   );
 
-  /// @notice emitted when unused pre-allocated slots above deployed market count are refunded.
+  /// @notice emitted when unused pre-allocated slots above the deployed market count are refunded.
   event UnusedSlotsReduced(
     address indexed hooksInstance,
     address indexed borrower,
@@ -123,7 +123,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
     uint32 newApprovedMarketCount
   );
 
-  /// @notice emitted when a hooks instance's pinned allowance owner migrates after hooks-admin transfer.
+  /// @notice emitted when a hooks instance's slot owner moves after a hooks-admin transfer.
   event HooksBorrowerMigrated(
     address indexed caller,
     address indexed hooksInstance,
@@ -132,7 +132,8 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
     uint32 activeSlotsMoved
   );
 
-  /// @notice emitted when a permanently closed market returns one slot to its borrower's allowance.
+  /// @notice emitted when a closed market is reclaimed. if the hooks are over their ceiling, the slot
+  ///         covers the next uncovered market instead of freeing borrower allowance.
   event ClosedMarketSlotReclaimed(
     address indexed hooksInstance,
     address indexed market,
@@ -154,7 +155,8 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @dev borrower address can't be zero.
   error InvalidBorrower();
 
-  /// @dev policy needs strictly ascending banks, non-empty disjoint masks, and at least one required bit.
+  /// @dev bank IDs must be strictly increasing. each bank must test at least one bit with disjoint
+  ///      masks, and the policy must require at least one bit across all banks.
   error InvalidPolicy();
 
   /// @dev a provider with identical bank policies already exists.
@@ -172,7 +174,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @dev caller is neither the hooks borrower/allowance owner nor the factory administrator.
   error CallerNotHooksBorrowerOrAdmin();
 
-  /// @dev live `hooks.borrower()` diverged from the pinned allowance owner; migrate before expanding.
+  /// @dev `hooks.borrower()` has changed. migrate the slots before raising the ceiling.
   error HooksBorrowerMismatch();
 
   /// @dev live `hooks.borrower()` already matches the pinned allowance owner.
@@ -184,16 +186,16 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   /// @dev target approved market count is below the markets already deployed on the hooks instance.
   error TargetBelowCurrentMarkets();
 
-  /// @dev `authorizeHooks` doesn't shrink ceilings; use `reduceUnusedSlots`.
+  /// @dev use `reduceUnusedSlots` to lower a ceiling.
   error TargetBelowApprovedMarkets();
 
   /// @dev borrower doesn't have enough remaining allowance for the requested slots.
   error InsufficientAllowance();
 
-  /// @dev hooks instance has no active authorization record.
+  /// @dev the hooks instance has no recorded slot ceiling.
   error HooksNotAuthorized();
 
-  /// @dev reduced count must sit strictly below approved count and at least at deployed count.
+  /// @dev new count must be strictly below approved count and at least the deployed market count.
   error InvalidSlotReduction();
 
   /// @dev closed-market slot reclamation is disabled.
@@ -207,6 +209,9 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
 
   /// @dev market must be permanently closed before reclaiming its slot.
   error MarketNotClosed();
+
+  /// @dev closed market still has market-token supply that may need credential-gated withdrawal access.
+  error MarketHasOutstandingSupply();
 
   /// @dev pagination `start` exceeds `end`.
   error InvalidPaginationRange();
@@ -230,7 +235,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function setSlotReclamationEnabled(bool enabled) external;
 
   // ┌─ setBorrowerAllowance ─────
-  /// @notice set a borrower's forward-looking KYC market allowance.
+  /// @notice set how many KYC market slots a borrower can reserve.
   ///
   /// @dev never disables already-authorized hooks even if `allowance` drops below `usedSlots`.
   function setBorrowerAllowance(address borrower, uint32 allowance) external;
@@ -244,8 +249,8 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   // ┌─ setProviderAttachmentEnabled ─────
   /// @notice enable or disable an existing policy for new attachments via `createRoleProvider`.
   ///
-  /// @dev soft deprecation gate on `createRoleProvider` and UI discovery. auth stays hook-level,
-  ///      so direct `hooks.addRoleProvider` on an already-authorized hook still works.
+  /// @dev clients can read this setting when listing policies. disabling it gates `createRoleProvider`.
+  ///      authorized hooks can still use an attached policy or call `hooks.addRoleProvider` directly.
   function setProviderAttachmentEnabled(address provider, bool enabled) external;
 
   // ┌─ policyProvider ─────
@@ -281,9 +286,9 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   // ┌─ authorizeHooks ─────
   /// @notice reclaim optional closed markets, then authorize `hooksInstance` or raise its ceiling.
   ///
-  /// @dev already-reclaimed inline claims are skipped so permissionless reclaims don't break
-  ///      borrower attaches. closed-market claims on `hooksInstance` offset the expansion charge;
-  ///      a zero-net or net-refund true-up bypasses `borrowerAllowance`.
+  /// @dev skips claims already reclaimed. closures on these hooks offset the slot charge.
+  ///      first authorization checks borrower allowance even at zero net slots; an expansion
+  ///      only checks allowance when net slots increase after those closures.
   function authorizeHooks(
     address hooksFactory,
     address hooksInstance,
@@ -304,15 +309,15 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function migrateHooksBorrower(address hooksInstance) external;
 
   // ┌─ reclaimClosedMarket ─────
-  /// @notice reclaim the slot for a permanently closed market at `marketIndex`.
+  /// @notice reclaim the slot for a permanently closed market with no outstanding market-token supply.
   ///
-  /// @dev refunds `usedSlots` when `hooksInstance` is within its approved market count. if the
-  ///      hook has uncovered over-cap markets, absorbs the freed slot into `approvedMarketCount`
-  ///      instead so active over-cap markets can't mint spare slots.
+  /// @dev refunds `usedSlots` when deployed markets are within `approvedMarketCount`. if the hooks
+  ///      are over their ceiling, raises `approvedMarketCount` by one to cover the next market and
+  ///      leaves `usedSlots` unchanged.
   function reclaimClosedMarket(address hooksInstance, uint256 marketIndex) external;
 
   // ┌─ reclaimClosedMarkets ─────
-  /// @notice reclaim a batch of closed markets atomically.
+  /// @notice reclaim a batch of closed markets; any invalid claim reverts the whole call.
   function reclaimClosedMarkets(ClosedMarketClaim[] calldata claims) external;
 
   // ┌─ isHooksAuthorized ─────
@@ -324,7 +329,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   // ┌─ getHooksOverage ─────
   /// @notice return how many deployed markets on `hooksInstance` exceed its approved market count.
   ///
-  /// @dev returns zero for hooks without a slot record or with a deployed count within their recorded ceiling.
+  /// @dev returns zero if the hooks have no slot record or deployed markets don't exceed the ceiling.
   function getHooksOverage(address hooksInstance) external view returns (uint256);
 
   // ░░▒▒▓▓██ [ QUERIES ] ──────────────────────────────────────────────────────
@@ -338,7 +343,7 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
   function getApprovedHooksFactories() external view returns (address[] memory);
 
   // ┌─ borrowerAllowance ─────
-  /// @notice return `borrower`'s forward-looking market allowance.
+  /// @notice return how many KYC market slots `borrower` can reserve.
   function borrowerAllowance(address borrower) external view returns (uint32);
 
   // ┌─ usedSlots ─────
@@ -365,6 +370,6 @@ interface IKYCRoleProviderFactory is IManagedRoleProvider, IRoleProviderFactory 
     returns (address[] memory hooksInstances);
 
   // ┌─ closedMarketReclaimed ─────
-  /// @notice report whether `market` has already returned its slot.
+  /// @notice report whether `market` has already been reclaimed.
   function closedMarketReclaimed(address market) external view returns (bool);
 }

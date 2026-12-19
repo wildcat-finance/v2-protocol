@@ -7,6 +7,15 @@ in [`deployments/`](../../deployments/).
 Generated [contract inventories](./inventory/README.md) pin each first-party
 source unit and ABI-bearing declaration to a release commit.
 
+## v2.5.12 (unreleased)
+
+Use the [existing KYC registry, factory and policy providers](../operations/kyc-v2.md)
+on each chain. The seven KYC source files match the `Lender_Registry` release.
+The factory [requires zero scaled supply](https://github.com/wildcat-finance/v2-protocol/pull/248)
+before reclaiming a closed market's slot. Paid withdrawals can still be
+collected after reclamation. Bank 0 reserves bit `160` for sanctions and
+RedStone writes use event source ID `3`.
+
 ## v2.5.11 (unreleased)
 
 This version includes GA-25 through GA-28. New markets compound lender

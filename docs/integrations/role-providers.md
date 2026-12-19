@@ -13,7 +13,7 @@ Source presence alone does not make a provider supported.
 | Provider    | Status      | Deployment      |
 | ----------- | ----------- | --------------- |
 | Access list | Supported   | Sepolia factory |
-| KYC v2      | Release candidate | Pending Sepolia deployment |
+| KYC v2      | Shared registry, factory and policy providers | [Ethereum, Plasma, Sepolia and Plasma testnet](../operations/kyc-v2.md) |
 | Merkle      | Source only | None            |
 | ERC-20      | Source only | None            |
 | ERC-4626    | Source only | None            |
@@ -26,8 +26,8 @@ Source presence alone does not make a provider supported.
 
 _Deployment_ means an address recorded in
 [`deployments/`](../../deployments/). It does not include every provider anyone
-has created permissionlessly. At this source commit, the tracked inventories
-contain no V2.5 role-provider deployment on mainnet.
+has created permissionlessly. Check `isApprovedHooksFactory(factory)` on the
+shared KYC factory before using a v2.5 hooks factory.
 
 The [Sepolia inventory](../../deployments/sepolia/deployments.json) records:
 
@@ -39,10 +39,10 @@ The [Sepolia inventory](../../deployments/sepolia/deployments.json) records:
 Source-only and exploratory providers still need product and security review,
 plus SDK, subgraph, app, and release work.
 
-KYC v2 uses a lender registry and a factory that deploys policy providers. The
-`KYCRoleProvider` address in the v2.5.9 Sepolia handoff belongs to the earlier
-membership pilot. See [KYC role provider](./kyc-role-provider.md) for policy
-deployment and hook attachment.
+The v2.5.9 Sepolia handoff records the membership pilot. The v2.5.10 handoff
+records the first KYC v2 registry and factory, which predate the zero-supply
+check. See [KYC role provider](./kyc-role-provider.md) for shared deployments,
+policy selection and hook attachment.
 
 ## Hook model
 

@@ -24,6 +24,7 @@ pragma solidity 0.8.25;
 //  test_replaceBanks_AutoRegistersAndClearsStaleExpiries()
 //  test_writeBank_KeepsExpiryOnBitsThatStaySet()
 //  test_updateBanks_DisjointMasksAndRevertOnOverlap()
+//  test_updateBank_RedStoneSanctionsPreserveSomaFlags()
 //  test_syncFlags_AtomicMultiBankAndExpiries()
 //  test_syncFlags_AppliesReplacementsThenUpdatesThenExpiries()
 //  test_bitExpiry_ActiveExpiresWhilePresenceFailsClosed()
@@ -365,6 +366,23 @@ contract KYCRegistryTest is Test {
     assertEq(registry.getFlags(Alice, KYCFlags.BankCore), expected);
     assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitPaused));
     assertFalse(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitCountryUS));
+  }
+
+  // ┌─ test_updateBank_RedStoneSanctionsPreserveSomaFlags ─────
+  function test_updateBank_RedStoneSanctionsPreserveSomaFlags() external {
+    uint256 soma = KYCFlags.MaskSourceSoma | KYCFlags.MaskUnknownRestriction;
+    vm.startPrank(Keeper);
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, soma, 0, KYCFlags.SourceSoma));
+
+    // RedStone uses event ID 3 and only changes bit 160. bit 3 remains `BitUnknownRestriction`.
+    vm.expectEmit(true, true, true, true, address(registry));
+    emit IKYCRegistry.BankUpdated(Keeper, Alice, 0, soma, soma | (1 << 160), 3);
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, KYCFlags.MaskSanctioned, 0, KYCFlags.SourceRedStone));
+    assertTrue(registry.hasBit(Alice, KYCFlags.BankCore, KYCFlags.BitSanctioned));
+
+    registry.updateBank(BankUpdate(Alice, KYCFlags.BankCore, 0, KYCFlags.MaskSanctioned, KYCFlags.SourceRedStone));
+    vm.stopPrank();
+    assertEq(registry.getFlags(Alice, KYCFlags.BankCore), (1 << 128) | (1 << 3));
   }
 
   // ┌─ test_syncFlags_AtomicMultiBankAndExpiries ─────
