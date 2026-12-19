@@ -22,7 +22,8 @@ Markets are configured with the following values:
   source but is not supported until v2.6.
 - `feeRecipient`: the immutable recipient of protocol fees. A market with a zero
   recipient cannot adopt a positive protocol fee later.
-- `sentinel`: the Chainalysis wrapper used for sanctions checks
+- `sentinel`: the contract that reads the KYC registry's sanctions flag and
+  applies principal-specific overrides
 - `maxTotalSupply`: the cap on normalized market-token supply. It limits new
   deposits, not withdrawals.
 - `protocolFeeBips`: the protocol's fraction of base lender interest, charged
@@ -78,6 +79,17 @@ v2.5 uses explicit rounding directions for every scaled and normalized
 conversion. See [Rounding](./scaling-and-rounding.md#rounding).
 
 ## Token transfers and sanctions
+
+The v2.5.12 sentinel reads the [shared KYC registry](../operations/kyc-v2.md)
+on its chain. `isSanctioned(account)` calls `hasBit(account, 0, 160)`. Hydra
+mirrors RedStone's sanctions status into that bit. An unset bit reads clear.
+A set bit stays effective until a keeper clears it, even if it has an expiry.
+The [deployed KYC policies](../integrations/kyc-role-provider.md#deployed-policies)
+forbid bits 0–31. Bit 160 alone leaves credential eligibility unchanged.
+
+Borrowing and borrower handover check the raw flag for the operational
+borrower and principal. Lender checks and escrow release use
+`isSanctioned(principal, account)`, which applies that principal's override.
 
 Market-token transfers check the sender and recipient against the sanctions
 sentinel in the current borrower principal's namespace. As of v2.5.7,

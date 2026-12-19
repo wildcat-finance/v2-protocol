@@ -12,7 +12,8 @@ pragma solidity 0.8.25;
 //
 //  SANCTIONS AND OVERRIDES
 //  test_constructor_StoresDependenciesHashAndResetParameters()
-//  test_chainalysisRead_ValidatesAndBubblesResponse()
+//  test_registryRead_ValidatesAndBubblesResponse()
+//  test_registryReadsOnlyTheSanctionsBit()
 //  testFuzz_isSanctioned_CombinesListAndBorrowerOverride(...)
 //  test_overrideLifecycle_EmitsAndRestoresSanction()
 //
@@ -33,7 +34,7 @@ pragma solidity 0.8.25;
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { WildcatSanctionsEscrow } from 'src/WildcatSanctionsEscrow.sol';
 import { WildcatSanctionsSentinel } from 'src/WildcatSanctionsSentinel.sol';
-import { IChainalysisSanctionsList } from 'src/interfaces/IChainalysisSanctionsList.sol';
+import { IKYCSanctionsRegistry } from 'src/interfaces/IKYCSanctionsRegistry.sol';
 import { IWildcatSanctionsEscrow } from 'src/interfaces/IWildcatSanctionsEscrow.sol';
 import { SanctionsListMock } from '../mocks/SanctionsMocks.sol';
 import { TestKernel } from '../shared/TestKernel.sol';
@@ -90,7 +91,7 @@ contract SanctionsTest is TestKernel {
   function test_constructor_StoresDependenciesHashAndResetParameters() external {
     Fixture memory fixture = _newFixture();
     assertEq(fixture.sentinel.archController(), ArchController);
-    assertEq(fixture.sentinel.chainalysisSanctionsList(), address(fixture.sanctionsList));
+    assertEq(fixture.sentinel.kycRegistry(), address(fixture.sanctionsList));
     assertEq(
       fixture.sentinel.WildcatSanctionsEscrowInitcodeHash(),
       keccak256(vm.getCode('src/WildcatSanctionsEscrow.sol:WildcatSanctionsEscrow'))
@@ -101,31 +102,55 @@ contract SanctionsTest is TestKernel {
     assertEq(asset, address(1));
   }
 
-  // ┌─ test_chainalysisRead_ValidatesAndBubblesResponse ─────
-  function test_chainalysisRead_ValidatesAndBubblesResponse() external {
+  // ┌─ test_registryRead_ValidatesAndBubblesResponse ─────
+  function test_registryRead_ValidatesAndBubblesResponse() external {
     address sanctionsList = address(0xC4A1);
     WildcatSanctionsSentinel sentinel = _deploySentinel(ArchController, sanctionsList);
-    bytes memory callData = abi.encodeCall(IChainalysisSanctionsList.isSanctioned, (Account));
+    bytes memory callData = abi.encodeCall(IKYCSanctionsRegistry.hasBit, (Account, 0, 160));
 
     vm.mockCall(sanctionsList, callData, hex'01');
     vm.expectRevert();
-    sentinel.isFlaggedByChainalysis(Account);
+    sentinel.isSanctioned(Account);
     vm.clearMockedCalls();
 
     vm.mockCall(sanctionsList, callData, abi.encode(uint256(2)));
     vm.expectRevert();
-    sentinel.isFlaggedByChainalysis(Account);
+    sentinel.isSanctioned(Account);
     vm.clearMockedCalls();
 
     vm.mockCall(sanctionsList, callData, bytes.concat(abi.encode(true), hex'deadbeef'));
-    assertTrue(sentinel.isFlaggedByChainalysis(Account));
+    assertTrue(sentinel.isSanctioned(Account));
     vm.clearMockedCalls();
 
     bytes memory revertData = hex'deadbeef';
     vm.mockCallRevert(sanctionsList, callData, revertData);
     vm.expectRevert(revertData);
-    sentinel.isFlaggedByChainalysis(Account);
+    sentinel.isSanctioned(Account);
+    vm.expectRevert(revertData);
+    sentinel.isSanctioned(Borrower, Account);
+    vm.prank(Borrower);
+    sentinel.overrideSanction(Account);
+    assertFalse(sentinel.isSanctioned(Borrower, Account));
     vm.clearMockedCalls();
+  }
+
+  // ┌─ test_registryReadsOnlyTheSanctionsBit ─────
+  function test_registryReadsOnlyTheSanctionsBit() external {
+    Fixture memory fixture = _newFixture();
+    // all KYC restrictions, both adjacent bits, and the same bit in a different bank.
+    fixture.sanctionsList.setFlags(Account, 0, ~(uint256(1) << 160));
+    fixture.sanctionsList.setFlags(Account, 1, uint256(1) << 160);
+    assertFalse(fixture.sentinel.isSanctioned(Account));
+    fixture.sanctionsList.sanction(Account);
+    assertTrue(fixture.sentinel.isSanctioned(Account));
+    vm.prank(Borrower);
+    fixture.sentinel.overrideSanction(Account);
+    assertFalse(fixture.sentinel.isSanctioned(Borrower, Account));
+    assertTrue(fixture.sentinel.isSanctioned(Caller, Account));
+    assertTrue(fixture.sentinel.isSanctioned(Account));
+    fixture.sanctionsList.unsanction(Account);
+    assertFalse(fixture.sentinel.isSanctioned(Account));
+    assertFalse(fixture.sentinel.isSanctioned(Caller, Account));
   }
 
   // ┌─ testFuzz_isSanctioned_CombinesListAndBorrowerOverride ─────

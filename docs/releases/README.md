@@ -16,6 +16,17 @@ before reclaiming a closed market's slot. Paid withdrawals can still be
 collected after reclamation. Bank 0 reserves bit `160` for sanctions and
 RedStone writes use event source ID `3`.
 
+The [sanctions sentinel](../protocol/markets.md#token-transfers-and-sanctions)
+now exposes `kycRegistry()` and `isSanctioned(address)` in place of
+`chainalysisSanctionsList()` and `isFlaggedByChainalysis(address)`.
+The two-argument `isSanctioned(address,address)` still applies the
+principal's override. Both new hooks factories must use the registry-backed
+sentinel. Existing markets keep their original sentinel.
+
+GA-28 now loads the checkpointed withdrawal batch into the transition's
+existing memory, matching the [Guardian consolidation](https://github.com/wildcat-finance/v2-protocol/pull/245).
+Hook callbacks see the same checkpoint and the market ABI is unchanged.
+
 ## v2.5.11 (unreleased)
 
 This version includes GA-25 through GA-28. New markets compound lender
@@ -120,9 +131,19 @@ A later tag does not extend an earlier review's source scope.
 
 ## v2.5 review material
 
-The [final audit manifest](https://github.com/wildcat-finance/v2-protocol/blob/b695926cd1fe2141f0b9c737a27fafccc64a4b6c/docs/releases/v2.5-audit-manifest.json)
-lists the 102 source files reviewed at `b695926c`. The records below cover
-earlier revisions.
+The [audit freeze manifest](https://github.com/wildcat-finance/v2-protocol/blob/b695926cd1fe2141f0b9c737a27fafccc64a4b6c/docs/releases/v2.5-audit-manifest.json)
+lists the 102 source files at `b695926c`. [#245](https://github.com/wildcat-finance/v2-protocol/pull/245)
+consolidates 23 Guardian remediation PRs through GA-28. The
+[remediation walkthrough](https://github.com/wildcat-finance/v2-protocol/blob/02100dcd40486b0c7caec3117df3310ea79e896b/docs/releases/v2.5-remediations.md)
+maps each finding to its original PR and tests.
+
+[#246](https://github.com/wildcat-finance/v2-protocol/pull/246) adds the APR
+changes and the KYC registry sentinel. The release retains the additional
+`SourceRedStone` event ID in `KYCFlags.sol` from the standalone KYC release.
+The [updated audit scope](https://github.com/wildcat-finance/v2-protocol/tree/09a2b514abd82d05cc9233bfb17330ed528cbab7)
+excludes other providers and deployment tooling that remain in the release.
+
+### Earlier review material
 
 - [Quote-package guide](./v2.5-audit-quote-package.md): the starting document in
   [Wildcat v2.5 Audit Quote Package.zip](<../Wildcat v2.5 Audit Quote Package.zip>),

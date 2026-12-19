@@ -308,7 +308,7 @@ contract NukeProtectionTest is ProductionMatrixFixture {
       vm.prank(MatrixAlice);
       wrapper.redeem(100e18, MatrixAlice, MatrixAlice);
       assertEq(wrapper.totalSupply(), 0, 'holder recovery works while the wrapper remains sanctioned');
-      assertTrue(stack.sentinel.isFlaggedByChainalysis(address(wrapper)));
+      assertTrue(stack.sentinel.isSanctioned(address(wrapper)));
       assertFalse(stack.sentinel.sanctionOverrides(MatrixBorrower, address(wrapper)), 'no borrower override needed');
     }
   }

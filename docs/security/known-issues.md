@@ -20,7 +20,7 @@ Manual closure returns only assets left after all lender debt, paid and unpaid
 withdrawal liabilities, and protocol fees are accounted for. Automatic closure
 retains that surplus for a separate borrower call to `rescueTokens(asset)`.
 If the operational borrower or its recorded principal has since been flagged
-by the sanctions oracle, manual closure and surplus recovery can still send
+in the KYC registry, manual closure and surplus recovery can still send
 that unencumbered value to the operational borrower. The sanctions check on
 `borrow` prevents either flagged identity from drawing lender-backed value;
 closure and recovery are allowed to settle the market. A token's own recipient
@@ -234,8 +234,8 @@ swept in full, subject to the recipient sanctions check.
 
 ## Sanctions dependency
 
-Sanctions-gated paths fail if the sentinel or its external list reverts or
-returns malformed data. This is an accepted external liveness dependency. See
+Sanctions-gated paths fail if a required sentinel or KYC registry call reverts
+or returns malformed data. This is an accepted external liveness dependency. See
 [security assumptions](./assumptions.md#sanctions-dependency) for the affected
 paths and override boundary.
 

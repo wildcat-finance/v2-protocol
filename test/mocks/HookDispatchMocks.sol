@@ -15,7 +15,7 @@ pragma solidity 0.8.25;
 //  SANCTIONS STATUS
 //  setSanctioned(...)
 //  isSanctioned(...)
-//  isFlaggedByChainalysis(...)
+//  isSanctioned(...)
 //
 //  ESCROW CREATION
 //  createEscrow(...)
@@ -111,8 +111,8 @@ contract HookDispatchSentinelMock {
     return sanctioned[account];
   }
 
-  // ┌─ isFlaggedByChainalysis ─────
-  function isFlaggedByChainalysis(address account) external view returns (bool) {
+  // ┌─ isSanctioned ─────
+  function isSanctioned(address account) external view returns (bool) {
     return sanctioned[account];
   }
 

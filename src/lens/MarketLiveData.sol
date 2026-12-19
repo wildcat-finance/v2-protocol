@@ -99,10 +99,11 @@ library MarketLiveDataLib {
       }
     }
 
-    // legacy markets apply the reserve ratio to scaled shares. using v2.5 math can underquote repayment.
+    // preserve the target generation's accounting and rounding rules.
     data.coverageLiquidity = market.coverageLiquidity();
     MarketDataLib.fillCommitmentFee(data.commitmentFeeUnits, market, rateScale);
     MarketDataLib._tryFillOptionalUint(data.drawnAmount, address(market), MarketDataLib._DRAWN_AMOUNT_SELECTOR);
+    // stored principal is cleared when a market write commits the projected closure.
     if (data.isClosed) data.drawnAmount.value = 0;
     data.lifecycle.fill(market, data.isClosed);
     data.liquidity.fill(market, data.isClosed, data.totalAssets);

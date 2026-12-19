@@ -15,7 +15,7 @@ pragma solidity 0.8.25;
 //
 //  SANCTION QUERIES
 //  isSanctioned(...)
-//  isFlaggedByChainalysis(...)
+//  isSanctioned(...)
 //
 //  ESCROW DEPLOYMENT
 //  createEscrow(...)
@@ -24,23 +24,24 @@ pragma solidity 0.8.25;
 //  _resetTmpEscrowParams()
 // ═════
 
-import { IChainalysisSanctionsList } from './interfaces/IChainalysisSanctionsList.sol';
+import { IKYCSanctionsRegistry } from './interfaces/IKYCSanctionsRegistry.sol';
 import { IWildcatSanctionsSentinel } from './interfaces/IWildcatSanctionsSentinel.sol';
+import { KYCFlags } from './providers/KYCFlags.sol';
 import { WildcatSanctionsEscrow } from './WildcatSanctionsEscrow.sol';
 
 // ┌─ WildcatSanctionsSentinel ─────────────────────────────────────────────────
 /// @title Wildcat sanctions sentinel
 ///
-/// @notice combine the external sanctions list with borrower-scoped overrides and escrows.
+/// @notice combine the KYC registry's sanctions flag with borrower-scoped overrides and escrows.
 ///
-/// @dev overrides allow a flagged account; they do not change the external list.
+/// @dev an override allows a flagged account in the borrower's namespace.
 contract WildcatSanctionsSentinel is IWildcatSanctionsSentinel {
   // ░░▒▒▓▓██ [ CONSTANTS ] ────────────────────────────────────────────────────
 
   bytes32 public constant override WildcatSanctionsEscrowInitcodeHash =
     keccak256(type(WildcatSanctionsEscrow).creationCode);
 
-  address public immutable override chainalysisSanctionsList;
+  address public immutable override kycRegistry;
 
   address public immutable override archController;
 
@@ -53,9 +54,9 @@ contract WildcatSanctionsSentinel is IWildcatSanctionsSentinel {
   // ░░▒▒▓▓██ [ SETUP ] ────────────────────────────────────────────────────────
 
   // ┌─ constructor ─────
-  constructor(address _archController, address _chainalysisSanctionsList) {
+  constructor(address _archController, address _kycRegistry) {
     archController = _archController;
-    chainalysisSanctionsList = _chainalysisSanctionsList;
+    kycRegistry = _kycRegistry;
     _resetTmpEscrowParams();
   }
 
@@ -80,41 +81,13 @@ contract WildcatSanctionsSentinel is IWildcatSanctionsSentinel {
   // ┌─ isSanctioned ─────
   /// @inheritdoc IWildcatSanctionsSentinel
   function isSanctioned(address borrower, address account) public view override returns (bool) {
-    return !sanctionOverrides[borrower][account] && isFlaggedByChainalysis(account);
+    return !sanctionOverrides[borrower][account] && isSanctioned(account);
   }
 
-  // ┌─ isFlaggedByChainalysis ─────
+  // ┌─ isSanctioned ─────
   /// @inheritdoc IWildcatSanctionsSentinel
-  function isFlaggedByChainalysis(address account) public view override returns (bool) {
-    bool isFlagged;
-    address sanctionsList = chainalysisSanctionsList;
-    assembly ('memory-safe') {
-      // 0x00 through 0x3f is Solidity's scratch space. that's exactly enough for a selector and
-      // one address, and we can reuse the first word for the result.
-      mstore(0, 0xdf592f7d)
-      mstore(0x20, account)
-
-      // mstore leaves the selector in the last four bytes of the first word. starting at 0x1c
-      // gives us selector | account, or 0x24 bytes of ordinary ABI calldata.
-      if iszero(staticcall(gas(), sanctionsList, 0x1c, 0x24, 0, 0x20)) {
-        // the call only writes one word for us, but a revert may be longer. copy the whole error
-        // over scratch space and bubble it up. this path ends here, so nothing sees that memory
-        // afterward.
-        returndatacopy(0, 0, returndatasize())
-        revert(0, returndatasize())
-      }
-
-      // Solidity's bool decoder expects one full word containing zero or one. keep the same
-      // rules here; trailing data is harmless because we only read that first word.
-      if lt(returndatasize(), 0x20) {
-        revert(0, 0)
-      }
-      isFlagged := mload(0)
-      if gt(isFlagged, 1) {
-        revert(0, 0)
-      }
-    }
-    return isFlagged;
+  function isSanctioned(address account) public view override returns (bool) {
+    return IKYCSanctionsRegistry(kycRegistry).hasBit(account, KYCFlags.BankCore, KYCFlags.BitSanctioned);
   }
 
   // ░░▒▒▓▓██ [ ESCROW DEPLOYMENT ] ────────────────────────────────────────────
