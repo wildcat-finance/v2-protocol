@@ -12,6 +12,17 @@ The current release implementation lives in
 code, not a generic checklist. Read the scripts and generated plan for the exact
 contracts, authority path, and transaction order.
 
+## v2.5.12 sanctions sentinel
+
+The [v2.5.10 ceremony](./sepolia-v2.5.10.md) reused the earlier sentinel.
+For v2.5.12, confirm that the new sentinel's `kycRegistry()` returns the
+[shared registry](./kyc-v2.md#registry-and-factory) for the deployment chain.
+Both hooks factories pin `sanctionsSentinel()` at construction. Record the
+new address and start block for the SDK and indexer. Keep the old sentinel
+for existing markets and escrows. Each sentinel stores its own overrides.
+
+## Release runbooks
+
 Use the [operator checklist](../../script/deploy/CEREMONY_CHECKLIST.md) with the
 runbook and frozen plan for the release being executed. Sepolia runbooks cover:
 

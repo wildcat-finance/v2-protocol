@@ -19,6 +19,7 @@ import '../libraries/MarketLifecycle.sol';
 
 // ┌─ MarketAccrual ────────────────────────────────────────────────────────────
 /// @notice pure interval calculation shared by the standard and revolving factories.
+///
 /// @dev markets supply their checkpoint and terms. accrual stays callable after factory retirement.
 abstract contract MarketAccrual {
   using MathUtils for uint256;
@@ -36,7 +37,8 @@ abstract contract MarketAccrual {
   // ░░▒▒▓▓██ [ MARKET ACCRUAL ] ───────────────────────────────────────────────
 
   // ┌─ calculateMarketAccrual ─────
-  /// @notice project interest, fees and delinquency through one market lifecycle interval.
+  /// @notice project interest, fees, and delinquency through one market lifecycle interval.
+  ///
   /// @dev cash and rate terms stay fixed until the next market action or lifecycle boundary.
   ///      interest components are relative to the opening scale factor for the market's accrual event.
   function calculateMarketAccrual(

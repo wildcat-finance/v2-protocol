@@ -101,14 +101,15 @@ hook attachment. Administration depends on the provider.
 
 ### Sanctions sentinel
 
-The contract that wraps the sanctions oracle, applies borrower-scoped lender
-overrides, and derives sanctions escrows.
+The contract that checks [sanctions](./markets.md#token-transfers-and-sanctions),
+applies borrower-scoped lender overrides and derives sanctions escrows.
+The v2.5.12 sentinel reads bank 0, bit 160 of the KYC registry.
 
 ### Sanctions escrow
 
 A contract that holds underlying assets or wrapper shares quarantined for a
-sanctioned, unprotected lender. The assets become releasable if the oracle
-clears the account or the principal associated with the escrow adds an override.
+sanctioned, unprotected lender. The assets become releasable when the
+sanction clears or the principal associated with the escrow adds an override.
 
 ### Vault
 

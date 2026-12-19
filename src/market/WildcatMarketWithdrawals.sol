@@ -221,7 +221,8 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
 
     uint256 numBatches = MathUtils.min(maxBatches, _withdrawalData.unpaidBatches.length());
 
-    // each payment funds as many scaled shares as the available assets and claim counter allow.
+    // stop once the head batch can't clear. leftover dust or claim-counter limits won't
+    // fund more shares on retry, and newer batches wait behind it.
     uint256 i;
     while (i < numBatches && availableLiquidity > 0) {
       (uint256 normalizedAmountPaid, bool batchRemoved) = _processUnpaidWithdrawalBatch(state, availableLiquidity);
@@ -354,7 +355,7 @@ contract WildcatMarketWithdrawals is WildcatMarketBase {
     state.normalizedUnclaimedWithdrawals -= normalizedAmountWithdrawn;
 
     if (_isSanctioned(accountAddress)) {
-      // escrow holds the assets until Chainalysis clears the account or the borrower overrides the sanction.
+      // escrow holds the assets until the registry flag clears or the borrower overrides the sanction.
       address escrow = _createEscrowForUnderlyingAsset(accountAddress);
       asset.safeTransfer(escrow, normalizedAmountWithdrawn);
 

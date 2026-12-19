@@ -3,7 +3,7 @@ pragma solidity 0.8.25;
 
 // ═════════════════════════════════════════════════════════════════════════════
 //  |\ /|   WILDCAT v2.5 // LegacyMarketCoverage.t
-//  \ ^ /   Full and live coverage quotes for V2.0 and V2.1 markets.
+//  \ ^ /   Native legacy coverage through full and live lens routes.
 //    V
 //
 //  LEGACY FACTORY INTERFACE
@@ -11,6 +11,10 @@ pragma solidity 0.8.25;
 //  addHooksTemplate(...)
 //  deployHooksInstance(...)
 //  deployMarket(...)
+//
+//  LEGACY SANCTIONS INTERFACE
+//  isSanctioned(...)
+//  isFlaggedByChainalysis(...)
 //
 //  FIXTURE
 //  setUp()
@@ -55,6 +59,8 @@ struct LegacyDeployMarketInputs {
 
 // ┌─ ILegacyQuoteFactory ──────────────────────────────────────────────────────
 interface ILegacyQuoteFactory {
+  // ░░▒▒▓▓██ [ LEGACY FACTORY INTERFACE ] ─────────────────────────────────────
+
   // ┌─ registerWithArchController ─────
   function registerWithArchController() external;
 
@@ -74,6 +80,22 @@ interface ILegacyQuoteFactory {
   )
     external
     returns (address);
+}
+
+// ┌─ LegacyCoverageSentinel ───────────────────────────────────────────────────
+/// @dev the legacy factory pins a sentinel with the v2.0/v2.1 selectors. all wallets in this fixture are clear.
+contract LegacyCoverageSentinel {
+  // ░░▒▒▓▓██ [ LEGACY SANCTIONS INTERFACE ] ───────────────────────────────────
+
+  // ┌─ isSanctioned ─────
+  function isSanctioned(address, address) external pure returns (bool) {
+    return false;
+  }
+
+  // ┌─ isFlaggedByChainalysis ─────
+  function isFlaggedByChainalysis(address) external pure returns (bool) {
+    return false;
+  }
 }
 
 // ┌─ LegacyMarketCoverageTest ─────────────────────────────────────────────────
@@ -103,7 +125,10 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
       _createLegacyArtifact(
         'factory',
         abi.encode(
-          address(stack.archController), address(stack.sentinel), marketStorage, uint256(keccak256(marketInitCode))
+          address(stack.archController),
+          address(new LegacyCoverageSentinel()),
+          marketStorage,
+          uint256(keccak256(marketInitCode))
         )
       )
     );
@@ -123,8 +148,8 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
 
   // ┌─ _legacyInitCode ─────
   function _legacyInitCode(string memory name) internal view returns (bytes memory) {
-    // each contract has the same creation bytecode at v2.0.0 and v2.1.0.
-    // the fixture records both revisions and the bytecode hashes.
+    // these original artifacts are identical at v2.0.0 and v2.1.0. their source
+    // revisions and bytecode hashes are retained alongside the fixture bytes.
     string memory fixtureJson = vm.readFile('test/fixtures/legacy-v2.json');
     return vm.parseJsonBytes(fixtureJson, string.concat('.artifacts.', name, '.creationCode'));
   }
@@ -224,8 +249,8 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
     assertEq(badState.timeDelinquent, 12 hours, 'residual delinquency time accumulates');
     assertEq(goodState.timeDelinquent, 0, 'immediate cure avoids the elapsed penalty');
 
-    // legacy markets use the stored `isDelinquent` flag for the interval that just elapsed.
-    // ordinary interest can leave the cured market short again at this update.
+    // ordinary interest can create a new shortfall at this checkpoint. legacy
+    // accrual uses the stored healthy flag for the interval following the cure.
     assertEq(underpaid.totalDebts() - quoted.totalDebts(), 137_176_561, 'penalty avoided by quoted repayment');
   }
 

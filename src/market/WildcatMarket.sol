@@ -24,7 +24,7 @@ pragma solidity 0.8.25;
 //  CLOSURE AND RECOVERY
 //  closeMarket()
 //  rescueTokens(...)
-//  _rescueUnderlyingAsset(...)
+//  _rescueUnderlyingAsset()
 //
 //  STATE CHECKPOINTING
 //  updateState()
@@ -129,12 +129,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   // ┌─ borrow ─────
   /// @notice draw `amount` underlying assets to the operational borrower.
   ///
-  /// @dev can't exceed assets left after every collateral obligation. raw Chainalysis flags on
+  /// @dev can't exceed assets left after every collateral obligation. raw registry sanctions flags on
   ///      either the borrower or principal block the draw even when a sentinel override exists.
   ///
   /// @param amount underlying assets to draw.
   function borrow(uint256 amount) external virtual onlyBorrower nonReentrant sphereXGuardExternal {
-    // raw Chainalysis flags block either borrower identity. sentinel overrides don't permit a draw.
+    // raw registry sanctions flags block either borrower identity. sentinel overrides don't permit a draw.
     address currentBorrower = msg.sender;
     address currentPrincipal = borrowerPrincipal();
     if (_flaggedBorrowerIdentity(currentBorrower, currentPrincipal) != address(0)) {
@@ -292,30 +292,31 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
   }
 
   // ┌─ rescueTokens ─────
-  /// @notice let the borrower recover unrelated tokens, or surplus underlying from a fully funded, closed market.
+  /// @notice send unrelated tokens or surplus underlying assets after closure to the borrower.
   ///
-  /// @dev rescue reverts if the market lock is held. unrelated token callbacks can read or update the market.
-  ///      the wrapper reads its backing this way. this path writes no market state after the transfer.
-  ///      underlying recovery holds the lock and leaves `totalDebts` in the market for live shares, unpaid
-  ///      batches, funded but unclaimed withdrawals, and protocol fees. a failed surplus transfer reverts this call.
+  /// @dev totalDebts protects live shares, unpaid batches, paid claims, and protocol fees.
+  ///      the market token can't be rescued. a failed surplus transfer affects only this call.
+  ///      unrelated-token transfers run outside the lock, so their callbacks can still call
+  ///      into the market. underlying recovery acquires the lock; rescue still rejects entry
+  ///      during another guarded market operation.
   ///
-  /// @param token token to recover. the market token itself can't be rescued.
+  /// @param token token to recover; underlying assets require a fully funded, closed market.
   function rescueTokens(address token) external nonReentrantView onlyBorrower {
     if (token == address(this)) revertWithSelector(BadRescueAsset_ErrorSelector);
     if (token == asset) {
-      _rescueUnderlyingAsset(token);
+      _rescueUnderlyingAsset();
     } else {
       token.safeTransferAll(msg.sender);
     }
   }
 
   // ┌─ _rescueUnderlyingAsset ─────
-  /// @dev the caller must check `token == asset`. passing the checked address saves a second immutable load.
-  function _rescueUnderlyingAsset(address token) internal nonReentrant {
+  /// @dev isolate `nonReentrant` here so unrelated-token rescues don't hold the lock during transfer.
+  function _rescueUnderlyingAsset() internal nonReentrant {
     MarketState memory state = _getUpdatedState();
     if (!state.isClosed) revertWithSelector(BadRescueAsset_ErrorSelector);
     uint256 totalDebts = state.totalDebts();
-    token.safeTransfer(msg.sender, totalAssets() - totalDebts);
+    asset.safeTransfer(msg.sender, totalAssets() - totalDebts);
     _writeState(state, totalDebts);
   }
 

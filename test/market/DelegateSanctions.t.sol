@@ -80,7 +80,7 @@ contract DelegateSanctionsTest is MarketFixture {
     if (transferHook) options.requestedHooks = options.requestedHooks.setFlag(Bit_Enabled_Transfer);
     scenario.fixture = _newMarket(options);
     scenario.sentinel = WildcatSanctionsSentinel(address(scenario.fixture.sentinel));
-    scenario.sanctionsList = SanctionsListMock(scenario.sentinel.chainalysisSanctionsList());
+    scenario.sanctionsList = SanctionsListMock(scenario.sentinel.kycRegistry());
     if (transferHook) {
       address[] memory members = new address[](2);
       members[0] = Holder;

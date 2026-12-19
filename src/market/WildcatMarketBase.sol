@@ -55,7 +55,7 @@ pragma solidity 0.8.25;
 //  _interestTerms(...)
 //
 //  BATCH FUNDING
-//  _checkpointedPendingBatch(...)
+//  _loadPendingBatch(...)
 //  _commitTransitionBatch(...)
 //  _closeOrQueueWithdrawalBatch(...)
 //  _payTransitionBatch(...)
@@ -94,7 +94,7 @@ pragma solidity 0.8.25;
 //  _getAccount(...)
 //  _isSanctioned(...)
 //  _blockAccount(...)
-//  _isFlaggedByChainalysis(...)
+//  _hasSanctionsFlag(...)
 //  _createEscrowForUnderlyingAsset(...)
 //
 //  RUNTIME CONSTANTS
@@ -470,6 +470,9 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   // ┌─ acceptBorrowerTransferWithLimits ─────
   /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
   ///
+  /// @dev checks accrued state through this block after the same pending-borrower, principal,
+  ///      and sanctions checks as `acceptBorrowerTransfer`. reverting leaves the request pending.
+  ///
   /// @param maxAnnualInterestUnits cap on the nominal annual lender rate, in units of 20 ppm.
   /// @param maxNetDebt             cap on the shortfall in underlying units. net debt is zero when assets cover debt.
   /// @param maxTotalDebts          cap on lender claims plus accrued protocol fees, in underlying units.
@@ -608,7 +611,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _checkBorrowerNotSanctioned ─────
-  /// @dev reverts if either borrower identity is raw-flagged by Chainalysis.
+  /// @dev reverts if either borrower identity is flagged in the KYC registry.
   function _checkBorrowerNotSanctioned(address operationalBorrower, address principal) internal view {
     address flaggedIdentity = _flaggedBorrowerIdentity(operationalBorrower, principal);
     if (flaggedIdentity != address(0)) {
@@ -617,7 +620,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _flaggedBorrowerIdentity ─────
-  /// @dev returns the first raw Chainalysis-flagged identity, ignoring sentinel overrides.
+  /// @dev returns the first borrower identity with a registry sanctions flag, ignoring sentinel overrides.
   function _flaggedBorrowerIdentity(
     address operationalBorrower,
     address principal
@@ -626,8 +629,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     view
     returns (address flaggedIdentity)
   {
-    if (_isFlaggedByChainalysis(operationalBorrower)) return operationalBorrower;
-    if (principal != operationalBorrower && _isFlaggedByChainalysis(principal)) return principal;
+    if (_hasSanctionsFlag(operationalBorrower)) return operationalBorrower;
+    if (principal != operationalBorrower && _hasSanctionsFlag(principal)) return principal;
   }
 
   // ┌─ pendingBorrower ─────
@@ -796,8 +799,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       (date != 0).and(deadline >= state.lastInterestAccruedTimestamp).and(block.timestamp > deadline);
     bool expiryPending = state.hasPendingExpiredBatch();
     if (state.pendingWithdrawalExpiry != 0) {
-      next.batchExpiry = state.pendingWithdrawalExpiry;
-      next.batch = _checkpointedPendingBatch(next.batchExpiry);
+      _loadPendingBatch(next, state.pendingWithdrawalExpiry);
     }
     while (true) {
       uint256 target = block.timestamp;
@@ -890,16 +892,22 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
 
-  // ┌─ _checkpointedPendingBatch ─────
+  // ┌─ _loadPendingBatch ─────
   /// @dev callback views replay from `_state`. use the batch from that same checkpoint until
   ///      the market writes the matching totals.
-  function _checkpointedPendingBatch(uint32 expiry) private view returns (WithdrawalBatch memory batch) {
+  function _loadPendingBatch(LifecycleTransition memory next, uint32 expiry) private view {
+    next.batchExpiry = expiry;
     uint256 totalPlusOne;
     assembly ('memory-safe') {
       totalPlusOne := tload(_CHECKPOINTED_BATCH_SLOT)
     }
-    if (totalPlusOne == 0) return _withdrawalData.batches[expiry];
+    if (totalPlusOne == 0) {
+      next.batch = _withdrawalData.batches[expiry];
+      return;
+    }
 
+    // the transition allocator already reserved memory for this batch. fill it in place.
+    WithdrawalBatch memory batch = next.batch;
     assembly ('memory-safe') {
       mstore(batch, sub(totalPlusOne, 1))
       mstore(add(batch, 0x20), tload(add(_CHECKPOINTED_BATCH_SLOT, 1)))
@@ -909,6 +917,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   }
 
   // ┌─ _commitTransitionBatch ─────
+  /// @dev snapshot the pre-update batch in transient storage so callback views replay against
+  ///      the batch that matches `_state` until `_writeState` commits the new totals.
   function _commitTransitionBatch(LifecycleTransition memory next, bool expired) internal {
     uint32 expiry = next.batchExpiry;
     WithdrawalBatch memory previous = _withdrawalData.batches[expiry];
@@ -1173,7 +1183,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     }
     _state.withdrawalRemainder = state.withdrawalRemainder;
 
-    // the next call in this transaction can read the batch from storage again.
+    // _state now matches storage; clear the transient batch snapshot for later calls in this tx.
     assembly ('memory-safe') {
       tstore(_CHECKPOINTED_BATCH_SLOT, 0)
     }
@@ -1315,12 +1325,12 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   /// @dev derived market hook for quarantining a sanctioned lender's balance.
   function _blockAccount(MarketState memory state, address accountAddress) internal virtual { }
 
-  // ┌─ _isFlaggedByChainalysis ─────
-  /// @dev checks the raw Chainalysis list directly and ignores borrower overrides.
-  function _isFlaggedByChainalysis(address account) internal view returns (bool isFlagged) {
+  // ┌─ _hasSanctionsFlag ─────
+  /// @dev reads the raw registry flag through the sentinel, ignoring borrower overrides.
+  function _hasSanctionsFlag(address account) internal view returns (bool isFlagged) {
     address sentinelAddress = address(sentinel);
     assembly {
-      mstore(0, 0x95c09839)
+      mstore(0, 0xdf592f7d) // isSanctioned(address)
       mstore(0x20, account)
       if iszero(and(eq(returndatasize(), 0x20), staticcall(gas(), sentinelAddress, 0x1c, 0x24, 0, 0x20))) {
         returndatacopy(0, 0, returndatasize())
