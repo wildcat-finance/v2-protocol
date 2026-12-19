@@ -514,6 +514,38 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     }
   }
 
+  // ┌─ test_uncredentialedAccountCanHoldWrapperSharesButCannotRedeemAcrossBuiltInHooks ─────
+  function test_uncredentialedAccountCanHoldWrapperSharesButCannotRedeemAcrossBuiltInHooks() external {
+    for (uint256 i; i < 3; i++) {
+      Fixture memory fixture = _newFixture(HooksKind(i), false);
+      Wildcat4626Wrapper wrapper = _deployWrapper(fixture, false);
+      uint256 shares = _wrap(fixture, wrapper, Lender, DepositAmount);
+
+      assertFalse(
+        IMarketTransferPolicy(address(fixture.hooks))
+          .isMarketTransferRecipientAllowed(address(fixture.market), Outsider),
+        'uncredentialed market recipient'
+      );
+
+      vm.prank(Lender);
+      wrapper.transfer(Outsider, shares);
+      assertEq(wrapper.balanceOf(Outsider), shares, 'uncredentialed wrapper holder');
+      assertFalse(
+        fixture.hooks.isKnownLenderOnMarket(Outsider, address(fixture.market)), 'wrapper transfer must not mark known'
+      );
+
+      vm.prank(Outsider);
+      vm.expectRevert(LibERC20.TransferFailed.selector);
+      wrapper.redeem(shares, Outsider, Outsider);
+
+      assertEq(wrapper.balanceOf(Outsider), shares, 'failed redemption rolls back shares');
+      assertEq(fixture.market.scaledBalanceOf(Outsider), 0, 'no direct market position');
+      assertFalse(
+        fixture.hooks.isKnownLenderOnMarket(Outsider, address(fixture.market)), 'failed redemption must not mark known'
+      );
+    }
+  }
+
   // ┌─ test_redeemKeepsOrdinaryRecipientPolicyAcrossEveryBuiltInHook ─────
   function test_redeemKeepsOrdinaryRecipientPolicyAcrossEveryBuiltInHook() external {
     for (uint256 i; i < 3; i++) {
