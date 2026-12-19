@@ -85,6 +85,13 @@ the retained fractions; see [the debt formula](./accounting.md#total-debt-and-wi
 Live supply includes unpaid withdrawal shares. Lenders do not have to collect
 every claim before the obligation is funded.
 
+For early funding, use the [scheduled repayment quote](../integrations/lenses.md#scheduled-repayment-quote).
+An extra checkpoint can change the rounded debt by one atomic unit. Even that
+shortfall prevents automatic closure, so the full live supply keeps earning
+interest. With a zero repayment period, missing the date also misses the
+deadline. The quote leaves room for rounding without changing what lenders
+are owed or how the market tests full funding.
+
 Funding observed by a successful market state write at the exact deadline
 counts, including a later transaction with the same block timestamp. An
 unfunded deadline is recorded as default only at a later timestamp. A late

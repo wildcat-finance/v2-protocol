@@ -29,6 +29,7 @@ pragma solidity 0.8.25;
 //  test_withdrawalCoverage()
 //  test_closedMarketCoverage()
 //  test_coverageReadFailures()
+//  test_scheduledRepaymentQuoteRequiresRateUnits()
 // ═════
 
 import { ProductionMatrixFixture } from '../shared/ProductionMatrixFixture.sol';
@@ -41,6 +42,7 @@ import { MarketState } from 'src/libraries/MarketState.sol';
 import { MarketAccountingReader } from 'src/lens/MarketAccountingReader.sol';
 import { MarketLensCore } from 'src/lens/MarketLensCore.sol';
 import { MarketLensLive } from 'src/lens/MarketLensLive.sol';
+import { IMarketLensLive } from 'src/lens/interfaces/IMarketLensLive.sol';
 import { MarketData } from 'src/lens/MarketData.sol';
 import { MarketLiveDataV2_5 } from 'src/lens/MarketLiveData.sol';
 
@@ -299,5 +301,12 @@ contract LegacyMarketCoverageTest is ProductionMatrixFixture {
     core.getMarketData(address(market));
     vm.expectRevert();
     live.getMarketsLiveDataV2(markets);
+  }
+
+  // ┌─ test_scheduledRepaymentQuoteRequiresRateUnits ─────
+  function test_scheduledRepaymentQuoteRequiresRateUnits() external {
+    WildcatMarket market = _legacyMarket(1);
+    vm.expectRevert(IMarketLensLive.RepaymentQuoteUnavailable.selector);
+    live.getScheduledRepaymentQuote(address(market), block.timestamp);
   }
 }
