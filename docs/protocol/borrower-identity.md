@@ -196,13 +196,13 @@ Read all three values at the same block when setting your limits. Both debt
 limits use underlying token units.
 
 - `maxAnnualInterestUnits` caps the nominal annual lender rate in 20 ppm units.
-  Pass the market's `annualInterestUnits()` or the exact lens field to accept
-  the current rate. Revolving markets apply this cap to the draw spread and
+  The market's `annualInterestUnits()` returns the stored rate. The lens reports
+  the projected rate. Revolving markets apply this cap to the draw spread and
   accrue the commitment fee separately. The v2.5.10 handover selector takes
   a whole-bip limit.
 - `maxNetDebt` caps the shortfall. If `totalDebts()` exceeds `totalAssets()`,
   use the difference. Otherwise net debt is zero.
-- `maxTotalDebts` caps `totalDebts()`, which includes lender balances, paid
+- `maxTotalDebts` caps gross debt, which includes lender balances, paid
   but unclaimed withdrawals, and accrued protocol fees. A deposit can raise
   gross debt while leaving the shortfall unchanged.
 
@@ -210,6 +210,14 @@ The market checks the state accrued through the acceptance block. A value at
 its limit passes. If any value exceeds its limit, the call reverts with
 `BorrowerTransferLimitsExceeded()` and the request stays pending.
 `acceptBorrowerTransfer()` skips these limits for trusted address rotations.
+
+A direct transfer reduces the shortfall immediately. If that transfer alone
+makes `currentState()` show a closed market, acceptance still checks the open
+APR and includes any pending withdrawal batch remainder. Gross debt can then
+exceed `totalDebts()` by one underlying atomic unit. Call `updateState()` and
+recheck the limits before relying on that closure. If checkpointed assets
+already guaranteed closure at the repayment date or a batch expiry, the
+APR limit uses zero even before the next write.
 
 The same path supports:
 
