@@ -1,0 +1,10 @@
+{
+  "recordType": "deployment",
+  "role": "kycRegistry",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deploymentKey": "KYCRegistry_v2.5.10",
+  "address": {
+    "$ref": "kyc-registry"
+  }
+}

@@ -1,0 +1,309 @@
+{
+  "schemaVersion": "1.1.0",
+  "release": "v2.5.10",
+  "protocolVersion": "2.5.10",
+  "contractSourceCommit": "02955b151f19f2b6487b90e720f81cabd6e8adca",
+  "status": "prepared-not-deployed",
+  "reused": {
+    "v1WrapperFactory": "0x0566Fe57682164af689f1440cb3BCEedEe3bf843",
+    "borrowerIdentityRegistry": "0xc2cF90781595203D1e75c28246b306C95d4b8b21"
+  },
+  "reusedDeployments": [
+    {
+      "output": "access-list-role-provider-factory",
+      "address": "0xE6D5bDd5011568C46fAf257cf426Ea822bC4255F",
+      "startBlock": 11831240,
+      "txHash": "0x53f762a2b8823332ab7d2bd97b26087e0eb29502d398c137b84e037911842f01",
+      "forgeArtifactName": "src/providers/AccessListRoleProviderFactory.sol:AccessListRoleProviderFactory",
+      "abiArtifactName": "src/providers/IAccessListRoleProviderFactory.sol:IAccessListRoleProviderFactory",
+      "runtimeCodeHash": "0xe8d1bb37b7664a52343d2b39e42193e77134bdcfdf301fc801d8b0508239539f",
+      "provenance": {
+        "output": "access-list-role-provider-factory",
+        "deploymentKey": "AccessListRoleProviderFactory_v2.5.5",
+        "handoff": "deployments/sepolia/handoff-v2.5.5.json",
+        "handoffSha256": "393e02e2cdf2711163e8e731ad2e161935e06028243a1d6cd633688dcbd8a0b2",
+        "plan": "deployments/sepolia/plan-v2.5.5.json",
+        "planSha256": "16665ab5c521064c7b50e3111a075dc95d5b966e0c5f75f5b523f4d337b3dec4",
+        "inventoryBaselineCommit": "962a08d0c1f7071fc65b0427d9ed4a30a73c2a07"
+      }
+    }
+  ],
+  "authority": {
+    "helper": "0x981f1Fb406bD7a8385f9373c08Ab4c832Ed0d508",
+    "archController": "0xC003f20F2642c76B81e5e1620c6D8cdEE826408f",
+    "sanctionsSentinel": "0xFBCE262eC835be5e6A458cE1722EeCe0E453316B"
+  },
+  "authorityChanges": [],
+  "retirementTargets": [],
+  "deployments": [
+    {
+      "id": "deploy-wildcat-4626-wrapper-factory",
+      "artifactName": "src/vault/Wildcat4626WrapperFactory.sol:Wildcat4626WrapperFactory",
+      "output": "wildcat-4626-wrapper-factory",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "wildcat-4626-wrapper-factory"
+        },
+        "call": {
+          "sig": "v1Factory() view returns (address)",
+          "args": []
+        },
+        "expect": "0x0566Fe57682164af689f1440cb3BCEedEe3bf843"
+      }
+    },
+    {
+      "id": "deploy-wildcat-market-init-code-storage-secondary",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:PreparedInitCodeStorage",
+      "output": "wildcat-market-init-code-storage-secondary",
+      "predicate": {
+        "type": "codeHash",
+        "target": {
+          "$ref": "wildcat-market-init-code-storage-secondary"
+        },
+        "expect": "0xff213fad652aa9ac7a337976ac0502490b69beb8fab86f3576069d8dd8cfeda3"
+      }
+    },
+    {
+      "id": "deploy-wildcat-market-init-code-storage",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:LinkedInitCodeStorage",
+      "output": "wildcat-market-init-code-storage",
+      "predicate": {
+        "type": "splitCodeHash",
+        "target": {
+          "$ref": "wildcat-market-init-code-storage"
+        },
+        "expect": "0x43f103a9275c1c6f188b0eb0ba861079c783614a14a19b7b3cbd7a69251aa875",
+        "initCodeHash": "0x5adac3c30ca2fe31aebde18fac9a681c90bfb75e3e6a15fd977ba2492466330d",
+        "secondary": {
+          "$ref": "wildcat-market-init-code-storage-secondary"
+        },
+        "secondaryCodeHash": "0xff213fad652aa9ac7a337976ac0502490b69beb8fab86f3576069d8dd8cfeda3"
+      }
+    },
+    {
+      "id": "deploy-hooks-factory-standard",
+      "artifactName": "src/HooksFactory.sol:HooksFactory",
+      "output": "hooks-factory-standard",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "hooks-factory-standard"
+        },
+        "call": {
+          "sig": "marketInitCodeStorage() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "wildcat-market-init-code-storage"
+        }
+      }
+    },
+    {
+      "id": "deploy-wildcat-market-revolving-init-code-storage-secondary",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:PreparedInitCodeStorage",
+      "output": "wildcat-market-revolving-init-code-storage-secondary",
+      "predicate": {
+        "type": "codeHash",
+        "target": {
+          "$ref": "wildcat-market-revolving-init-code-storage-secondary"
+        },
+        "expect": "0x35d79364196ff05add9d01caacbd0dfa443764bca62f09466c24b8a5bb7ce35b"
+      }
+    },
+    {
+      "id": "deploy-wildcat-market-revolving-init-code-storage",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:LinkedInitCodeStorage",
+      "output": "wildcat-market-revolving-init-code-storage",
+      "predicate": {
+        "type": "splitCodeHash",
+        "target": {
+          "$ref": "wildcat-market-revolving-init-code-storage"
+        },
+        "expect": "0xbd517bc306f4fabc67aaff16a889842aff208f8d8251a31127e93376a040def0",
+        "initCodeHash": "0x86454f7110f7df800749384d404c25fa1765ac74dba11454a303a4880e26269f",
+        "secondary": {
+          "$ref": "wildcat-market-revolving-init-code-storage-secondary"
+        },
+        "secondaryCodeHash": "0x35d79364196ff05add9d01caacbd0dfa443764bca62f09466c24b8a5bb7ce35b"
+      }
+    },
+    {
+      "id": "deploy-hooks-factory-revolving",
+      "artifactName": "src/HooksFactoryRevolving.sol:HooksFactoryRevolving",
+      "output": "hooks-factory-revolving",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "hooks-factory-revolving"
+        },
+        "call": {
+          "sig": "marketInitCodeStorage() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "wildcat-market-revolving-init-code-storage"
+        }
+      }
+    },
+    {
+      "id": "deploy-market-lens-core",
+      "artifactName": "src/lens/MarketLensCore.sol:MarketLensCore",
+      "output": "market-lens-core",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "market-lens-core"
+        },
+        "call": {
+          "sig": "hooksFactory() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "hooks-factory-standard"
+        }
+      }
+    },
+    {
+      "id": "deploy-market-lens-aggregator",
+      "artifactName": "src/lens/MarketLensAggregator.sol:MarketLensAggregator",
+      "output": "market-lens-aggregator",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "market-lens-aggregator"
+        },
+        "call": {
+          "sig": "hooksFactory() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "hooks-factory-standard"
+        }
+      }
+    },
+    {
+      "id": "deploy-market-lens-live",
+      "artifactName": "src/lens/MarketLensLive.sol:MarketLensLive",
+      "output": "market-lens-live",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "market-lens-live"
+        },
+        "call": {
+          "sig": "hooksFactory() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "hooks-factory-standard"
+        }
+      }
+    },
+    {
+      "id": "deploy-market-lens",
+      "artifactName": "src/lens/MarketLens.sol:MarketLens",
+      "output": "market-lens",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "market-lens"
+        },
+        "call": {
+          "sig": "aggregationHelper() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "market-lens-aggregator"
+        }
+      }
+    },
+    {
+      "id": "deploy-open-term-hooks-init-code-storage",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:PreparedInitCodeStorage",
+      "output": "open-term-hooks-init-code-storage",
+      "predicate": {
+        "type": "codeHash",
+        "target": {
+          "$ref": "open-term-hooks-init-code-storage"
+        },
+        "expect": "0xf2bf6bafacf1ca905104fa9be1d62be504bf68d0b2153597e09eaa852796d66b",
+        "initCodeHash": "0xd1a9b264d9b463b648985a3d09053de24397067c91b86f14f6a906ee48e1b158"
+      }
+    },
+    {
+      "id": "deploy-fixed-term-hooks-init-code-storage",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:PreparedInitCodeStorage",
+      "output": "fixed-term-hooks-init-code-storage",
+      "predicate": {
+        "type": "codeHash",
+        "target": {
+          "$ref": "fixed-term-hooks-init-code-storage"
+        },
+        "expect": "0x3a56e49c60289a276ebc69d1ae8bfa80cadd7bec4c681bf5ac798e28295ec641",
+        "initCodeHash": "0xec035e378903a033d2bb8120bc4ea2b92f695f5f95f8f34eadc2febe5de9addb"
+      }
+    },
+    {
+      "id": "deploy-periodic-term-hooks-init-code-storage",
+      "artifactName": "script/common/PreparedInitCodeStorage.sol:PreparedInitCodeStorage",
+      "output": "periodic-term-hooks-init-code-storage",
+      "predicate": {
+        "type": "codeHash",
+        "target": {
+          "$ref": "periodic-term-hooks-init-code-storage"
+        },
+        "expect": "0xe05fc3aaa9dbb131d806aaab8ea08a653614a09e2b9be31dd45ce569c549745c",
+        "initCodeHash": "0x3312333cd430e90cd7fb7154b14b73d2e479a13207f72cfba53f66c007d26adc"
+      }
+    },
+    {
+      "id": "deploy-kyc-registry",
+      "artifactName": "src/providers/KYCRegistry.sol:KYCRegistry",
+      "output": "kyc-registry",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "kyc-registry"
+        },
+        "call": {
+          "sig": "administrator() view returns (address)",
+          "args": []
+        },
+        "expect": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7"
+      }
+    },
+    {
+      "id": "deploy-kyc-role-provider-factory",
+      "artifactName": "src/providers/KYCRoleProviderFactory.sol:KYCRoleProviderFactory",
+      "output": "kyc-role-provider-factory",
+      "predicate": {
+        "type": "callEq",
+        "target": {
+          "$ref": "kyc-role-provider-factory"
+        },
+        "call": {
+          "sig": "registry() view returns (address)",
+          "args": []
+        },
+        "expect": {
+          "$ref": "kyc-registry"
+        }
+      }
+    }
+  ],
+  "activationCalls": [
+    "register-controller-factory-standard",
+    "register-controller-factory-revolving",
+    "add-standard-open-term-template",
+    "add-standard-fixed-term-template",
+    "add-standard-periodic-term-template",
+    "add-revolving-open-term-template",
+    "add-revolving-fixed-term-template",
+    "add-revolving-periodic-term-template",
+    "register-hooks-factory-standard",
+    "register-hooks-factory-revolving",
+    "approve-standard-wrapper-factory",
+    "approve-revolving-wrapper-factory"
+  ]
+}

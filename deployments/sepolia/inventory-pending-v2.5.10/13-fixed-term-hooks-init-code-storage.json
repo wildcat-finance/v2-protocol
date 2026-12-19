@@ -1,0 +1,10 @@
+{
+  "recordType": "initCodeStorage",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deploymentKey": "FixedTermHooks_initCodeStorage_v2.5.10",
+  "address": {
+    "$ref": "fixed-term-hooks-init-code-storage"
+  },
+  "initCodeHash": "0xec035e378903a033d2bb8120bc4ea2b92f695f5f95f8f34eadc2febe5de9addb"
+}

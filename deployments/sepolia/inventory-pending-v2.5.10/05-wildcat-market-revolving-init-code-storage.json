@@ -1,0 +1,14 @@
+{
+  "recordType": "initCodeStorage",
+  "network": "sepolia",
+  "chainId": 11155111,
+  "deploymentKey": "WildcatMarketRevolving_initCodeStorage_v2.5.10",
+  "address": {
+    "$ref": "wildcat-market-revolving-init-code-storage"
+  },
+  "initCodeHash": "0x86454f7110f7df800749384d404c25fa1765ac74dba11454a303a4880e26269f",
+  "secondary": {
+    "$ref": "wildcat-market-revolving-init-code-storage-secondary"
+  },
+  "secondaryCodeHash": "0x35d79364196ff05add9d01caacbd0dfa443764bca62f09466c24b8a5bb7ce35b"
+}
