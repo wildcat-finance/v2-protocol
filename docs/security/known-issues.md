@@ -27,14 +27,19 @@ closure and recovery are allowed to settle the market. A token's own recipient
 restriction can make recovery fail, but automatic closure does not attempt that
 transfer and therefore does not pass that failure on to lender actions.
 
-## Lazy delinquency accounting
+## Delinquency between market writes
 
-Market accounting advances on state writes. An elapsed interval uses the
-previously stored delinquency flag, then the final state write records whether
-the market is delinquent for the next interval. A threshold crossed between
-transactions is therefore recognized at the next checkpoint, not at the exact
-second of the crossing. Permissionless state updates and the Hydra keeper
-reduce this timing difference but cannot remove block and polling latency.
+v2.5.11 views and writes find the first whole second when accrued reserve
+requirements exceed the last recorded asset balance. The timer starts at that
+second, including when the market has been idle. A direct transfer immediately
+affects the live coverage flag. Historical recovery begins when the market
+records the new balance. Use `repay()` or call `updateState()` in the transfer
+block to record the time of recovery.
+
+When the endpoint check detects a reserve or revolving draw-cap crossing,
+the market takes up to 32 bisection steps to find its first second within
+the supported timestamp range. Views such as `balanceOf` repeat the search
+until a market write records the result.
 
 Withdrawal expiry and repayment boundaries use historical asset checkpoints.
 A delayed update settles them against the last asset balance the market
@@ -94,12 +99,13 @@ truncate if the next compounded scale factor exceeds the representation. Since
 ordinary market actions accrue first, a market at the ceiling cannot recover
 through the usual close, rate-change, transfer, or withdrawal paths.
 
-Under maximally frequent checkpoints, the theoretical shortest horizons are
-about 7.7 years for a standard market at 100% APR plus a 100% delinquency rate,
-and about 5.15 years for a fully drawn revolving market at a 100% commitment
-rate, 100% APR, and 100% delinquency rate. At a 28% cumulative rate the horizon
-exceeds 55 years; at typical 10-15% rates it exceeds 100 years. Markets must
-close, reduce rates, or offer a migration well before the ceiling.
+Starting from one ray, continuous growth at a constant combined nominal rate
+`r` reaches the ceiling after about `ln((2^112 − 1) / 10^27) / r` 365-day
+years. That gives 7.73 years at 200% (maximum standard rate plus penalty), or
+5.15 years at 300% if a revolving market sustains full utilization and all
+three maximum rates. A constant 28% gives about 55 years. An idle interval
+can reach the same ceiling. Markets must close, reduce rates, or migrate
+before the applicable horizon.
 
 ### Withdrawal batches
 
@@ -173,23 +179,22 @@ repayment date itself leaves batching unchanged while the market is open.
 
 ## Protocol fees
 
-Each accounting checkpoint rounds that interval's protocol fee independently
-to the underlying atomic unit. Fractional remainders are not carried, so update
-cadence can change the total protocol fee and can round short intervals to zero.
-Lender balances are unaffected by the protocol-fee rounding itself.
+Each accrual segment rounds its protocol fee independently. Given scaled
+supply `Q`, opening scale factor `I`, and `RAY = 10^27`, the three nearest
+roundings contribute at most `0.5 + Q/(2 × RAY) × (1 + I/RAY)` underlying
+atoms per segment along the realized interest path. Sum these bounds over the
+segments actually accrued. Each positive segment spans at least one second,
+so a period of `T` seconds has at most `T` such bounds. There is no
+fractional fee carry. Frequent updates can round fees up or down,
+and a fee difference can move the first second of delinquency when reserves
+are tight. See [fee calculation](../../src/libraries/FeeMath.sol).
 
-Nearest rounding can also overstate aggregate fees. Intermediate ray-rounding
-errors can be amplified by supply and scale factor, so a half-atom bound applies
-only to the final rounding step. See the [focused fee review](./protocol-fee-rounding-review.md)
-for same-interest-path measurements and carry design options.
-
-The stated lender APR is linear inside each accrual interval and is applied to
-the scale factor stored at that checkpoint. Splitting one wall-clock span across
-more checkpoints therefore compounds lender interest. For example, at 10% APR,
-one annual interval multiplies the scale factor by `1.10`, while two half-year
-intervals multiply it by `1.05 * 1.05 = 1.1025`. Permissionless
-`updateState()` calls and ordinary market actions create checkpoints; calls at
-the same timestamp do not accrue twice. This is the intended interest model.
+v2.5.11 compounds lender interest through idle periods. At a constant 10%
+nominal rate with no penalty, a standard lender's one-year reference balance
+is principal times `exp(0.10)`, for both a single update and a partitioned
+year. The one-year borrower quote bound includes rate encoding and index
+approximation. See
+[interest and fees](../protocol/accounting.md#interest-and-fees).
 
 A market's fee recipient is immutable. Template fee-recipient changes apply to
 new markets, while a fee-rate push changes only the rate of an existing market.
@@ -201,12 +206,10 @@ pending automatic closure. That read does not itself commit closure. A failed
 or malformed read, or a failed update to an open market, still reverts the whole
 page.
 
-Revolving markets also floor the utilization-weighted interest rate to ray
-precision at each checkpoint. A fraction below one ray is discarded when the
-timestamp advances. Its magnitude depends on supply, scale factor and update
-cadence; a decimal range alone is not a universal economic bound. See the
-[utilization-interest precision review](./revolving-interest-dust-review.md)
-for quantified examples and the distinction from protocol-fee rounding.
+Revolving markets calculate the utilization spread against exact scaled
+supply and index when rounding each interval's weighted interest down to ray
+precision. Lender balances and payments still round to the underlying token's
+atomic unit.
 
 ## Hooks
 

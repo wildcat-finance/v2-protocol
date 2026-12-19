@@ -5,10 +5,12 @@ on:
     branches:
       - release/v2.5
       - release/v2.5.10
+      - release/v2.5.11
   push:
     branches:
       - release/v2.5
       - release/v2.5.10
+      - release/v2.5.11
   workflow_dispatch:
 
 permissions:
@@ -61,6 +63,11 @@ jobs:
           all_sources="$(find src script test -type f -name '*.sol' | wc -l)"
           pinned_sources="$(grep -rlx --include='*.sol' 'pragma solidity 0.8.25;' src script test | wc -l)"
           test "$all_sources" -eq "$pinned_sources"
+
+      - name: Check quoted APY against the decimal reference
+        run: |
+          python3 -B test/reference/quoted_apy.py
+          python3 -B test/reference/quoted_apy_16bit.py
 
       - name: Run canonical test suite
         run: forge test --summary

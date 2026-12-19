@@ -36,7 +36,7 @@ pragma solidity 0.8.25;
 //  onSetAnnualInterestAndReserveRatioBips(...)
 //
 //  PENDING APR REDUCTIONS
-//  setPendingAnnualInterestBipsReduction(...)
+//  setPendingAnnualInterestUnitsReduction(...)
 //  executePendingAnnualInterestBipsReduction(...)
 //
 //  APR HOOK PASSIVE CALLBACKS
@@ -141,7 +141,7 @@ contract ProtocolFeeReadOnDepositHooks is IHooks {
 
   // ┌─ onSetAnnualInterestAndReserveRatioBips ─────
   function onSetAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState calldata,
     bytes calldata
@@ -151,18 +151,18 @@ contract ProtocolFeeReadOnDepositHooks is IHooks {
     override
     returns (uint16, uint16)
   {
-    return (annualInterestBips, reserveRatioBips);
+    return (annualInterestUnits, reserveRatioBips);
   }
 }
 
 // ┌─ MarketConfigHooks ────────────────────────────────────────────────────────
 contract MarketConfigHooks is IHooks {
   bool private _replaceAprAndReserveRatio;
-  uint16 private _annualInterestBips;
+  uint16 private _annualInterestUnits;
   uint16 private _reserveRatioBips;
 
-  uint16 public pendingAnnualInterestBipsReduction;
-  uint16 public lastIntermediateAnnualInterestBips;
+  uint16 public pendingAnnualInterestUnitsReduction;
+  uint16 public lastIntermediateAnnualInterestUnits;
   uint16 public lastIntermediateReserveRatioBips;
 
   // ░░▒▒▓▓██ [ APR HOOK SETUP ] ───────────────────────────────────────────────
@@ -199,15 +199,15 @@ contract MarketConfigHooks is IHooks {
   // ░░▒▒▓▓██ [ APR UPDATES ] ──────────────────────────────────────────────────
 
   // ┌─ setAprAndReserveRatioReturn ─────
-  function setAprAndReserveRatioReturn(uint16 annualInterestBips, uint16 reserveRatioBips) external {
+  function setAprAndReserveRatioReturn(uint16 annualInterestUnits, uint16 reserveRatioBips) external {
     _replaceAprAndReserveRatio = true;
-    _annualInterestBips = annualInterestBips;
+    _annualInterestUnits = annualInterestUnits;
     _reserveRatioBips = reserveRatioBips;
   }
 
   // ┌─ onSetAnnualInterestAndReserveRatioBips ─────
   function onSetAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState calldata,
     bytes calldata
@@ -217,25 +217,25 @@ contract MarketConfigHooks is IHooks {
     override
     returns (uint16, uint16)
   {
-    if (_replaceAprAndReserveRatio) return (_annualInterestBips, _reserveRatioBips);
-    return (annualInterestBips, reserveRatioBips);
+    if (_replaceAprAndReserveRatio) return (_annualInterestUnits, _reserveRatioBips);
+    return (annualInterestUnits, reserveRatioBips);
   }
 
   // ░░▒▒▓▓██ [ PENDING APR REDUCTIONS ] ───────────────────────────────────────
 
-  // ┌─ setPendingAnnualInterestBipsReduction ─────
-  function setPendingAnnualInterestBipsReduction(uint16 annualInterestBips) external {
-    pendingAnnualInterestBipsReduction = annualInterestBips;
+  // ┌─ setPendingAnnualInterestUnitsReduction ─────
+  function setPendingAnnualInterestUnitsReduction(uint16 annualInterestUnits) external {
+    pendingAnnualInterestUnitsReduction = annualInterestUnits;
   }
 
   // ┌─ executePendingAnnualInterestBipsReduction ─────
   function executePendingAnnualInterestBipsReduction(MarketState calldata intermediateState)
     external
-    returns (uint16 annualInterestBips)
+    returns (uint16 annualInterestUnits)
   {
-    lastIntermediateAnnualInterestBips = intermediateState.annualInterestBips;
+    lastIntermediateAnnualInterestUnits = intermediateState.annualInterestUnits;
     lastIntermediateReserveRatioBips = intermediateState.reserveRatioBips;
-    return pendingAnnualInterestBipsReduction;
+    return pendingAnnualInterestUnitsReduction;
   }
 
   // ░░▒▒▓▓██ [ APR HOOK PASSIVE CALLBACKS ] ───────────────────────────────────

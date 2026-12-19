@@ -80,7 +80,7 @@ contract HooksFactory is HooksFactoryBase, IHooksFactory {
       salt: salt,
       originationFeeAsset: originationFeeAsset,
       originationFeeAmount: originationFeeAmount,
-      commitmentFeeBips: 0
+      commitmentFeeUnits: 0
     });
     market = _deployMarket(parameters, hooksData, runtimeParams);
   }
@@ -112,7 +112,7 @@ contract HooksFactory is HooksFactoryBase, IHooksFactory {
       salt: salt,
       originationFeeAsset: originationFeeAsset,
       originationFeeAmount: originationFeeAmount,
-      commitmentFeeBips: 0
+      commitmentFeeUnits: 0
     });
     market = _deployMarket(parameters, hooksData, runtimeParams);
   }

@@ -50,12 +50,12 @@ contract FixedCallReader {
 
   // ┌─ referenceWord ─────
   function referenceWord(address target) external view returns (uint256) {
-    return IMarketApr(target).annualInterestBips();
+    return IMarketApr(target).annualInterestUnits();
   }
 
   // ┌─ candidateWord ─────
   function candidateWord(address target) external view returns (uint256) {
-    return LibFixedCall.readWord(target, IMarketApr.annualInterestBips.selector);
+    return LibFixedCall.readWord(target, IMarketApr.annualInterestUnits.selector);
   }
 
   // ░░▒▒▓▓██ [ BOOLEAN READERS ] ──────────────────────────────────────────────
@@ -209,7 +209,7 @@ contract LibFixedCallTest is TestKernel {
 
   // ┌─ _compareWord ─────
   function _compareWord(bytes memory response, bool shouldRevert) internal {
-    target.configure(response, shouldRevert, keccak256(abi.encodeCall(IMarketApr.annualInterestBips, ())));
+    target.configure(response, shouldRevert, keccak256(abi.encodeCall(IMarketApr.annualInterestUnits, ())));
     (bool referenceSuccess, bytes memory referenceData) =
       address(reader).staticcall(abi.encodeCall(FixedCallReader.referenceWord, (address(target))));
     (bool candidateSuccess, bytes memory candidateData) =

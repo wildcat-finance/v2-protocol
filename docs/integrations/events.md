@@ -87,6 +87,11 @@ bounded metadata readers.
 
 ## Market creation
 
+For new v2.5.11 factories, `annualInterestUnits` and `commitmentFeeUnits` are
+nominal annual rates in units of 20 ppm. The two deployment events encode these
+fields as `uint16`, giving each a distinct topic from its whole-bip predecessor.
+Indexers following both generations should subscribe to both sets of topics.
+
 Standard market creation ends with this factory event bundle:
 
 ```solidity
@@ -106,7 +111,7 @@ event MarketDeployed(
 event MarketDeploymentConfig(
   address indexed market,
   uint256 maxTotalSupply,
-  uint256 annualInterestBips,
+  uint16 annualInterestUnits,
   uint256 delinquencyFeeBips,
   uint256 withdrawalBatchDuration,
   uint256 reserveRatioBips,
@@ -124,7 +129,7 @@ Revolving factories additionally emit:
 ```solidity
 event RevolvingMarketDeployed(
   address indexed market,
-  uint256 commitmentFeeBips
+  uint16 commitmentFeeUnits
 );
 ```
 
@@ -222,7 +227,7 @@ Use these event families for authority and hook state:
   followed by `HooksInstanceAdministratorTransferred` from the factory.
 - Built-in hook state: `MinimumDepositUpdated`, `FixedTermUpdated`,
   `PeriodicTermUpdated`, and `PeriodicTermClosed`.
-- APR and reserve overrides: the three `AnnualInterestBipsReduction*` events and
+- APR and reserve overrides: the three `AnnualInterestUnitsReduction*` events and
   four `TemporaryExcessReserveRatio*` events.
 
 These state events belong to the current OpenTerm, FixedTerm, and PeriodicTerm
@@ -312,7 +317,7 @@ The relevant market state families are:
 
 - `Deposit`, `Borrow`, and `DebtRepaid` record asset and debt movement.
 - `MaxTotalSupplyUpdated`, `ProtocolFeeBipsUpdated`, and
-  `AnnualInterestAndReserveRatioBipsUpdated` record mutable configuration with
+  `AnnualInterestUnitsAndReserveRatioBipsUpdated` record mutable configuration with
   previous and new values.
 - `InterestAndFeesAccrued` and `StateUpdated` record accrual and its persisted
   scale factor and delinquency state.

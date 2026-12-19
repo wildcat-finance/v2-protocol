@@ -22,7 +22,7 @@ pragma solidity 0.8.25;
 //  _getNextWithdrawalWindowStart(...)
 //
 //  APR PROPOSALS
-//  proposeAnnualInterestBips(...)
+//  proposeAnnualInterestUnits(...)
 //  _checkPeriodicProposal(...)
 //  getPendingAprChange(...)
 //  pendingAprChanges(...)
@@ -71,19 +71,19 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   event PeriodicTermClosed(address indexed market);
 
   /// @notice emitted when an APR reduction fixes its lender response window.
-  event AnnualInterestBipsReductionProposed(
+  event AnnualInterestUnitsReductionProposed(
     address indexed market,
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint32 proposalTimestamp,
     uint32 responseWindowStart,
     uint32 responseWindowEnd
   );
 
   /// @notice emitted when a pending APR reduction is replaced or cancelled.
-  event AnnualInterestBipsReductionProposalCancelled(address indexed market);
+  event AnnualInterestUnitsReductionProposalCancelled(address indexed market);
 
   /// @notice emitted when the market applies a matured APR reduction.
-  event AnnualInterestBipsReductionExecuted(address indexed market, uint16 annualInterestBips);
+  event AnnualInterestUnitsReductionExecuted(address indexed market, uint16 annualInterestUnits);
 
   // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
 
@@ -316,7 +316,7 @@ abstract contract PeriodicTermPolicy is BaseHooks {
 
   // ░░▒▒▓▓██ [ APR PROPOSALS ] ────────────────────────────────────────────────
 
-  // ┌─ proposeAnnualInterestBips ─────
+  // ┌─ proposeAnnualInterestUnits ─────
   /// @notice propose a strict APR reduction and fix the next window as the lender response
   ///         window.
   ///
@@ -324,8 +324,8 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   ///      withdrawal window. a new valid proposal replaces the old one and emits its cancellation.
   ///      new proposals are blocked from an enabled repayment date.
   ///
-  /// @param annualInterestBips proposed APR in basis points, below the market's current APR.
-  function proposeAnnualInterestBips(address market, uint16 annualInterestBips) external onlyAdministrator {
+  /// @param annualInterestUnits proposed APR in units of 20 ppm, below the market's current APR.
+  function proposeAnnualInterestUnits(address market, uint16 annualInterestUnits) external onlyAdministrator {
     HookedMarket memory hookedMarket = _effectiveHookedMarket(market);
     if (!hookedMarket.isHooked) revert NotHookedMarket();
     if (hookedMarket.isClosed) revert AprReductionProposalOnClosedMarket();
@@ -334,10 +334,13 @@ abstract contract PeriodicTermPolicy is BaseHooks {
       revert AprReductionProposalDuringWithdrawalWindow();
     }
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
 
-    if (annualInterestBips >= LibFixedCall.readWord(market, IMarketApr.annualInterestBips.selector)) {
+    if (annualInterestUnits >= LibFixedCall.readWord(market, IMarketApr.annualInterestUnits.selector)) {
       revert AprReductionProposalNotReduction();
     }
 
@@ -345,22 +348,22 @@ abstract contract PeriodicTermPolicy is BaseHooks {
     uint32 responseWindowStart = _getNextWithdrawalWindowStart(hookedMarket, proposalTimestamp).toUint32();
     uint32 responseWindowEnd = responseWindowStart + hookedMarket.withdrawalWindowDuration;
 
-    _checkPeriodicProposal(market, annualInterestBips, responseWindowStart, responseWindowEnd);
+    _checkPeriodicProposal(market, annualInterestUnits, responseWindowStart, responseWindowEnd);
 
     if (_pendingAprChanges[market].proposalTimestamp != 0) {
-      emit AnnualInterestBipsReductionProposalCancelled(market);
+      emit AnnualInterestUnitsReductionProposalCancelled(market);
     }
 
     _pendingAprChanges[market] = PendingAprChangeStorage({
-      annualInterestBips: annualInterestBips,
+      annualInterestUnits: annualInterestUnits,
       proposalTimestamp: proposalTimestamp,
       responseWindowStart: responseWindowStart,
       responseWindowEnd: responseWindowEnd
     });
 
-    emit AnnualInterestBipsReductionProposed(
+    emit AnnualInterestUnitsReductionProposed(
       market,
-      annualInterestBips,
+      annualInterestUnits,
       proposalTimestamp,
       responseWindowStart,
       responseWindowEnd
@@ -397,8 +400,10 @@ abstract contract PeriodicTermPolicy is BaseHooks {
 
     if (market.isClosed || _scheduledMarketClosed(marketAddress)) return (pendingAprChange, 0, 0);
     PendingAprChangeStorage memory stored = _pendingAprChanges[marketAddress];
-    pendingAprChange =
-      PendingAprChange({ annualInterestBips: stored.annualInterestBips, proposalTimestamp: stored.proposalTimestamp });
+    pendingAprChange = PendingAprChange({
+      annualInterestUnits: stored.annualInterestUnits,
+      proposalTimestamp: stored.proposalTimestamp
+    });
     if (stored.proposalTimestamp != 0) {
       responseWindowStart = stored.responseWindowStart;
       responseWindowEnd = stored.responseWindowEnd;
@@ -412,11 +417,11 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   function pendingAprChanges(address market)
     external
     view
-    returns (uint16 annualInterestBips, uint32 proposalTimestamp)
+    returns (uint16 annualInterestUnits, uint32 proposalTimestamp)
   {
     if (_scheduledMarketClosed(market)) return (0, 0);
     PendingAprChangeStorage storage pendingAprChange = _pendingAprChanges[market];
-    return (pendingAprChange.annualInterestBips, pendingAprChange.proposalTimestamp);
+    return (pendingAprChange.annualInterestUnits, pendingAprChange.proposalTimestamp);
   }
 
   // ░░▒▒▓▓██ [ APR EXECUTION ] ────────────────────────────────────────────────
@@ -426,16 +431,16 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   ///
   /// @dev users call the market; the market calls this hook and keeps its current reserve ratio.
   ///
-  /// @return annualInterestBips exact proposed APR for the market to apply.
+  /// @return annualInterestUnits exact proposed APR for the market to apply.
   function executePendingAnnualInterestBipsReduction(MarketState calldata intermediateState)
     external
-    returns (uint16 annualInterestBips)
+    returns (uint16 annualInterestUnits)
   {
     HookedMarket memory hookedMarket = _hookedMarkets[msg.sender];
     if (!hookedMarket.isHooked) revert NotHookedMarket();
     PendingAprChangeStorage memory pendingAprChange = _pendingAprChanges[msg.sender];
-    annualInterestBips = _executePeriodicReduction(
-      hookedMarket, intermediateState, pendingAprChange.annualInterestBips, pendingAprChange
+    annualInterestUnits = _executePeriodicReduction(
+      hookedMarket, intermediateState, pendingAprChange.annualInterestUnits, pendingAprChange
     );
     // `executePendingAnnualInterestBipsReduction` only returns an APR. the market keeps
     // `intermediateState.reserveRatioBips`, so validate that ratio and pass empty callback data.
@@ -443,9 +448,9 @@ abstract contract PeriodicTermPolicy is BaseHooks {
       AprChange({
         market: msg.sender,
         route: AprRoute.PendingReduction,
-        requestedApr: pendingAprChange.annualInterestBips,
+        requestedApr: pendingAprChange.annualInterestUnits,
         requestedReserve: intermediateState.reserveRatioBips,
-        effectiveApr: annualInterestBips,
+        effectiveApr: annualInterestUnits,
         effectiveReserve: intermediateState.reserveRatioBips
       }),
       intermediateState,
@@ -460,7 +465,7 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   ///      return `intermediateState.reserveRatioBips`, and leave `temporaryExcessReserveRatio`
   ///      untouched. don't call `_applyDefaultAprUpdate` on that reduction path.
   function _applyAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16,
     MarketState calldata intermediateState,
     bytes calldata
@@ -475,19 +480,19 @@ abstract contract PeriodicTermPolicy is BaseHooks {
 
     // `_applyDefaultAprUpdate` checks APR bounds for increases/equality.
     // `_executePeriodicReduction` checks them for proposal-backed reductions.
-    if (annualInterestBips > intermediateState.annualInterestBips) {
+    if (annualInterestUnits > intermediateState.annualInterestUnits) {
       if (_pendingAprChanges[msg.sender].proposalTimestamp != 0) {
         delete _pendingAprChanges[msg.sender];
-        emit AnnualInterestBipsReductionProposalCancelled(msg.sender);
+        emit AnnualInterestUnitsReductionProposalCancelled(msg.sender);
       }
-    } else if (annualInterestBips < intermediateState.annualInterestBips) {
+    } else if (annualInterestUnits < intermediateState.annualInterestUnits) {
       PendingAprChangeStorage memory pendingAprChange = _pendingAprChanges[msg.sender];
-      annualInterestBips =
-        _executePeriodicReduction(hookedMarket, intermediateState, annualInterestBips, pendingAprChange);
-      return (annualInterestBips, intermediateState.reserveRatioBips);
+      annualInterestUnits =
+        _executePeriodicReduction(hookedMarket, intermediateState, annualInterestUnits, pendingAprChange);
+      return (annualInterestUnits, intermediateState.reserveRatioBips);
     }
 
-    return _applyDefaultAprUpdate(annualInterestBips, intermediateState);
+    return _applyDefaultAprUpdate(annualInterestUnits, intermediateState);
   }
 
   // ┌─ _executePeriodicReduction ─────
@@ -497,21 +502,24 @@ abstract contract PeriodicTermPolicy is BaseHooks {
   function _executePeriodicReduction(
     HookedMarket memory hookedMarket,
     MarketState calldata intermediateState,
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     PendingAprChangeStorage memory pendingAprChange
   )
     internal
-    returns (uint16 updatedAnnualInterestBips)
+    returns (uint16 updatedAnnualInterestUnits)
   {
     if (pendingAprChange.proposalTimestamp == 0) revert NoPendingAprChange();
-    if (pendingAprChange.annualInterestBips != annualInterestBips) {
+    if (pendingAprChange.annualInterestUnits != annualInterestUnits) {
       revert AprChangeDoesNotMatchProposal();
     }
-    if (annualInterestBips >= intermediateState.annualInterestBips) {
+    if (annualInterestUnits >= intermediateState.annualInterestUnits) {
       revert AprReductionProposalNotReduction();
     }
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
 
     uint256 responseWindowEnd = pendingAprChange.responseWindowEnd;
@@ -526,8 +534,8 @@ abstract contract PeriodicTermPolicy is BaseHooks {
     if (intermediateState.scaledPendingWithdrawals != 0) revert UnpaidWithdrawalsExist();
 
     delete _pendingAprChanges[msg.sender];
-    emit AnnualInterestBipsReductionExecuted(msg.sender, annualInterestBips);
-    updatedAnnualInterestBips = annualInterestBips;
+    emit AnnualInterestUnitsReductionExecuted(msg.sender, annualInterestUnits);
+    updatedAnnualInterestUnits = annualInterestUnits;
   }
 
   // ░░▒▒▓▓██ [ CLOSURE ] ──────────────────────────────────────────────────────
@@ -544,7 +552,7 @@ abstract contract PeriodicTermPolicy is BaseHooks {
     // a closed market can't execute the proposal. don't leave it sitting there forever.
     if (_pendingAprChanges[msg.sender].proposalTimestamp != 0) {
       delete _pendingAprChanges[msg.sender];
-      emit AnnualInterestBipsReductionProposalCancelled(msg.sender);
+      emit AnnualInterestUnitsReductionProposalCancelled(msg.sender);
     }
     emit PeriodicTermClosed(msg.sender);
   }

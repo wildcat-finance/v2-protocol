@@ -49,6 +49,7 @@ pragma solidity 0.8.25;
 
 import { Ownable } from 'solady/auth/Ownable.sol';
 import { WildcatArchController } from 'src/WildcatArchController.sol';
+import { IWildcatArchController } from 'src/interfaces/IWildcatArchController.sol';
 import { ArchControllerEngineMock } from '../mocks/ArchControllerMocks.sol';
 import { ArchControllerRegisteredTargetMock } from '../mocks/ArchControllerMocks.sol';
 import { TestKernel } from '../shared/TestKernel.sol';
@@ -70,16 +71,12 @@ contract WildcatArchControllerTest is TestKernel {
     address second;
   }
 
-  event MarketAdded(address indexed controller, address market);
   event MarketRemoved(address market);
   event ControllerFactoryAdded(address controllerFactory);
   event ControllerFactoryRemoved(address controllerFactory);
   event BorrowerAdded(address borrower);
   event BorrowerRemoved(address borrower);
-  event ControllerAdded(address indexed controllerFactory, address controller);
   event ControllerRemoved(address controller);
-  event AssetBlacklisted(address asset);
-  event AssetPermitted(address asset);
   event NewAllowedSenderOnchain(address sender);
 
   error SphereXOperatorOrAdminRequired();
@@ -198,13 +195,13 @@ contract WildcatArchControllerTest is TestKernel {
     if (kind == RegistryKind.ControllerFactory) {
       emit ControllerFactoryAdded(entry);
     } else if (kind == RegistryKind.Controller) {
-      emit ControllerAdded(fixture.registrar, entry);
+      emit IWildcatArchController.ControllerAdded(fixture.registrar, entry);
     } else if (kind == RegistryKind.Market) {
-      emit MarketAdded(fixture.registrar, entry);
+      emit IWildcatArchController.MarketAdded(fixture.registrar, entry);
     } else if (kind == RegistryKind.Borrower) {
       emit BorrowerAdded(entry);
     } else {
-      emit AssetBlacklisted(entry);
+      emit IWildcatArchController.AssetBlacklisted(entry);
     }
   }
 
@@ -288,7 +285,7 @@ contract WildcatArchControllerTest is TestKernel {
     } else if (kind == RegistryKind.Borrower) {
       emit BorrowerRemoved(entry);
     } else {
-      emit AssetPermitted(entry);
+      emit IWildcatArchController.AssetPermitted(entry);
     }
   }
 

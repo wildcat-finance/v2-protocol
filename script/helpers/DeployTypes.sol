@@ -26,7 +26,7 @@ struct MarketConfig {
   string namePrefix;
   string symbolPrefix;
   uint128 maxTotalSupply;
-  uint16 annualInterestBips;
+  uint16 annualInterestUnits;
   uint16 delinquencyFeeBips;
   uint32 withdrawalBatchDuration;
   uint16 reserveRatioBips;

@@ -124,8 +124,7 @@ library FeeMathExternal {
 
   // ┌─ _updateScaleFactorAndFees ─────
   /// @dev standalone accrual model built from the live FeeMath primitives. markets accrue through
-  ///      WildcatMarketBase._updateScaleFactorAndFees, which also applies the post-repayment-date
-  ///      full penalty.
+  ///      MarketAccrual.calculateMarketAccrual, which also applies the post-repayment-date full penalty.
   function _updateScaleFactorAndFees(
     MarketState memory state,
     uint256 delinquencyFeeBips,

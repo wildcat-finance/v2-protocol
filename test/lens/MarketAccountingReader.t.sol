@@ -58,6 +58,7 @@ contract MarketAccountingReaderTest is TestKernel {
     MarketState memory expected;
     expected.maxTotalSupply = type(uint128).max;
     expected.scaledTotalSupply = type(uint104).max;
+    expected.annualInterestUnits = type(uint16).max;
     expected.scaleFactor = type(uint112).max;
     expected.lastInterestAccruedTimestamp = 42;
     expected.withdrawalRemainder = 999;
@@ -69,6 +70,11 @@ contract MarketAccountingReaderTest is TestKernel {
       mstore(legacy, 0x1c0)
     }
     mock.set(legacy, false);
+    WildcatMarket market = WildcatMarket(address(mock));
+    vm.mockCallRevert(address(mock), abi.encodeWithSelector(market.annualInterestUnits.selector), '');
+    MarketState memory state = MarketAccountingReader.currentState(market);
+    uint256 rateScale = MarketAccountingReader.rateScale(market);
+    assertEq(state.annualInterestUnits * rateScale, 327_675, 'full legacy uint16 in 20 ppm units');
     expected.withdrawalRemainder = 0;
     assertEq(keccak256(abi.encode(this.readState(address(mock), false))), keccak256(abi.encode(expected)));
     assertEq(keccak256(abi.encode(this.readState(address(mock), true))), keccak256(abi.encode(expected)));

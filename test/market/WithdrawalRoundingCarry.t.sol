@@ -68,7 +68,7 @@ contract WithdrawalRoundingCarryTest is MarketFixture {
   {
     Options memory options = _defaultOptions(kind);
     options.revolving = revolving;
-    options.annualInterestBips = rate;
+    options.annualInterestBips = 0;
     options.protocolFeeBips = 0;
     options.delinquencyFeeBips = 0;
     options.commitmentFeeBips = 0;
@@ -77,7 +77,7 @@ contract WithdrawalRoundingCarryTest is MarketFixture {
     _deposit(fixture, Holder, amount);
     vm.prank(Borrower);
     fixture.market.borrow(amount);
-    vm.warp(vm.getBlockTimestamp() + 365 days);
+    _setFactor(fixture, uint112(RAY + uint256(rate) * RAY / 10_000));
     vm.prank(Holder);
     expiry = fixture.market.queueFullWithdrawal();
     _fundAndApprove(fixture, Borrower, uint256(amount) * 4);

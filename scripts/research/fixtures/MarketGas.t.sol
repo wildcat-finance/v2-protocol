@@ -102,9 +102,9 @@ abstract contract MarketGasBase is ProductionMatrixFixture {
     cell.market.transfer(MatrixBob, 10e18);
     _record(group, 'transfer-existing-recipient');
     vm.prank(MatrixBorrower);
-    cell.market.setAnnualInterestAndReserveRatioBips(1_100, 2_000);
+    cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_500, 2_000);
     _record(group, 'apr-increase');
-    assertEq(cell.market.annualInterestBips(), 1_100, 'APR increased');
+    assertEq(cell.market.annualInterestUnits(), 5_500, 'APR increased');
 
     cell.market.updateState();
     _record(group, 'update-same-timestamp');
@@ -138,18 +138,18 @@ abstract contract MarketGasBase is ProductionMatrixFixture {
       PeriodicTermHooks hooks = PeriodicTermHooks(address(cell.hooks));
       vm.warp(cell.deployedAt + options.firstWindowDelay + options.withdrawalWindowDuration);
       vm.prank(MatrixBorrower);
-      hooks.proposeAnnualInterestBips(address(cell.market), 800);
+      hooks.proposeAnnualInterestUnits(address(cell.market), 4_000);
       _record(group, 'periodic-propose-apr');
       (,, uint32 responseEnd) = hooks.getPendingAprChange(address(cell.market));
       vm.warp(responseEnd);
       cell.market.executePendingAnnualInterestBipsReduction();
       _record(group, 'periodic-execute-apr');
-      assertEq(cell.market.annualInterestBips(), 800, 'periodic APR applied');
+      assertEq(cell.market.annualInterestUnits(), 4_000, 'periodic APR applied');
     } else {
       vm.prank(MatrixBorrower);
-      cell.market.setAnnualInterestAndReserveRatioBips(1_000, 2_000);
+      cell.market.setAnnualInterestUnitsAndReserveRatioBips(5_000, 2_000);
       _record(group, 'apr-reduction');
-      assertEq(cell.market.annualInterestBips(), 1_000, 'APR reduced');
+      assertEq(cell.market.annualInterestUnits(), 5_000, 'APR reduced');
     }
 
     vm.prank(MatrixBorrower);

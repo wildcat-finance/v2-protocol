@@ -206,7 +206,7 @@ contract CredentialedBorrowHooksMock is IHooks, BaseAccessControls {
 
   // ┌─ onSetAnnualInterestAndReserveRatioBips ─────
   function onSetAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState calldata,
     bytes calldata
@@ -216,7 +216,7 @@ contract CredentialedBorrowHooksMock is IHooks, BaseAccessControls {
     override
     returns (uint16, uint16)
   {
-    return (annualInterestBips, reserveRatioBips);
+    return (annualInterestUnits, reserveRatioBips);
   }
 
   // ┌─ onSetProtocolFeeBips ─────

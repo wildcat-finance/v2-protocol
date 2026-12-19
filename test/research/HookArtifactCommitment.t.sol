@@ -252,6 +252,6 @@ contract HookArtifactCommitmentTest is SingleStorageDeploymentFixture {
       return factory.deployMarketAndHooks(store, '', inputs, data, salt, address(0), 0);
     }
     return IHooksFactoryRevolving(address(factory))
-      .deployMarketAndHooks(store, '', inputs, data, abi.encode(uint8(1), uint16(200)), salt, address(0), 0);
+      .deployMarketAndHooks(store, '', inputs, data, abi.encode(uint8(2), uint16(1_000)), salt, address(0), 0);
   }
 }

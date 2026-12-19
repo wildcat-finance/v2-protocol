@@ -93,7 +93,7 @@ contract LifecycleAuthorityTest is ProductionMatrixFixture {
       cell.market.requestBorrowerTransfer(nextBorrower);
 
       vm.warp(options.repaymentDate);
-      assertEq(cell.market.annualInterestBips(), options.annualInterestBips, 'stored APR before closure');
+      assertEq(cell.market.annualInterestUnits(), options.annualInterestUnits, 'stored APR before closure');
       assertTrue(cell.market.currentState().isClosed, 'projected closure');
       vm.prank(nextBorrower);
       cell.market.acceptBorrowerTransferWithLimits(0, 0, 0);
@@ -170,7 +170,7 @@ contract LifecycleCollectionConfigurationTest is MarketFixture {
       fixture.market.updateState();
       vm.prank(Borrower);
       vm.expectRevert(IMarketEventsAndErrors.RepaymentReserveRequired.selector);
-      fixture.market.setAnnualInterestAndReserveRatioBips(900, 10_000);
+      fixture.market.setAnnualInterestUnitsAndReserveRatioBips(4_500, 10_000);
       assertEq(fixture.market.reserveRatioBips(), 10_000, 'core validates the hook result');
     }
   }

@@ -97,7 +97,7 @@ library MarketLifecycleLib {
   /// @dev full backing stays in the market while batch allocation finishes. no future accrual.
   function closeFundedState(MarketState memory state) internal pure {
     state.isClosed = true;
-    state.annualInterestBips = 0;
+    state.annualInterestUnits = 0;
     state.reserveRatioBips = 10_000;
     state.timeDelinquent = 0;
     state.isDelinquent = false;

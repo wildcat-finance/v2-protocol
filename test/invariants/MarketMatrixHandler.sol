@@ -84,8 +84,6 @@ pragma solidity 0.8.25;
 //  _expectedScaleFactorAfterUpdate(...)
 //  _expectedUpdatedRevolvingState(...)
 //  _getRawPendingBatch(...)
-//  _applyExpectedPendingBatchPayment(...)
-//  _accrueExpectedRevolvingInterest(...)
 //
 //  RECORDED CALLS
 //  _callAs(...)
@@ -100,12 +98,12 @@ pragma solidity 0.8.25;
 //  _bound(...)
 // ═════
 
+import { LifecycleOracle, LifecycleReference } from './LifecycleOracle.sol';
 import { Vm } from 'forge-std/Vm.sol';
 import { MockERC20 } from 'solmate/test/utils/mocks/MockERC20.sol';
 import { PeriodicTermHooks } from 'src/access/PeriodicTermHooks.sol';
 import { PeriodicTermPolicy } from 'src/access/PeriodicTermPolicy.sol';
 import { IWildcatMarketRevolving } from 'src/interfaces/IWildcatMarketRevolving.sol';
-import { FeeMath } from 'src/libraries/FeeMath.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
 import { MathUtils, RAY } from 'src/libraries/MathUtils.sol';
 import { AccountWithdrawalStatus, WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
@@ -117,8 +115,9 @@ import { HookDispatchSentinelMock } from '../mocks/HookDispatchMocks.sol';
 ///      Foundry tolerates action reverts, so record unexpected results in ghost counters.
 ///      invariant checks inspect those counters after the sequence.
 contract MarketMatrixHandler {
-  using FeeMath for MarketState;
   using MathUtils for uint256;
+
+  LifecycleReference internal immutable referenceModel = new LifecycleReference();
 
   struct ProtocolFeeSnapshot {
     uint256 accrued;
@@ -152,7 +151,7 @@ contract MarketMatrixHandler {
   uint8[] internal hooksKinds;
   bool[] internal revolving;
   uint32[] internal fixedTermEnds;
-  uint16[] internal commitmentFeeBips;
+  uint16[] internal commitmentFeeUnits;
   uint256[] internal lastScaleFactors;
   uint256[] internal initialProtocolFeeLiabilities;
   uint256[] internal observedProtocolFeesAccrued;
@@ -194,7 +193,7 @@ contract MarketMatrixHandler {
     uint8[] memory hooksKinds_,
     bool[] memory revolving_,
     uint32[] memory fixedTermEnds_,
-    uint16[] memory commitmentFeeBips_,
+    uint16[] memory commitmentFeeUnits_,
     address[] memory actors_
   ) {
     uint256 length = markets_.length;
@@ -202,7 +201,7 @@ contract MarketMatrixHandler {
     require(
       assets_.length == length && sentinels_.length == length && periodicHooks_.length == length
         && hooksKinds_.length == length && revolving_.length == length && fixedTermEnds_.length == length
-        && commitmentFeeBips_.length == length,
+        && commitmentFeeUnits_.length == length,
       'matrix length'
     );
 
@@ -215,7 +214,7 @@ contract MarketMatrixHandler {
       hooksKinds.push(hooksKinds_[i]);
       revolving.push(revolving_[i]);
       fixedTermEnds.push(fixedTermEnds_[i]);
-      commitmentFeeBips.push(commitmentFeeBips_[i]);
+      commitmentFeeUnits.push(commitmentFeeUnits_[i]);
       lastScaleFactors.push(market.scaleFactor());
       initialProtocolFeeLiabilities.push(
         market.previousState().accruedProtocolFees + MockERC20(assets_[i]).balanceOf(market.feeRecipient())
@@ -653,20 +652,20 @@ contract MarketMatrixHandler {
   // ░░▒▒▓▓██ [ APR PROPOSALS ] ────────────────────────────────────────────────
 
   // ┌─ proposeAprReduction ─────
-  function proposeAprReduction(uint256 bipsSeed) external {
+  function proposeAprReduction(uint256 unitsSeed) external {
     for (uint256 i; i < markets.length; i++) {
       PeriodicTermHooks hooks = periodicHooks[i];
       WildcatMarket market = markets[i];
       if (address(hooks) == address(0) || market.isClosed()) continue;
-      uint256 currentBips = market.annualInterestBips();
-      if (currentBips < 2) continue;
-      uint16 bips = uint16(_bound(bipsSeed, 1, currentBips - 1));
+      uint256 currentUnits = market.annualInterestUnits();
+      if (currentUnits < 2) continue;
+      uint16 units = uint16(_bound(unitsSeed, 1, currentUnits - 1));
       uint256 drawnBefore = _drawnAmountIfRevolving(i);
       _callAs(
         i,
         _borrower(),
         address(hooks),
-        abi.encodeCall(PeriodicTermPolicy.proposeAnnualInterestBips, (address(market), bips))
+        abi.encodeCall(PeriodicTermPolicy.proposeAnnualInterestUnits, (address(market), units))
       );
       _checkDrawnUnchanged(i, drawnBefore);
       _observe(i);
@@ -1006,33 +1005,23 @@ contract MarketMatrixHandler {
     virtual
     returns (MarketState memory)
   {
-    uint256 timestamp = vm.getBlockTimestamp();
-    uint32 expiry = state.pendingWithdrawalExpiry;
-    WithdrawalBatch memory batch;
-    if (expiry != 0) batch = _getRawPendingBatch(cellIndex, state, expiry);
-
-    // accrue to the batch boundary first. settlement changes supply, so folding
-    // both time segments together would calculate utilization from the wrong base.
-    if (expiry != 0 && expiry < timestamp) {
-      if (expiry != state.lastInterestAccruedTimestamp) {
-        _accrueExpectedRevolvingInterest(cellIndex, state, expiry);
-      }
-      _applyExpectedPendingBatchPayment(state, batch, totalAssets);
-      if (batch.scaledAmountBurned == batch.scaledTotalAmount) {
-        state.withdrawalRemainder -= batch.paymentRemainder;
-        batch.paymentRemainder = 0;
-      }
-      state.pendingWithdrawalExpiry = 0;
-    }
-
-    if (state.lastInterestAccruedTimestamp != timestamp) {
-      _accrueExpectedRevolvingInterest(cellIndex, state, timestamp);
-    }
-
+    WildcatMarket market = markets[cellIndex];
+    LifecycleOracle.Observation memory previous;
+    previous.state = state;
+    // this handler samples before each action. incoming repayments only enter live cash.
+    previous.cash = market.totalAssets();
+    previous.drawn = _drawnAmount(cellIndex);
     if (state.pendingWithdrawalExpiry != 0) {
-      _applyExpectedPendingBatchPayment(state, batch, totalAssets);
+      previous.batch = _getRawPendingBatch(cellIndex, state, state.pendingWithdrawalExpiry);
     }
-    return state;
+    LifecycleOracle.Terms memory terms;
+    terms.revolving = true;
+    terms.commitmentUnits = commitmentFeeUnits[cellIndex];
+    terms.grace = market.delinquencyGracePeriod();
+    terms.penaltyBips = market.delinquencyFeeBips();
+    terms.date = market.repaymentDate();
+    terms.period = market.repaymentPeriod();
+    return referenceModel.preview(previous, terms, vm.getBlockTimestamp(), totalAssets).state;
   }
 
   // ┌─ _getRawPendingBatch ─────
@@ -1061,60 +1050,6 @@ contract MarketMatrixHandler {
     batch.paymentRemainder = uint128(
       uint256(previousState.withdrawalRemainder) + batch.paymentRemainder - calculatedState.withdrawalRemainder
     );
-  }
-
-  // ┌─ _applyExpectedPendingBatchPayment ─────
-  function _applyExpectedPendingBatchPayment(
-    MarketState memory state,
-    WithdrawalBatch memory batch,
-    uint256 totalAssets
-  )
-    internal
-    pure
-  {
-    if (batch.scaledAmountBurned >= batch.scaledTotalAmount) return;
-    uint256 availableLiquidity = batch.availableLiquidityForPendingBatch(state, totalAssets);
-    if (availableLiquidity == 0) return;
-
-    uint256 owed = batch.scaledTotalAmount - batch.scaledAmountBurned;
-    uint256 burned = owed;
-    if ((burned * state.scaleFactor + batch.paymentRemainder) / RAY > availableLiquidity) {
-      burned = ((availableLiquidity + 1) * RAY - 1 - batch.paymentRemainder) / state.scaleFactor;
-    }
-    uint256 numerator = burned * state.scaleFactor + batch.paymentRemainder;
-    uint256 paid = numerator / RAY;
-    state.withdrawalRemainder = uint128(uint256(state.withdrawalRemainder) - batch.paymentRemainder + (numerator % RAY));
-    batch.paymentRemainder = uint128(numerator % RAY);
-    batch.scaledAmountBurned += uint128(burned);
-    batch.normalizedAmountPaid += uint128(paid);
-    state.scaledPendingWithdrawals -= uint104(burned);
-    state.normalizedUnclaimedWithdrawals += uint128(paid);
-    state.scaledTotalSupply -= uint104(burned);
-  }
-
-  // ┌─ _accrueExpectedRevolvingInterest ─────
-  function _accrueExpectedRevolvingInterest(
-    uint256 cellIndex,
-    MarketState memory state,
-    uint256 timestamp
-  )
-    internal
-    view
-  {
-    uint256 timeDelta = timestamp - state.lastInterestAccruedTimestamp;
-    state.lastInterestAccruedTimestamp = uint32(timestamp);
-    if (timeDelta == 0 || state.scaledTotalSupply == 0 || state.isClosed) return;
-
-    uint256 baseInterestRay = MathUtils.calculateLinearInterestFromBips(commitmentFeeBips[cellIndex], timeDelta);
-    uint256 drawn = _drawnAmount(cellIndex);
-    if (state.annualInterestBips != 0 && drawn != 0) {
-      uint256 annualInterestRay = MathUtils.calculateLinearInterestFromBips(state.annualInterestBips, timeDelta);
-      uint256 totalSupply = state.totalSupply();
-      uint256 drawnClamped = MathUtils.min(drawn, totalSupply);
-      baseInterestRay += MathUtils.mulDiv(annualInterestRay, drawnClamped, totalSupply);
-    }
-    if (state.protocolFeeBips != 0) state.applyProtocolFee(baseInterestRay);
-    state.scaleFactor = uint112(uint256(state.scaleFactor) + uint256(state.scaleFactor).rayMul(baseInterestRay));
   }
 
   // ░░▒▒▓▓██ [ RECORDED CALLS ] ───────────────────────────────────────────────

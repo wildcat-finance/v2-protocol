@@ -336,13 +336,13 @@ contract FixedTermHooksTest is TestKernel {
 
     // queueing and APR read the reduced maturity, not the original creation timestamp.
     MarketState memory state;
-    state.annualInterestBips = 100;
+    state.annualInterestUnits = 500;
     state.reserveRatioBips = 1_000;
     vm.prank(MarketA);
     hooks.onQueueWithdrawal(Lender, 0, 1, state, '');
     vm.prank(MarketA);
-    (uint16 apr, uint16 reserve) = hooks.onSetAnnualInterestAndReserveRatioBips(99, 0, state, '');
-    assertEq(apr, 99, 'APR reduction after shortened term');
+    (uint16 apr, uint16 reserve) = hooks.onSetAnnualInterestAndReserveRatioBips(495, 0, state, '');
+    assertEq(apr, 495, 'APR reduction after shortened term');
     assertEq(reserve, 1_000, 'current reserves');
   }
 
@@ -508,23 +508,23 @@ contract FixedTermHooksTest is TestKernel {
     uint32 term = _term();
     _createMarket(hooks, MarketA, _requestedConfig(hooks, false, false, false), abi.encode(term));
     MarketState memory state;
-    state.annualInterestBips = 100;
+    state.annualInterestUnits = 500;
     state.reserveRatioBips = 1_000;
 
     vm.prank(MarketA);
     vm.expectRevert(FixedTermPolicy.NoReducingAprBeforeTermEnd.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(99, 500, state, '');
+    hooks.onSetAnnualInterestAndReserveRatioBips(495, 500, state, '');
 
     vm.prank(MarketA);
-    (uint16 annualInterestBips, uint16 reserveRatioBips) =
-      hooks.onSetAnnualInterestAndReserveRatioBips(101, 500, state, '');
-    assertEq(annualInterestBips, 101, 'increased APR');
+    (uint16 annualInterestUnits, uint16 reserveRatioBips) =
+      hooks.onSetAnnualInterestAndReserveRatioBips(505, 500, state, '');
+    assertEq(annualInterestUnits, 505, 'increased APR');
     assertEq(reserveRatioBips, 1_000, 'increased reserve ratio');
 
     vm.warp(term);
     vm.prank(MarketA);
-    (annualInterestBips, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(99, 500, state, '');
-    assertEq(annualInterestBips, 99, 'post-term APR');
+    (annualInterestUnits, reserveRatioBips) = hooks.onSetAnnualInterestAndReserveRatioBips(495, 500, state, '');
+    assertEq(annualInterestUnits, 495, 'post-term APR');
     assertEq(reserveRatioBips, 1_000, 'post-term reserve ratio');
   }
 

@@ -386,7 +386,7 @@ async function main() {
           namePrefix: "Wildcat ",
           symbolPrefix: "wc",
           maxTotalSupply: 10n ** 24n,
-          annualInterestBips: 1000,
+          annualInterestUnits: 5_000,
           delinquencyFeeBips: 1000,
           withdrawalBatchDuration: day,
           reserveRatioBips: 2000,
@@ -416,7 +416,7 @@ async function main() {
           ? [
               inputs,
               hooksData,
-              abi.encode(["uint8", "uint16"], [1, 200]),
+              abi.encode(["uint8", "uint16"], [2, 1_000]),
               salt,
               ZeroAddress,
               0,

@@ -313,7 +313,7 @@ contract BorrowerAccountCompatibilityTest is ProductionMatrixFixture {
     }
     return abi.encodeCall(
       IHooksFactoryRevolving.deployMarket,
-      (inputs, hooksData, abi.encode(uint8(1), options.commitmentFeeBips), salt, address(0), 0)
+      (inputs, hooksData, abi.encode(uint8(2), options.commitmentFeeUnits), salt, address(0), 0)
     );
   }
 

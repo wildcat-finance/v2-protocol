@@ -73,6 +73,7 @@ pragma solidity 0.8.25;
 //  _slice(...)
 // ═════
 
+import { MarketAccrual } from './market/MarketAccrual.sol';
 import './libraries/LibERC20.sol';
 import './interfaces/IWildcatArchController.sol';
 import './libraries/LibStoredInitCode.sol';
@@ -97,7 +98,7 @@ struct DeployMarketRuntimeParameters {
   address originationFeeAsset;
   uint256 originationFeeAmount;
   /// @dev revolving factory only; the standard factory leaves it zero and never reads it.
-  uint16 commitmentFeeBips;
+  uint16 commitmentFeeUnits;
 }
 
 // ┌─ HooksFactoryBase ─────────────────────────────────────────────────────────
@@ -109,7 +110,12 @@ struct DeployMarketRuntimeParameters {
 ///      factory-owned market data. market constructors read their parameters back from transient
 ///      storage. templates hold raw, compressed, or split creation code, recovered before CREATE2
 ///      deployment.
-abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, ReentrancyGuard, IHooksFactoryBase {
+abstract contract HooksFactoryBase is
+  SphereXProtectedRegisteredBase,
+  ReentrancyGuard,
+  IHooksFactoryBase,
+  MarketAccrual
+{
   using LibERC20 for address;
 
   // ░░▒▒▓▓██ [ DEPLOYMENT CONSTANTS ] ─────────────────────────────────────────
@@ -671,7 +677,7 @@ abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, Reentrancy
     marketParameters.wrapperFactory = wrapperFactory;
     marketParameters.maxTotalSupply = parameters.maxTotalSupply;
     marketParameters.protocolFeeBips = templateDetails.protocolFeeBips;
-    marketParameters.annualInterestBips = parameters.annualInterestBips;
+    marketParameters.annualInterestUnits = parameters.annualInterestUnits;
     marketParameters.delinquencyFeeBips = parameters.delinquencyFeeBips;
     marketParameters.withdrawalBatchDuration = parameters.withdrawalBatchDuration;
     marketParameters.reserveRatioBips = parameters.reserveRatioBips;
@@ -760,7 +766,7 @@ abstract contract HooksFactoryBase is SphereXProtectedRegisteredBase, Reentrancy
     emit MarketDeploymentConfig(
       market,
       marketParameters.maxTotalSupply,
-      marketParameters.annualInterestBips,
+      marketParameters.annualInterestUnits,
       marketParameters.delinquencyFeeBips,
       marketParameters.withdrawalBatchDuration,
       marketParameters.reserveRatioBips,

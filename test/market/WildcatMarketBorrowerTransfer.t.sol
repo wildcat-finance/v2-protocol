@@ -181,7 +181,7 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
     parameters.wrapperFactory = address(0x4626);
     parameters.maxTotalSupply = type(uint104).max;
     parameters.protocolFeeBips = 1_000;
-    parameters.annualInterestBips = 1_000;
+    parameters.annualInterestUnits = 5_000;
     parameters.delinquencyFeeBips = 1_000;
     parameters.withdrawalBatchDuration = 1 days;
     parameters.reserveRatioBips = 2_000;
@@ -205,7 +205,7 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
     inputs.namePrefix = 'Wildcat ';
     inputs.symbolPrefix = 'WC';
     inputs.maxTotalSupply = type(uint104).max;
-    inputs.annualInterestBips = 1_000;
+    inputs.annualInterestUnits = 5_000;
     inputs.delinquencyFeeBips = 1_000;
     inputs.withdrawalBatchDuration = 1 days;
     inputs.reserveRatioBips = 2_000;
@@ -438,7 +438,7 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
     _request(fixture, Borrower, SecondPrincipal);
 
     vm.prank(Borrower);
-    fixture.market.setAnnualInterestAndReserveRatioBips(1_250, 2_000);
+    fixture.market.setAnnualInterestUnitsAndReserveRatioBips(6_246, 2_000);
     vm.warp(block.timestamp + 1 days);
     uint256 debts = fixture.market.totalDebts();
     uint256 netDebt = debts - fixture.market.totalAssets();
@@ -451,17 +451,17 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
 
     vm.startPrank(SecondPrincipal);
     vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
-    fixture.market.acceptBorrowerTransferWithLimits(1_000, netDebt, debts);
+    fixture.market.acceptBorrowerTransferWithLimits(6_245, netDebt, debts);
     vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
-    fixture.market.acceptBorrowerTransferWithLimits(1_250, netDebt - 1, debts);
+    fixture.market.acceptBorrowerTransferWithLimits(6_246, netDebt - 1, debts);
     _assertPending(fixture, SecondPrincipal, SecondPrincipal);
     assertEq(fixture.market.borrower(), Borrower, 'borrower changed on revert');
 
     vm.expectEmit(address(fixture.market));
     emit BorrowerTransferred(Borrower, SecondPrincipal, Borrower, SecondPrincipal);
-    fixture.market.acceptBorrowerTransferWithLimits(1_250, netDebt, debts);
+    fixture.market.acceptBorrowerTransferWithLimits(6_246, netDebt, debts);
     vm.stopPrank();
-    assertEq(fixture.market.borrower(), SecondPrincipal, 'borrower at exact limits');
+    assertEq(fixture.market.borrower(), SecondPrincipal, 'borrower within rate and debt limits');
     assertEq(fixture.market.borrowerPrincipal(), SecondPrincipal, 'principal at exact limits');
     _assertPending(fixture, address(0), address(0));
     assertEq(_marketStateHash(fixture), stateHash, 'acceptance changed stored accounting');
@@ -480,8 +480,8 @@ contract WildcatMarketBorrowerTransferTest is TestKernel {
 
     vm.startPrank(SecondPrincipal);
     vm.expectRevert(IMarketEventsAndErrors.BorrowerTransferLimitsExceeded.selector);
-    fixture.market.acceptBorrowerTransferWithLimits(1_000, 0, 10e18 - 1);
-    fixture.market.acceptBorrowerTransferWithLimits(1_000, 0, 10e18);
+    fixture.market.acceptBorrowerTransferWithLimits(5_000, 0, 10e18 - 1);
+    fixture.market.acceptBorrowerTransferWithLimits(5_000, 0, 10e18);
     vm.stopPrank();
     assertEq(fixture.market.borrower(), SecondPrincipal, 'borrower at zero net debt');
   }

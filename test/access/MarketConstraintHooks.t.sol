@@ -79,7 +79,7 @@ contract MarketConstraintHooksTest is TestKernel {
 
     DeployMarketInputs memory inputs;
     _createMarket(MarketA, inputs);
-    inputs.annualInterestBips = 10_000;
+    inputs.annualInterestUnits = 50_000;
     inputs.delinquencyFeeBips = 10_000;
     inputs.withdrawalBatchDuration = 365 days;
     inputs.reserveRatioBips = 10_000;
@@ -91,7 +91,7 @@ contract MarketConstraintHooksTest is TestKernel {
       namePrefix: '',
       symbolPrefix: '',
       maxTotalSupply: 0,
-      annualInterestBips: 10_001,
+      annualInterestUnits: 50_005,
       delinquencyFeeBips: 0,
       withdrawalBatchDuration: 0,
       reserveRatioBips: 0,
@@ -100,10 +100,10 @@ contract MarketConstraintHooksTest is TestKernel {
       repaymentDate: 0,
       repaymentPeriod: 0
     });
-    vm.expectRevert(MarketConstraintHooks.AnnualInterestBipsOutOfBounds.selector);
+    vm.expectRevert(MarketConstraintHooks.AnnualInterestUnitsOutOfBounds.selector);
     _createMarket(MarketC, inputs);
 
-    inputs.annualInterestBips = 0;
+    inputs.annualInterestUnits = 0;
     inputs.delinquencyFeeBips = 10_001;
     vm.expectRevert(MarketConstraintHooks.DelinquencyFeeBipsOutOfBounds.selector);
     _createMarket(MarketC, inputs);
@@ -124,10 +124,10 @@ contract MarketConstraintHooksTest is TestKernel {
     _createMarket(MarketC, inputs);
 
     MarketState memory state;
-    state.annualInterestBips = 10_000;
+    state.annualInterestUnits = 50_000;
     vm.prank(MarketC);
-    vm.expectRevert(MarketConstraintHooks.AnnualInterestBipsOutOfBounds.selector);
-    hooks.onSetAnnualInterestAndReserveRatioBips(10_001, 0, state, '');
+    vm.expectRevert(MarketConstraintHooks.AnnualInterestUnitsOutOfBounds.selector);
+    hooks.onSetAnnualInterestAndReserveRatioBips(50_005, 0, state, '');
   }
 
   // ░░▒▒▓▓██ [ APR AND RESERVE UPDATES ] ──────────────────────────────────────
@@ -141,7 +141,7 @@ contract MarketConstraintHooksTest is TestKernel {
   )
     external
   {
-    originalApr = uint16(bound(originalApr, 1, 10_000));
+    originalApr = uint16(bound(originalApr, 1, 50_000));
     newApr = uint16(bound(newApr, 0, originalApr));
     originalReserveRatio = uint16(bound(originalReserveRatio, 0, 10_000));
 
@@ -247,8 +247,8 @@ contract MarketConstraintHooksTest is TestKernel {
   )
     external
   {
-    currentApr = uint16(bound(currentApr, 0, 10_000));
-    requestedApr = uint16(bound(requestedApr, currentApr, 10_000));
+    currentApr = uint16(bound(currentApr, 0, 50_000));
+    requestedApr = uint16(bound(requestedApr, currentApr, 50_000));
     currentReserveRatio = uint16(bound(currentReserveRatio, 0, 10_000));
     (uint16 updatedApr, uint16 updatedReserveRatio) =
       _setApr(MarketA, requestedApr, requestedReserveRatio, currentApr, currentReserveRatio);
@@ -269,7 +269,7 @@ contract MarketConstraintHooksTest is TestKernel {
     returns (uint16 updatedApr, uint16 updatedReserveRatio)
   {
     MarketState memory state;
-    state.annualInterestBips = currentApr;
+    state.annualInterestUnits = currentApr;
     state.reserveRatioBips = currentReserveRatio;
     vm.prank(market);
     return hooks.onSetAnnualInterestAndReserveRatioBips(requestedApr, requestedReserveRatio, state, '');

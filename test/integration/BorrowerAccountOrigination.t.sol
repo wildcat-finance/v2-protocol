@@ -311,7 +311,7 @@ contract BorrowerAccountOriginationTest is TestKernel {
       return fixture.standardFactory.deployMarket(inputs, '', salt, originationFeeAsset, originationFeeAmount);
     }
     return fixture.revolvingFactory
-      .deployMarket(inputs, '', abi.encode(uint8(1), uint16(100)), salt, originationFeeAsset, originationFeeAmount);
+      .deployMarket(inputs, '', abi.encode(uint8(2), uint16(500)), salt, originationFeeAsset, originationFeeAmount);
   }
 
   // ┌─ _deployMarketAndHooks ─────
@@ -336,7 +336,7 @@ contract BorrowerAccountOriginationTest is TestKernel {
         '',
         inputs,
         '',
-        abi.encode(uint8(1), uint16(100)),
+        abi.encode(uint8(2), uint16(500)),
         salt,
         originationFeeAsset,
         originationFeeAmount
@@ -357,7 +357,7 @@ contract BorrowerAccountOriginationTest is TestKernel {
       namePrefix: 'Wildcat ',
       symbolPrefix: 'wc',
       maxTotalSupply: 1_000_000e18,
-      annualInterestBips: 1_000,
+      annualInterestUnits: 5_000,
       delinquencyFeeBips: 100,
       withdrawalBatchDuration: 1 days,
       reserveRatioBips: 1_000,

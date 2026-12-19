@@ -113,8 +113,8 @@ contract TokenMetadataReviewTest is ProductionMatrixFixture {
     returns (MatrixCell memory)
   {
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, kind);
-    options.annualInterestBips = 0;
-    options.commitmentFeeBips = 0;
+    options.annualInterestUnits = 0;
+    options.commitmentFeeUnits = 0;
     options.delinquencyFeeBips = 0;
     return _deployMatrixCell(selectedStack, options, MatrixBorrower, MatrixBorrower, nonce);
   }

@@ -211,7 +211,7 @@ contract CanaryMarketsV25 is V25DeployScriptBase {
         '',
         _marketInputs(asset, 'V2.5 Revolving Canary ', 'v25rc'),
         abi.encode(uint128(0), false),
-        abi.encode(uint8(1), uint16(0)),
+        abi.encode(uint8(2), uint16(0)),
         _marketSalt(borrower, 0),
         address(0),
         0
@@ -233,7 +233,7 @@ contract CanaryMarketsV25 is V25DeployScriptBase {
       namePrefix: namePrefix,
       symbolPrefix: symbolPrefix,
       maxTotalSupply: uint128(MAX_TOTAL_SUPPLY),
-      annualInterestBips: 0,
+      annualInterestUnits: 0,
       delinquencyFeeBips: 0,
       withdrawalBatchDuration: 1,
       reserveRatioBips: 10_000,

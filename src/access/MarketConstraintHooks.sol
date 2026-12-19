@@ -27,7 +27,7 @@ import '../libraries/BoolUtils.sol';
 
 /// @dev original market terms retained while an APR reduction can require excess reserves.
 struct TemporaryReserveRatio {
-  uint16 originalAnnualInterestBips;
+  uint16 originalAnnualInterestUnits;
   uint16 originalReserveRatioBips;
   uint32 expiry;
 }
@@ -66,7 +66,7 @@ abstract contract MarketConstraintHooks is IHooks {
   error WithdrawalBatchDurationOutOfBounds();
 
   /// @dev the annual lender APR is outside this template's inclusive bounds.
-  error AnnualInterestBipsOutOfBounds();
+  error AnnualInterestUnitsOutOfBounds();
   error RepaymentPeriodOutOfBounds();
   error RepaymentDateOutOfBounds();
 
@@ -113,8 +113,8 @@ abstract contract MarketConstraintHooks is IHooks {
   uint32 internal constant MinimumWithdrawalBatchDuration = 0;
   uint32 internal constant MaximumWithdrawalBatchDuration = 365 days;
 
-  uint16 internal constant MinimumAnnualInterestBips = 0;
-  uint16 internal constant MaximumAnnualInterestBips = 10_000;
+  uint16 internal constant MinimumAnnualInterestUnits = 0;
+  uint16 internal constant MaximumAnnualInterestUnits = RATE_SCALE;
 
   // ░░▒▒▓▓██ [ TEMPORARY RESERVES ] ───────────────────────────────────────────
 
@@ -139,7 +139,7 @@ abstract contract MarketConstraintHooks is IHooks {
     returns (HooksConfig)
   {
     enforceParameterConstraints(
-      parameters.annualInterestBips,
+      parameters.annualInterestUnits,
       parameters.delinquencyFeeBips,
       parameters.withdrawalBatchDuration,
       parameters.reserveRatioBips,
@@ -160,7 +160,7 @@ abstract contract MarketConstraintHooks is IHooks {
   // ┌─ enforceParameterConstraints ─────
   /// @dev applies this template's inclusive parameter bounds during market creation.
   function enforceParameterConstraints(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 delinquencyFeeBips,
     uint32 withdrawalBatchDuration,
     uint16 reserveRatioBips,
@@ -172,10 +172,10 @@ abstract contract MarketConstraintHooks is IHooks {
   {
     MarketParameterConstraints memory limits = _getParameterConstraints();
     assertValueInRange(
-      annualInterestBips,
-      limits.minimumAnnualInterestBips,
-      limits.maximumAnnualInterestBips,
-      AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      uint256(limits.minimumAnnualInterestBips) * RATE_UNITS_PER_BIP,
+      uint256(limits.maximumAnnualInterestBips) * RATE_UNITS_PER_BIP,
+      AnnualInterestUnitsOutOfBounds.selector
     );
     assertValueInRange(
       delinquencyFeeBips,
@@ -220,8 +220,8 @@ abstract contract MarketConstraintHooks is IHooks {
     constraints.maximumDelinquencyFeeBips = MaximumDelinquencyFeeBips;
     constraints.minimumWithdrawalBatchDuration = MinimumWithdrawalBatchDuration;
     constraints.maximumWithdrawalBatchDuration = MaximumWithdrawalBatchDuration;
-    constraints.minimumAnnualInterestBips = MinimumAnnualInterestBips;
-    constraints.maximumAnnualInterestBips = MaximumAnnualInterestBips;
+    constraints.minimumAnnualInterestBips = MinimumAnnualInterestUnits / RATE_UNITS_PER_BIP;
+    constraints.maximumAnnualInterestBips = MaximumAnnualInterestUnits / RATE_UNITS_PER_BIP;
     constraints.maximumRepaymentPeriod = 90 days;
     constraints.maximumRepaymentDateDelay = 730 days;
   }
@@ -249,24 +249,27 @@ abstract contract MarketConstraintHooks is IHooks {
   ///      the original APR cancels the period, while a non-decreasing update at expiry ends it.
   ///      the caller's proposed reserve ratio is deliberately ignored.
   ///
-  /// @param annualInterestBips APR proposed by the borrower, in basis points.
-  /// @param intermediateState  current market state before the parameter update.
+  /// @param annualInterestUnits APR proposed by the borrower, in units of 20 ppm.
+  /// @param intermediateState   current market state before the parameter update.
   ///
-  /// @return newAnnualInterestBips APR the market should apply; always the proposed APR.
-  /// @return newReserveRatioBips current, temporary, or restored original reserve ratio.
+  /// @return newAnnualInterestUnits APR the market should apply; always the proposed APR.
+  /// @return newReserveRatioBips    current, temporary, or restored original reserve ratio.
   function _applyDefaultAprUpdate(
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     MarketState calldata intermediateState
   )
     internal
     virtual
-    returns (uint16 newAnnualInterestBips, uint16 newReserveRatioBips)
+    returns (uint16 newAnnualInterestUnits, uint16 newReserveRatioBips)
   {
-    (newAnnualInterestBips, newReserveRatioBips) = (annualInterestBips, intermediateState.reserveRatioBips);
+    (newAnnualInterestUnits, newReserveRatioBips) = (annualInterestUnits, intermediateState.reserveRatioBips);
     address market = msg.sender;
 
     assertValueInRange(
-      annualInterestBips, MinimumAnnualInterestBips, MaximumAnnualInterestBips, AnnualInterestBipsOutOfBounds.selector
+      annualInterestUnits,
+      MinimumAnnualInterestUnits,
+      MaximumAnnualInterestUnits,
+      AnnualInterestUnitsOutOfBounds.selector
     );
 
     // keep the original APR and reserve ratio across updates in the same temporary period.
@@ -277,15 +280,15 @@ abstract contract MarketConstraintHooks is IHooks {
         delete temporaryExcessReserveRatio[market];
         emit TemporaryExcessReserveRatioCanceled(market);
       }
-      return (annualInterestBips, 10_000);
+      return (annualInterestUnits, 10_000);
     }
 
     if (tmp.expiry > 0) {
-      bool canExpire = (annualInterestBips >= intermediateState.annualInterestBips).and(block.timestamp >= tmp.expiry);
-      bool canCancel = annualInterestBips >= tmp.originalAnnualInterestBips;
+      bool canExpire = (annualInterestUnits >= intermediateState.annualInterestUnits).and(block.timestamp >= tmp.expiry);
+      bool canCancel = annualInterestUnits >= tmp.originalAnnualInterestUnits;
       if (canExpire.or(canCancel)) {
         // `canExpire` requires `tmp.expiry` to have passed and no further APR reduction.
-        // `canCancel` requires restoring at least `tmp.originalAnnualInterestBips`.
+        // `canCancel` requires restoring at least `tmp.originalAnnualInterestUnits`.
         // either clears the period and restores `tmp.originalReserveRatioBips`;
         // emit TemporaryExcessReserveRatioExpired if both conditions apply.
         if (canExpire) {
@@ -294,32 +297,32 @@ abstract contract MarketConstraintHooks is IHooks {
           emit TemporaryExcessReserveRatioCanceled(market);
         }
         delete temporaryExcessReserveRatio[market];
-        return (newAnnualInterestBips, tmp.originalReserveRatioBips);
+        return (newAnnualInterestUnits, tmp.originalReserveRatioBips);
       }
     }
 
     // `tmp.expiry == 0` starts from `intermediateState`; otherwise keep the stored originals.
-    (uint16 originalAnnualInterestBips, uint16 originalReserveRatioBips) = tmp.expiry == 0
-      ? (intermediateState.annualInterestBips, intermediateState.reserveRatioBips)
-      : (tmp.originalAnnualInterestBips, tmp.originalReserveRatioBips);
+    (uint16 originalAnnualInterestUnits, uint16 originalReserveRatioBips) = tmp.expiry == 0
+      ? (intermediateState.annualInterestUnits, intermediateState.reserveRatioBips)
+      : (tmp.originalAnnualInterestUnits, tmp.originalReserveRatioBips);
 
-    if (annualInterestBips < originalAnnualInterestBips) {
+    if (annualInterestUnits < originalAnnualInterestUnits) {
       // measure the reduction from the original APR, not the last update:
       // relativeReduction <= 0.25 ? originalReserveRatio :
       // max(originalReserveRatio, min(2 * relativeReduction, 100%))
       uint16 temporaryReserveRatioBips =
-        _calculateTemporaryReserveRatioBips(annualInterestBips, originalAnnualInterestBips, originalReserveRatioBips);
+        _calculateTemporaryReserveRatioBips(annualInterestUnits, originalAnnualInterestUnits, originalReserveRatioBips);
       uint32 expiry = uint32(block.timestamp + 2 weeks);
       if (tmp.expiry == 0) {
-        // no existing temporary reserve period. store `originalAnnualInterestBips` and
+        // no existing temporary reserve period. store `originalAnnualInterestUnits` and
         // `originalReserveRatioBips` so later updates use the same starting values.
         emit TemporaryExcessReserveRatioActivated(market, originalReserveRatioBips, temporaryReserveRatioBips, expiry);
-        tmp.originalAnnualInterestBips = originalAnnualInterestBips;
+        tmp.originalAnnualInterestUnits = originalAnnualInterestUnits;
         tmp.originalReserveRatioBips = originalReserveRatioBips;
       } else {
-        // if `annualInterestBips` is at least `intermediateState.annualInterestBips`, update the
+        // if `annualInterestUnits` is at least `intermediateState.annualInterestUnits`, update the
         // reserve ratio but keep `tmp.expiry`. a further APR reduction restarts a two-week period.
-        if (annualInterestBips >= intermediateState.annualInterestBips) {
+        if (annualInterestUnits >= intermediateState.annualInterestUnits) {
           expiry = tmp.expiry;
         }
         emit TemporaryExcessReserveRatioUpdated(market, originalReserveRatioBips, temporaryReserveRatioBips, expiry);
@@ -334,24 +337,24 @@ abstract contract MarketConstraintHooks is IHooks {
   /// @dev keep the original reserve ratio for an APR reduction of 25% or less. above that, return
   ///      the greater of the original ratio and twice the relative APR reduction, capped at 100%.
   function _calculateTemporaryReserveRatioBips(
-    uint256 annualInterestBips,
-    uint256 originalAnnualInterestBips,
+    uint256 annualInterestUnits,
+    uint256 originalAnnualInterestUnits,
     uint256 originalReserveRatioBips
   )
     internal
     pure
     returns (uint16 temporaryReserveRatioBips)
   {
-    uint256 reduction = originalAnnualInterestBips - annualInterestBips;
+    uint256 reduction = originalAnnualInterestUnits - annualInterestUnits;
 
     // compare before converting to bips. if we floor first, a reduction just over
     // 25% looks like exactly 25% and skips the temporary reserve requirement.
-    if (reduction * BIP <= originalAnnualInterestBips * 2500) {
+    if (reduction * BIP <= originalAnnualInterestUnits * 2500) {
       return uint16(originalReserveRatioBips);
     }
 
     // multiply before dividing so the temporary reserve ratio only rounds once.
-    uint256 boundRelativeDiff = MathUtils.min(BIP, MathUtils.mulDiv(2 * BIP, reduction, originalAnnualInterestBips));
+    uint256 boundRelativeDiff = MathUtils.min(BIP, MathUtils.mulDiv(2 * BIP, reduction, originalAnnualInterestUnits));
 
     // don't let this calculation lower the reserve ratio that's already set.
     temporaryReserveRatioBips = uint16(MathUtils.max(boundRelativeDiff, originalReserveRatioBips));

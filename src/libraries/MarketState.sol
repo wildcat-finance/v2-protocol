@@ -48,7 +48,7 @@ using FeeMath for MarketState global;
 /// @param isDelinquent                   status used for the next accrual interval.
 /// @param timeDelinquent                 rolling timer that rises while delinquent and decays while healthy.
 /// @param protocolFeeBips                protocol share of base interest, charged on top, in bips.
-/// @param annualInterestBips             base annual lender rate, in bips.
+/// @param annualInterestUnits            base annual lender rate, in units of 20 ppm.
 /// @param reserveRatioBips               reserve requirement on supply outside withdrawal batches, in bips.
 /// @param scaleFactor                    ray-scaled ratio from scaled shares to normalized market tokens.
 /// @param lastInterestAccruedTimestamp   end of the last applied accrual interval.
@@ -63,11 +63,10 @@ struct MarketState {
   bool isDelinquent;
   uint32 timeDelinquent;
   uint16 protocolFeeBips;
-  uint16 annualInterestBips;
+  uint16 annualInterestUnits;
   uint16 reserveRatioBips;
-  // accepted uint112 lifetime limit: about 7.7 years at 100% APR plus 100% delinquency
-  // with maximally frequent updates. above 55 years at 28% cumulative, and above 100
-  // years at typical 10-15% cumulative rates. see Known Issues.
+  // uint112 index capacity lasts about 7.7 years at 100% nominal base plus 100% penalty,
+  // above 55 years at 28% combined, and above 100 years at typical 10-15% rates. see Known Issues.
   uint112 scaleFactor;
   uint32 lastInterestAccruedTimestamp;
   // sum of live batch payment remainders. doesn't earn interest.

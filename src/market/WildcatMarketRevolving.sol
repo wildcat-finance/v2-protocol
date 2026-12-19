@@ -18,8 +18,8 @@ pragma solidity 0.8.25;
 //  drawnAmount()
 //
 //  INTEREST
-//  _calculateBaseInterest(...)
-//  commitmentFeeBips()
+//  _interestTerms(...)
+//  commitmentFeeUnits()
 // ═════
 
 import '../interfaces/IWildcatMarketRevolving.sol';
@@ -37,7 +37,7 @@ contract WildcatMarketRevolving is WildcatMarket, IWildcatMarketRevolving {
   using MathUtils for uint256;
   using SafeCastLib for uint256;
 
-  uint16 internal immutable _commitmentFeeBips;
+  uint16 internal immutable _commitmentFeeUnits;
 
   uint256 internal _drawnAmount;
 
@@ -45,12 +45,12 @@ contract WildcatMarketRevolving is WildcatMarket, IWildcatMarketRevolving {
 
   // ┌─ constructor ─────
   constructor() {
-    uint16 commitmentFeeBips_;
+    uint16 commitmentFeeUnits_;
     assembly {
       // the deploying factory keeps this fee in transient data until construction finishes.
       // `caller()` is that factory. start at 0x1c to skip the selector word's 28 zero bytes;
-      // the four-byte input is `getRevolvingMarketCommitmentFeeBips()` with no arguments.
-      mstore(0, 0x0e304343) // getRevolvingMarketCommitmentFeeBips()
+      // the four-byte input is `getRevolvingMarketCommitmentFeeUnits()` with no arguments.
+      mstore(0, 0x9ea30282) // getRevolvingMarketCommitmentFeeUnits()
 
       // forward the remaining gas and copy the first return word to scratch memory at 0x00.
       if iszero(staticcall(gas(), caller(), 0x1c, 0x04, 0, 0x20)) {
@@ -64,9 +64,9 @@ contract WildcatMarketRevolving is WildcatMarket, IWildcatMarketRevolving {
       if or(lt(returndatasize(), 0x20), shr(16, mload(0))) {
         revert(0, 0)
       }
-      commitmentFeeBips_ := mload(0)
+      commitmentFeeUnits_ := mload(0)
     }
-    _commitmentFeeBips = commitmentFeeBips_;
+    _commitmentFeeUnits = commitmentFeeUnits_;
   }
 
   // ░░▒▒▓▓██ [ PRINCIPAL ACCOUNTING ] ─────────────────────────────────────────
@@ -141,55 +141,17 @@ contract WildcatMarketRevolving is WildcatMarket, IWildcatMarketRevolving {
 
   // ░░▒▒▓▓██ [ INTEREST ] ─────────────────────────────────────────────────────
 
-  // ┌─ _calculateBaseInterest ─────
-  /// @dev revolving base rate:
-  ///
-  ///      commitmentFee + annualInterest * min(drawnAmount, totalSupply) / totalSupply
-  ///
-  ///      unlike the standard market, skip accrual when closed or supply is zero.
-  ///      otherwise the commitment fee would accrue with no lenders to receive it.
-  function _calculateBaseInterest(
-    MarketState memory state,
-    uint256 timestamp
-  )
-    internal
-    view
-    override
-    returns (uint256 baseInterestRay)
-  {
-    uint256 timeDelta;
-    unchecked {
-      // accrual timestamps only move forward.
-      timeDelta = timestamp - state.lastInterestAccruedTimestamp;
-
-      // uint104 supply times the finite timestamp delta fits uint256. this is only a zero check.
-      if ((timeDelta * uint256(state.scaledTotalSupply) == 0).or(state.isClosed)) {
-        return 0;
-      }
-    }
-
-    baseInterestRay = MathUtils.calculateLinearInterestFromBips(_commitmentFeeBips, timeDelta);
-
-    uint256 drawn = _drawnAmount;
-    uint256 annualInterestBips = state.annualInterestBips;
-    unchecked {
-      // `annualInterestBips` is uint16 and drawn principal is bounded by
-      // market debt, so this product is only used as a compact nonzero check.
-      if (annualInterestBips * drawn == 0) return baseInterestRay;
-
-      uint256 annualInterestRay = MathUtils.calculateLinearInterestFromBips(annualInterestBips, timeDelta);
-      uint256 totalSupply = state.totalSupply();
-      uint256 drawnClamped = MathUtils.min(drawn, totalSupply);
-
-      // both rates fit uint16; linear accrual over the finite timestamp horizon stays below uint256.
-      baseInterestRay += MathUtils.mulDiv(annualInterestRay, drawnClamped, totalSupply);
-    }
+  // ┌─ _interestTerms ─────
+  /// @dev commitment interest applies to lender supply. drawn principal earns the utilization spread.
+  function _interestTerms(MarketState memory state) internal view override returns (uint256, uint256) {
+    if (state.isClosed || state.scaledTotalSupply == 0) return (0, 0);
+    return (uint256(_commitmentFeeUnits).rateUnitsToRay(), _drawnAmount);
   }
 
-  // ┌─ commitmentFeeBips ─────
+  // ┌─ commitmentFeeUnits ─────
   /// @inheritdoc IWildcatMarketRevolving
-  function commitmentFeeBips() external view override returns (uint256 value) {
-    value = _commitmentFeeBips;
+  function commitmentFeeUnits() external view override returns (uint256 value) {
+    value = _commitmentFeeUnits;
     assembly {
       mstore(0, value)
       return(0, 0x20)

@@ -101,7 +101,7 @@ With `AprReductionProposalValidityPeriods == 1`, execution is available during:
 Either of these paths can execute:
 
 - anyone calls `executePendingAnnualInterestBipsReduction`; or
-- the borrower calls `setAnnualInterestAndReserveRatioBips` with the exact
+- the borrower calls `setAnnualInterestUnitsAndReserveRatioBips` with the exact
   proposed APR.
 
 Both paths keep the current reserve ratio. The borrower path ignores any new

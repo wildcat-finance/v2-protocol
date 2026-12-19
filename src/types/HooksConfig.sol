@@ -490,17 +490,17 @@ library LibHooksConfig {
   ///      when disabled, return the caller's values unchanged.
   function onSetAnnualInterestAndReserveRatioBips(
     HooksConfig self,
-    uint16 annualInterestBips,
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips,
     MarketState memory state
   )
     internal
-    returns (uint16 newAnnualInterestBips, uint16 newReserveRatioBips)
+    returns (uint16 newAnnualInterestUnits, uint16 newReserveRatioBips)
   {
     if (self.useOnSetAnnualInterestAndReserveRatioBips()) {
       assembly {
         let headPointer := add(mload(0x40), 0x20)
-        mstore(headPointer, annualInterestBips)
+        mstore(headPointer, annualInterestUnits)
         mstore(add(headPointer, 0x20), reserveRatioBips)
       }
       (uint256 calldataPointer, uint256 calldataSize) = _prepareHookCalldata(
@@ -517,16 +517,16 @@ library LibHooksConfig {
           revert(0, returndatasize())
         }
 
-        newAnnualInterestBips := and(mload(0), 0xffff)
+        newAnnualInterestUnits := and(mload(0), 0xffff)
         newReserveRatioBips := and(mload(0x20), 0xffff)
       }
     } else {
-      (newAnnualInterestBips, newReserveRatioBips) = (annualInterestBips, reserveRatioBips);
+      (newAnnualInterestUnits, newReserveRatioBips) = (annualInterestUnits, reserveRatioBips);
     }
   }
 
   // ┌─ useOnSetAnnualInterestAndReserveRatioBips ─────
-  /// @dev whether to call the hook for setAnnualInterestAndReserveRatioBips.
+  /// @dev whether to call the hook for setAnnualInterestUnitsAndReserveRatioBips.
   function useOnSetAnnualInterestAndReserveRatioBips(HooksConfig hooks) internal pure returns (bool) {
     return hooks.readFlag(Bit_Enabled_SetAnnualInterestAndReserveRatioBips);
   }

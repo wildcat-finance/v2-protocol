@@ -23,7 +23,7 @@ pragma solidity 0.8.25;
 //
 //  MARKET CONFIGURATION
 //  setMaxTotalSupply(...)
-//  setAnnualInterestAndReserveRatioBips(...)
+//  setAnnualInterestUnitsAndReserveRatioBips(...)
 //  setProtocolFeeBips(...)
 //  nukeFromOrbit(...)
 // ═════
@@ -96,15 +96,15 @@ contract HooksConfigCaller {
     hooks.onSetMaxTotalSupply(maxTotalSupply, state);
   }
 
-  // ┌─ setAnnualInterestAndReserveRatioBips ─────
-  function setAnnualInterestAndReserveRatioBips(
-    uint16 annualInterestBips,
+  // ┌─ setAnnualInterestUnitsAndReserveRatioBips ─────
+  function setAnnualInterestUnitsAndReserveRatioBips(
+    uint16 annualInterestUnits,
     uint16 reserveRatioBips
   )
     external
     returns (uint16, uint16)
   {
-    return hooks.onSetAnnualInterestAndReserveRatioBips(annualInterestBips, reserveRatioBips, state);
+    return hooks.onSetAnnualInterestAndReserveRatioBips(annualInterestUnits, reserveRatioBips, state);
   }
 
   // ┌─ setProtocolFeeBips ─────

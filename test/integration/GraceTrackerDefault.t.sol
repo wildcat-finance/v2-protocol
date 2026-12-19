@@ -34,8 +34,8 @@ contract GraceTrackerDefaultTest is ProductionMatrixFixture {
   // ┌─ _delinquentCell ─────
   function _delinquentCell(uint256 model, uint32 grace, uint32 date) private returns (MatrixCell memory cell) {
     MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(model));
-    options.annualInterestBips = 1_000;
-    options.commitmentFeeBips = 0;
+    options.annualInterestUnits = 5_000;
+    options.commitmentFeeUnits = 0;
     options.delinquencyFeeBips = 0;
     options.delinquencyGracePeriod = grace;
     options.repaymentDate = date;

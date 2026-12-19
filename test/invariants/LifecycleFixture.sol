@@ -52,7 +52,7 @@ abstract contract LifecycleFixture is MarketMatrixFixture {
           m.hooksKinds,
           m.revolving,
           m.fixedTermEnds,
-          m.commitmentFeeBips,
+          m.commitmentFeeUnits,
           actors
         )
       )

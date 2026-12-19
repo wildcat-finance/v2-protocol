@@ -8,6 +8,7 @@ const { AbiCoder, getCreateAddress, toBeHex } = require("ethers");
 const { assertActivationPlan, runApplyRun } = require("../factory-inventory");
 const { buildHandoff, validateHandoff } = require("../generate-handoff");
 const { buildRehearsalPlan, assertRehearsalPlan } = require("../sepolia-v2-5-fix-rotation");
+const { historicalArtifacts, mockHistoricalInputs } = require("./helpers/historical-rotation");
 const { loadReusedDeployments } = require("../reused-deployments");
 const { kycV2Deployments, validateKycRoleProvider } = require("../role-provider-factories");
 const rotation = require("../../deployments/sepolia/v2.5.9.json");
@@ -66,7 +67,7 @@ const combined = require("../../deployments/sepolia/plan-v2.5.10.json");
 const { canonicalAddresses: previous } = require("../../deployments/sepolia/handoff-v2.5.9.json");
 const combinedOptions = { ...options, rotation: release, reusedDeployments: loadReusedDeployments(release) };
 
-test("v2.5.10 rotates the remediated core and deploys KYC infrastructure without a policy", () => {
+test("v2.5.10 rotates the remediated core and deploys KYC infrastructure without a policy", (t) => {
   assertActivationPlan(combined, "sepolia", combinedOptions);
   const { transactions } = combined;
   assert.equal(combined.chainId, 11155111);
@@ -91,8 +92,11 @@ test("v2.5.10 rotates the remediated core and deploys KYC infrastructure without
       frozenPlan.transactions.find((tx) => tx.output === output).initCode);
   }
   assert.deepEqual(release.retirementTargets, []);
+  const ceremony = require("../../deployments/sepolia/ceremony-v2.5.10-eoa.json");
+  const recordedPlan = JSON.parse(ceremony.payload.artifacts.plan.json);
+  mockHistoricalInputs(t, release, historicalArtifacts(release, recordedPlan));
   const rehearsal = buildRehearsalPlan(combined);
-  assertRehearsalPlan(rehearsal, combined);
+  assertRehearsalPlan(rehearsal, recordedPlan);
 });
 
 test("v2.5.10 rejects KYC cards bound to superseded factories, the pilot, or another administrator", () => {

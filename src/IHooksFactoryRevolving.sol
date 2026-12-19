@@ -9,7 +9,7 @@ pragma solidity 0.8.25;
 //  MARKET DEPLOYMENT
 //  deployMarket(...)
 //  deployMarketAndHooks(...)
-//  getRevolvingMarketCommitmentFeeBips()
+//  getRevolvingMarketCommitmentFeeUnits()
 // ═════
 
 import './IHooksFactory.sol';
@@ -21,7 +21,7 @@ import './interfaces/WildcatStructsAndEnums.sol';
 /// @notice standard hooks-template and instance registry with revolving-market deployment data.
 ///
 /// @dev `marketData` belongs to the factory, not the hooks instance. the current encoding is
-///      `abi.encode(uint8(1), uint16 commitmentFeeBips)`.
+///      `abi.encode(uint8(2), uint16 commitmentFeeUnits)`.
 interface IHooksFactoryRevolving is IHooksFactoryBase {
   // ░░▒▒▓▓██ [ ERRORS ] ───────────────────────────────────────────────────────
 
@@ -31,13 +31,13 @@ interface IHooksFactoryRevolving is IHooksFactoryBase {
   /// @dev `marketData` uses a version this factory does not understand.
   error UnsupportedMarketDataVersion();
 
-  /// @dev the commitment fee exceeds 10,000 bips.
-  error InvalidCommitmentFeeBips();
+  /// @dev the commitment fee exceeds 50,000 rate units.
+  error InvalidCommitmentFeeUnits();
 
   // ░░▒▒▓▓██ [ EVENTS ] ───────────────────────────────────────────────────────
 
   /// @notice emitted with the fixed commitment fee captured by a new revolving market.
-  event RevolvingMarketDeployed(address indexed market, uint256 commitmentFeeBips);
+  event RevolvingMarketDeployed(address indexed market, uint16 commitmentFeeUnits);
 
   // ░░▒▒▓▓██ [ MARKET DEPLOYMENT ] ────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ interface IHooksFactoryRevolving is IHooksFactoryBase {
   ///      hooks and market, fee arguments must match the template, and `salt` binds to the caller.
   ///
   /// @param hooksData  opaque data forwarded to the hooks instance.
-  /// @param marketData `abi.encode(uint8 version, uint16 commitmentFeeBips)`; current version is 1.
+  /// @param marketData `abi.encode(uint8 version, uint16 commitmentFeeUnits)`; current version is 2.
   function deployMarket(
     DeployMarketInputs calldata parameters,
     bytes calldata hooksData,
@@ -77,9 +77,9 @@ interface IHooksFactoryRevolving is IHooksFactoryBase {
     external
     returns (address market, address hooks);
 
-  // ┌─ getRevolvingMarketCommitmentFeeBips ─────
+  // ┌─ getRevolvingMarketCommitmentFeeUnits ─────
   /// @notice commitment fee for the revolving market currently being constructed.
   ///
   /// @dev only valid during market deployment; it reverts after transient state is cleared.
-  function getRevolvingMarketCommitmentFeeBips() external view returns (uint16);
+  function getRevolvingMarketCommitmentFeeUnits() external view returns (uint16);
 }

@@ -71,7 +71,7 @@ pragma solidity 0.8.25;
 
 import { Vm } from 'forge-std/Vm.sol';
 import { MarketMatrixHandler } from './MarketMatrixHandler.sol';
-import { LifecycleOracle, LifecycleReference } from './LifecycleOracle.sol';
+import { LifecycleOracle } from './LifecycleOracle.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
 import { MathUtils } from 'src/libraries/MathUtils.sol';
 import { WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
@@ -85,7 +85,6 @@ import { AccountWithdrawalStatus } from 'src/libraries/Withdrawal.sol';
 ///      scheduled exit differ; don't fork a second copy of the general-purpose handler.
 contract LifecycleHandler is MarketMatrixHandler {
   using MathUtils for uint256;
-  LifecycleReference internal immutable referenceModel = new LifecycleReference();
 
   struct Coverage {
     uint256 writes;
@@ -134,7 +133,7 @@ contract LifecycleHandler is MarketMatrixHandler {
     uint8[] memory hooksKinds_,
     bool[] memory revolving_,
     uint32[] memory fixedTermEnds_,
-    uint16[] memory commitmentFeeBips_,
+    uint16[] memory commitmentFeeUnits_,
     address[] memory actors_
   )
     MarketMatrixHandler(
@@ -145,7 +144,7 @@ contract LifecycleHandler is MarketMatrixHandler {
       hooksKinds_,
       revolving_,
       fixedTermEnds_,
-      commitmentFeeBips_,
+      commitmentFeeUnits_,
       actors_
     )
   {
@@ -157,7 +156,7 @@ contract LifecycleHandler is MarketMatrixHandler {
           period: m.repaymentPeriod(),
           grace: m.delinquencyGracePeriod(),
           penaltyBips: m.delinquencyFeeBips(),
-          commitmentBips: commitmentFeeBips[i],
+          commitmentUnits: commitmentFeeUnits[i],
           revolving: revolving[i]
         })
       );
@@ -303,18 +302,18 @@ contract LifecycleHandler is MarketMatrixHandler {
   }
 
   // ┌─ changeApr ─────
-  function changeApr(uint256 cellSeed, uint256 bipsSeed, uint256 ratioSeed) external {
+  function changeApr(uint256 cellSeed, uint256 unitsSeed, uint256 ratioSeed) external {
     uint256 i = cellSeed % markets.length;
     WildcatMarket m = markets[i];
     MarketState memory beforeState = m.currentState();
     bool forbidden = beforeState.isClosed || (_inRepayment(i) && beforeState.liquidityRequired() > m.totalAssets());
-    uint16 rate = uint16(_bound(bipsSeed, 1, 2_000));
+    uint16 rate = uint16(_bound(unitsSeed, 1, 10_000));
     uint16 ratio = ratioSeed % 2 == 0 ? 10_000 : 0;
     (bool success,) = _callAs(
       i,
       _borrower(),
       address(m),
-      abi.encodeCall(WildcatMarketConfig.setAnnualInterestAndReserveRatioBips, (rate, ratio))
+      abi.encodeCall(WildcatMarketConfig.setAnnualInterestUnitsAndReserveRatioBips, (rate, ratio))
     );
     if (forbidden) _check(i, !success, 31);
   }
@@ -649,7 +648,7 @@ contract LifecycleHandler is MarketMatrixHandler {
     bool funded = m.totalAssets() >= nowState.totalDebts();
     _check(i, nowState.isClosed == (manualClose || old.state.isClosed || (_inRepayment(i) && funded)), 9);
     if (nowState.isClosed) {
-      _check(i, nowState.annualInterestBips == 0 && !nowState.isDelinquent && nowState.timeDelinquent == 0, 10);
+      _check(i, nowState.annualInterestUnits == 0 && !nowState.isDelinquent && nowState.timeDelinquent == 0, 10);
       _check(i, _drawnAmountIfRevolving(i) == 0, 11);
     } else {
       _check(i, nowState.timeDelinquent == p.state.timeDelinquent, 12);

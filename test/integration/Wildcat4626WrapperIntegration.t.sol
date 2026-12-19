@@ -257,7 +257,7 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     parameters.wrapperFactory = address(fixture.wrapperFactory);
     parameters.maxTotalSupply = type(uint104).max;
     parameters.protocolFeeBips = 1_000;
-    parameters.annualInterestBips = 1_000;
+    parameters.annualInterestUnits = 5_000;
     parameters.delinquencyFeeBips = 1_000;
     parameters.withdrawalBatchDuration = 1 days;
     parameters.reserveRatioBips = 2_000;
@@ -281,7 +281,7 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     inputs.namePrefix = 'Wildcat ';
     inputs.symbolPrefix = 'WC';
     inputs.maxTotalSupply = type(uint104).max;
-    inputs.annualInterestBips = 1_000;
+    inputs.annualInterestUnits = 5_000;
     inputs.delinquencyFeeBips = 1_000;
     inputs.withdrawalBatchDuration = 1 days;
     inputs.reserveRatioBips = 2_000;
@@ -459,6 +459,14 @@ contract Wildcat4626WrapperIntegrationTest is TestKernel {
     Fixture memory fixture = _newFixture(HooksKind.OpenTerm, false);
     _deposit(fixture, Lender, 1e18);
     vm.warp(vm.getBlockTimestamp() + 90 days);
+
+    MockRoleProvider pullProvider = MockRoleProvider(_deployCode('test/mocks/MockRoleProvider.sol:MockRoleProvider'));
+    pullProvider.setIsPullProvider(true);
+    vm.prank(Borrower);
+    fixture.hooks.addRoleProvider(address(pullProvider), type(uint32).max);
+
+    vm.expectCall(address(pullProvider), abi.encodeWithSelector(MockRoleProvider.getCredential.selector), 0);
+    vm.prank(Lender);
     Wildcat4626Wrapper wrapper = _deployWrapper(fixture, false);
     assertEq(fixture.market.registeredWrapper(), address(wrapper), 'late canonical registration');
     assertEq(

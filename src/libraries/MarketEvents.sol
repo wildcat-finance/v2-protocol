@@ -13,7 +13,7 @@ pragma solidity 0.8.25;
 //
 //  CONFIGURATION
 //  emit_MaxTotalSupplyUpdated(...)
-//  emit_AnnualInterestAndReserveRatioBipsUpdated(...)
+//  emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(...)
 //  emit_ProtocolFeeBipsUpdated(...)
 //
 //  TOKEN ACCOUNTING
@@ -143,21 +143,21 @@ function emit_MaxTotalSupplyUpdated(address eventCaller, uint256 previousMaxTota
   }
 }
 
-// ┌─ emit_AnnualInterestAndReserveRatioBipsUpdated ─────
-function emit_AnnualInterestAndReserveRatioBipsUpdated(
+// ┌─ emit_AnnualInterestUnitsAndReserveRatioBipsUpdated ─────
+function emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
   address eventCaller,
-  uint256 previousAnnualInterestBips,
-  uint256 newAnnualInterestBips,
+  uint256 previousAnnualInterestUnits,
+  uint256 newAnnualInterestUnits,
   uint256 previousReserveRatioBips,
   uint256 newReserveRatioBips
 ) {
   assembly {
     let dst := mload(0x40)
-    mstore(dst, previousAnnualInterestBips)
-    mstore(add(dst, 0x20), newAnnualInterestBips)
+    mstore(dst, previousAnnualInterestUnits)
+    mstore(add(dst, 0x20), newAnnualInterestUnits)
     mstore(add(dst, 0x40), previousReserveRatioBips)
     mstore(add(dst, 0x60), newReserveRatioBips)
-    log2(dst, 0x80, 0xe829464a47e4f00b1c8c879651d6d9f8238513fdd4721d8f8a0a93531a939e80, eventCaller)
+    log2(dst, 0x80, 0x38d6421a8fa3c8b1735a2694c6fc74c16560269308437bcc568d4beccc622f92, eventCaller)
   }
 }
 

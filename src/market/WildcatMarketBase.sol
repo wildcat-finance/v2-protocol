@@ -52,10 +52,10 @@ pragma solidity 0.8.25;
 //  _allocateTransition()
 //  _calculateTransition(...)
 //  _accrueTransition(...)
-//  _updateScaleFactorAndFees(...)
-//  _calculateBaseInterest(...)
+//  _interestTerms(...)
 //
 //  BATCH FUNDING
+//  _checkpointedPendingBatch(...)
 //  _commitTransitionBatch(...)
 //  _closeOrQueueWithdrawalBatch(...)
 //  _payTransitionBatch(...)
@@ -102,12 +102,12 @@ pragma solidity 0.8.25;
 //  _runtimeConstant(...)
 // ═════
 
+import { MarketAccrual } from './MarketAccrual.sol';
 import '../ReentrancyGuard.sol';
 import '../spherex/SphereXProtectedRegisteredBase.sol';
 import '../interfaces/IMarketEventsAndErrors.sol';
 import '../interfaces/IWildcatArchController.sol';
 import '../IHooksFactory.sol';
-import '../libraries/FeeMath.sol';
 import '../libraries/MarketLifecycle.sol';
 import '../libraries/BoolUtils.sol';
 import '../libraries/MarketErrors.sol';
@@ -126,7 +126,6 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   using MathUtils for uint256;
   using FunctionTypeCasts for *;
   using LibERC20 for address;
-  using MarketLifecycleLib for MarketLifecycle;
   using MarketLifecycleLib for MarketState;
 
   // ░░▒▒▓▓██ [ MARKET CONFIG ] ────────────────────────────────────────────────
@@ -186,6 +185,10 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
 
   // ░░▒▒▓▓██ [ MARKET STATE ] ─────────────────────────────────────────────────
 
+  /// @dev four transient words for the pending batch paired with the stored market state.
+  ///      first four bytes of keccak256("wildcat.market.checkpointedWithdrawalBatch").
+  uint256 private constant _CHECKPOINTED_BATCH_SLOT = 0x39bd5948;
+
   MarketState internal _state;
 
   mapping(address => Account) internal _accounts;
@@ -210,6 +213,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     // and zero a second copy just to change the return type.
     MarketParameters memory parameters = _getMarketParameters.asReturnsMarketParameters()();
     if (parameters.borrower == address(0)) revert InvalidBorrower();
+    if (parameters.annualInterestUnits > RATE_SCALE) revertWithSelector(AnnualInterestUnitsTooHigh_ErrorSelector);
     uint256 date = parameters.repaymentDate;
     uint256 period = parameters.repaymentPeriod;
     // both terms came from uint32 fields, so evaluating date + period eagerly cannot overflow.
@@ -233,7 +237,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       // slots 1 and 2 start at zero. only initialize the nonzero state slots.
       uint256 maxTotalSupply = parameters.maxTotalSupply;
       uint256 reserveRatioBips = parameters.reserveRatioBips;
-      uint256 annualInterestBips = parameters.annualInterestBips;
+      uint256 annualInterestUnits = parameters.annualInterestUnits;
       uint256 protocolFeeBips = parameters.protocolFeeBips;
 
       assembly {
@@ -250,14 +254,14 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
         // [4:8] | lastInterestAccruedTimestamp
         // [8:22] | scaleFactor = 1e27
         // [22:24] | reserveRatioBips
-        // [24:26] | annualInterestBips
+        // [24:26] | annualInterestUnits
         // [26:28] | protocolFeeBips
         // [28:32] | timeDelinquent = 0
 
         let slot3 :=
           or(
             or(or(shl(0xc0, timestamp()), shl(0x50, RAY)), shl(0x40, reserveRatioBips)),
-            or(shl(0x30, annualInterestBips), shl(0x20, protocolFeeBips))
+            or(shl(0x30, annualInterestUnits), shl(0x20, protocolFeeBips))
           )
 
         sstore(add(_state.slot, 3), slot3)
@@ -466,11 +470,11 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   // ┌─ acceptBorrowerTransferWithLimits ─────
   /// @notice accept the transfer if APR, net debt, and gross debt are at or below the caller's limits.
   ///
-  /// @param maxAnnualInterestBips cap on `currentState().annualInterestBips`, in basis points.
-  /// @param maxNetDebt            cap on the shortfall in underlying units. net debt is zero when assets cover debt.
-  /// @param maxTotalDebts         cap on lender claims plus accrued protocol fees, in underlying units.
+  /// @param maxAnnualInterestUnits cap on the nominal annual lender rate, in units of 20 ppm.
+  /// @param maxNetDebt             cap on the shortfall in underlying units. net debt is zero when assets cover debt.
+  /// @param maxTotalDebts          cap on lender claims plus accrued protocol fees, in underlying units.
   function acceptBorrowerTransferWithLimits(
-    uint16 maxAnnualInterestBips,
+    uint256 maxAnnualInterestUnits,
     uint256 maxNetDebt,
     uint256 maxTotalDebts
   )
@@ -487,7 +491,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     _calculateTransition(next, assets, _runtimeConstant(1) != 0);
     uint256 debts = next.state.totalDebts();
     if (
-      next.state.annualInterestBips > maxAnnualInterestBips || debts > maxTotalDebts
+      next.state.annualInterestUnits > maxAnnualInterestUnits || debts > maxTotalDebts
         || debts.satSub(assets) > maxNetDebt
     ) {
       revertWithSelector(BorrowerTransferLimitsExceeded_ErrorSelector);
@@ -793,14 +797,14 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     bool expiryPending = state.hasPendingExpiredBatch();
     if (state.pendingWithdrawalExpiry != 0) {
       next.batchExpiry = state.pendingWithdrawalExpiry;
-      next.batch = _withdrawalData.batches[next.batchExpiry];
+      next.batch = _checkpointedPendingBatch(next.batchExpiry);
     }
     while (true) {
       uint256 target = block.timestamp;
       if (datePending.and(date < target)) target = date;
       if (deadlinePending.and(deadline < target)) target = deadline;
       if (expiryPending.and(next.batchExpiry < target)) target = next.batchExpiry;
-      _accrueTransition(next, target);
+      _accrueTransition(next, target, historicalAssets);
       if (datePending.and(target == date)) {
         datePending = false;
         if (!state.isClosed) {
@@ -845,60 +849,78 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     ) {
       _previewAutomaticClosure(next, currentAssets, block.timestamp);
     }
+    state.isDelinquent = state.liquidityRequired() > currentAssets;
   }
 
   // ┌─ _accrueTransition ─────
-  function _accrueTransition(LifecycleTransition memory next, uint256 timestamp) internal view {
+  function _accrueTransition(LifecycleTransition memory next, uint256 timestamp, uint256 assets) internal view {
     MarketState memory state = next.state;
-    next.lifecycle.accrueGraceTrackerDefault(state, timestamp, delinquencyGracePeriod);
     if (timestamp == state.lastInterestAccruedTimestamp) return;
 
-    // LifecycleTransition already allocated four records. fill the next slot in place.
+    (uint256 supplyRateRay, uint256 drawn) = _interestTerms(state);
+    MarketAccrual.AccrualTerms memory terms = MarketAccrual.AccrualTerms({
+      supplyRateRay: supplyRateRay,
+      drawn: drawn,
+      delinquencyGracePeriod: delinquencyGracePeriod,
+      delinquencyFeeBips: delinquencyFeeBips,
+      repaymentDate: repaymentDate()
+    });
     LifecycleAccrual memory a = next.accruals[next.accrualCount++];
     a.from = state.lastInterestAccruedTimestamp;
     a.to = timestamp.toUint32();
-    (a.baseInterestRay, a.delinquencyFeeRay, a.protocolFee) = _updateScaleFactorAndFees(state, timestamp);
+    (
+      state.accruedProtocolFees,
+      state.isDelinquent,
+      state.timeDelinquent,
+      next.lifecycle.defaultedAt,
+      state.scaleFactor,
+      a.baseInterestRay,
+      a.delinquencyFeeRay,
+      a.protocolFee
+    ) = MarketAccrual(factory).calculateMarketAccrual(state, next.lifecycle, a.to, assets, terms);
     a.scaleFactor = state.scaleFactor;
+    state.lastInterestAccruedTimestamp = a.to;
   }
 
-  // ┌─ _updateScaleFactorAndFees ─────
-  function _updateScaleFactorAndFees(
-    MarketState memory state,
-    uint256 timestamp
-  )
-    internal
-    view
-    returns (uint256 baseInterestRay, uint256 delinquencyFeeRay, uint256 protocolFee)
-  {
-    baseInterestRay = _calculateBaseInterest(state, timestamp);
-    if (state.protocolFeeBips > 0) protocolFee = state.applyProtocolFee(baseInterestRay);
-    uint256 timeDelta = timestamp - state.lastInterestAccruedTimestamp;
-    uint256 penaltyTime = state.updateTimeDelinquentAndGetPenaltyTime(delinquencyGracePeriod, timeDelta);
-    uint256 date = repaymentDate();
-    if ((date != 0).and(state.lastInterestAccruedTimestamp >= date).and(state.isDelinquent)) {
-      penaltyTime = timeDelta;
-    }
-    if ((penaltyTime > 0).and(delinquencyFeeBips > 0)) {
-      delinquencyFeeRay = MathUtils.calculateLinearInterestFromBips(delinquencyFeeBips, penaltyTime);
-    }
-    uint256 scale = state.scaleFactor;
-    state.scaleFactor = (scale + scale.rayMul(baseInterestRay + delinquencyFeeRay)).toUint112();
-    state.lastInterestAccruedTimestamp = timestamp.toUint32();
-  }
-
-  // ┌─ _calculateBaseInterest ─────
-  /// @dev revolving markets override only the base rate; fees and penalty timing stay shared.
-  function _calculateBaseInterest(MarketState memory state, uint256 timestamp) internal view virtual returns (uint256) {
-    return state.calculateBaseInterest(timestamp);
+  // ┌─ _interestTerms ─────
+  /// @dev annual supply rate in ray and fixed drawn principal earning the utilization spread.
+  function _interestTerms(MarketState memory state) internal view virtual returns (uint256, uint256) {
+    return (uint256(state.annualInterestUnits).rateUnitsToRay(), 0);
   }
 
   // ░░▒▒▓▓██ [ BATCH FUNDING ] ────────────────────────────────────────────────
+
+  // ┌─ _checkpointedPendingBatch ─────
+  /// @dev callback views replay from `_state`. use the batch from that same checkpoint until
+  ///      the market writes the matching totals.
+  function _checkpointedPendingBatch(uint32 expiry) private view returns (WithdrawalBatch memory batch) {
+    uint256 totalPlusOne;
+    assembly ('memory-safe') {
+      totalPlusOne := tload(_CHECKPOINTED_BATCH_SLOT)
+    }
+    if (totalPlusOne == 0) return _withdrawalData.batches[expiry];
+
+    assembly ('memory-safe') {
+      mstore(batch, sub(totalPlusOne, 1))
+      mstore(add(batch, 0x20), tload(add(_CHECKPOINTED_BATCH_SLOT, 1)))
+      mstore(add(batch, 0x40), tload(add(_CHECKPOINTED_BATCH_SLOT, 2)))
+      mstore(add(batch, 0x60), tload(add(_CHECKPOINTED_BATCH_SLOT, 3)))
+    }
+  }
 
   // ┌─ _commitTransitionBatch ─────
   function _commitTransitionBatch(LifecycleTransition memory next, bool expired) internal {
     uint32 expiry = next.batchExpiry;
     WithdrawalBatch memory previous = _withdrawalData.batches[expiry];
     WithdrawalBatch memory batch = next.batch;
+
+    // adding one to the uint128 total distinguishes an empty batch from an inactive snapshot.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, add(mload(previous), 1))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 1), mload(add(previous, 0x20)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 2), mload(add(previous, 0x40)))
+      tstore(add(_CHECKPOINTED_BATCH_SLOT, 3), mload(add(previous, 0x60)))
+    }
     if (batch.scaledAmountBurned != previous.scaledAmountBurned) {
       uint128 paid = batch.normalizedAmountPaid - previous.normalizedAmountPaid;
       emit_Transfer(address(this), _runtimeConstant(address(0)), paid);
@@ -1045,8 +1067,8 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
   ///      never give an arbitrary hook a veto over the scheduled obligation.
   function _commitAutomaticClosure(uint256 timestamp) internal {
     _onCloseMarket();
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      borrower(), _state.annualInterestBips, 0, _state.reserveRatioBips, 10_000
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      msg.sender, _state.annualInterestUnits, 0, _state.reserveRatioBips, 10_000
     );
     emit_MarketClosed(borrower(), timestamp);
   }
@@ -1074,10 +1096,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     // a direct transfer can exceed uint152. saturate instead of bricking every state write.
     // the uint104/uint112/uint128 accounting fields keep every payable liability below uint152,
     // so saturation preserves the economically relevant balance.
-    uint256 checkpointedTotalAssets;
-    if ((state.pendingWithdrawalExpiry != 0).or(repaymentDate() != 0)) {
-      checkpointedTotalAssets = MathUtils.min(currentTotalAssets, type(uint152).max);
-    }
+    uint256 checkpointedTotalAssets = MathUtils.min(currentTotalAssets, type(uint152).max);
 
     {
       bool isClosed = state.isClosed;
@@ -1125,7 +1144,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
     {
       uint256 timeDelinquent = state.timeDelinquent;
       uint256 protocolFeeBips = state.protocolFeeBips;
-      uint256 annualInterestBips = state.annualInterestBips;
+      uint256 annualInterestUnits = state.annualInterestUnits;
       uint256 reserveRatioBips = state.reserveRatioBips;
       uint256 scaleFactor = state.scaleFactor;
       uint256 lastInterestAccruedTimestamp = state.lastInterestAccruedTimestamp;
@@ -1135,7 +1154,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
         // [4:8] | state.lastInterestAccruedTimestamp
         // [8:22] | state.scaleFactor
         // [22:24] | state.reserveRatioBips
-        // [24:26] | state.annualInterestBips
+        // [24:26] | state.annualInterestUnits
         // [26:28] | protocolFeeBips
         // [28:32] | state.timeDelinquent
         let slot3 :=
@@ -1144,7 +1163,7 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
             or(
               or(
                 or(or(shl(0xc0, lastInterestAccruedTimestamp), shl(0x50, scaleFactor)), shl(0x40, reserveRatioBips)),
-                or(shl(0x30, annualInterestBips), shl(0x20, protocolFeeBips))
+                or(shl(0x30, annualInterestUnits), shl(0x20, protocolFeeBips))
               ),
               timeDelinquent
             )
@@ -1153,13 +1172,17 @@ contract WildcatMarketBase is SphereXProtectedRegisteredBase, ReentrancyGuard, I
       }
     }
     _state.withdrawalRemainder = state.withdrawalRemainder;
+
+    // the next call in this transaction can read the batch from storage again.
+    assembly ('memory-safe') {
+      tstore(_CHECKPOINTED_BATCH_SLOT, 0)
+    }
     emit_StateUpdated(state.scaleFactor, isDelinquent);
   }
 
   // ┌─ _checkpointedTotalAssets ─────
-  /// @dev last asset balance committed while a current batch existed or repayment terms were enabled.
-  ///      the uint152 value uses spare high bits in state slots zero and three; MarketState layout
-  ///      and the hook ABI stay unchanged.
+  /// @dev last asset balance committed at a market action.
+  ///      stored in the spare high bits of state slots zero and three.
   function _checkpointedTotalAssets() internal view returns (uint256 value) {
     assembly {
       value := or(shr(0x88, sload(_state.slot)), shl(0x78, shr(0xe0, sload(add(_state.slot, 3)))))

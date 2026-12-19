@@ -32,6 +32,7 @@ pragma solidity 0.8.25;
 //  test_deployHooksInstance_RejectsInvalidPathsAcrossFactories()
 //
 //  MARKET DEPLOYMENT
+//  test_deploymentRateUnitsHaveDistinctWireSignatures()
 //  test_deployMarket_PreservesConfigurationHooksAndFeesAcrossFactories()
 //  test_deployMarket_UsesCurrentArchControllerSphereXEngineAcrossFactories()
 //  test_deployMarketAndHooks_IndexesBothDeploymentsAcrossFactories()
@@ -70,6 +71,7 @@ import { IHooksFactoryEventsAndErrors } from 'src/IHooksFactory.sol';
 import { IHooksFactoryRevolving } from 'src/IHooksFactoryRevolving.sol';
 import { WildcatArchController } from 'src/WildcatArchController.sol';
 import { WildcatBorrowerIdentityRegistry } from 'src/WildcatBorrowerIdentityRegistry.sol';
+import { IHooks } from 'src/access/IHooks.sol';
 import { OpenTermHooks } from 'src/access/OpenTermHooks.sol';
 import { CreateProviderInputs } from 'src/access/ProviderStructs.sol';
 import { ExistingProviderInputs } from 'src/access/ProviderStructs.sol';
@@ -582,6 +584,23 @@ contract HooksFactoriesTest is TestKernel {
 
   // ░░▒▒▓▓██ [ MARKET DEPLOYMENT ] ────────────────────────────────────────────
 
+  // ┌─ test_deploymentRateUnitsHaveDistinctWireSignatures ─────
+  /// @dev v2.5.10 deployment inputs, hook initialization, and event topics encoded whole bips.
+  function test_deploymentRateUnitsHaveDistinctWireSignatures() external pure {
+    assertTrue(IHooksFactory.deployMarket.selector != 0xd2c68a91);
+    assertTrue(IHooksFactory.deployMarketAndHooks.selector != 0xf3a02965);
+    assertTrue(IHooks.onCreateMarket.selector != 0xe79a0b85);
+    assertTrue(
+      IHooksFactoryEventsAndErrors.MarketDeploymentConfig.selector
+        != keccak256(
+          'MarketDeploymentConfig(address,uint256,uint256,uint256,uint256,uint256,uint256,address,uint256,address,uint256)'
+        )
+    );
+    assertTrue(
+      IHooksFactoryRevolving.RevolvingMarketDeployed.selector != keccak256('RevolvingMarketDeployed(address,uint256)')
+    );
+  }
+
   // ┌─ test_deployMarket_PreservesConfigurationHooksAndFeesAcrossFactories ─────
   function test_deployMarket_PreservesConfigurationHooksAndFeesAcrossFactories() external {
     Fixture memory fixture = _newFixture();
@@ -622,7 +641,7 @@ contract HooksFactoriesTest is TestKernel {
       emit IHooksFactoryEventsAndErrors.MarketDeploymentConfig(
         expectedMarket,
         parameters.maxTotalSupply,
-        parameters.annualInterestBips,
+        parameters.annualInterestUnits,
         parameters.delinquencyFeeBips,
         parameters.withdrawalBatchDuration,
         parameters.reserveRatioBips,
@@ -636,7 +655,7 @@ contract HooksFactoriesTest is TestKernel {
       emit IHooksFactoryEventsAndErrors.MarketHooksData(expectedMarket, hooksData);
       if (kind == FactoryKind.Revolving) {
         vm.expectEmit(address(factory));
-        emit IHooksFactoryRevolving.RevolvingMarketDeployed(expectedMarket, 100);
+        emit IHooksFactoryRevolving.RevolvingMarketDeployed(expectedMarket, 500);
       }
 
       address marketAddress = _deployMarket(kind, factory, parameters, hooksData, salt, fees.asset, fees.amount);
@@ -660,7 +679,7 @@ contract HooksFactoriesTest is TestKernel {
       assertTrue(OpenTermHooks(hooksInstance).getHookedMarket(marketAddress).isHooked);
       assertEq(uint256(OpenTermHooks(hooksInstance).getHookedMarket(marketAddress).minimumDeposit), 77);
       if (kind == FactoryKind.Revolving) {
-        assertEq(WildcatMarketRevolving(marketAddress).commitmentFeeBips(), 100);
+        assertEq(WildcatMarketRevolving(marketAddress).commitmentFeeUnits(), 500);
       }
     }
   }
@@ -724,7 +743,7 @@ contract HooksFactoriesTest is TestKernel {
       assertEq(WildcatMarket(market).hooks().hooksAddress(), hooksInstance);
       assertEq(uint256(OpenTermHooks(hooksInstance).getHookedMarket(market).minimumDeposit), 88);
       if (kind == FactoryKind.Revolving) {
-        assertEq(WildcatMarketRevolving(market).commitmentFeeBips(), 100);
+        assertEq(WildcatMarketRevolving(market).commitmentFeeUnits(), 500);
       }
     }
   }
@@ -993,9 +1012,9 @@ contract HooksFactoriesTest is TestKernel {
     vm.expectRevert(IHooksFactoryRevolving.InvalidMarketData.selector);
     factory.deployMarket(parameters, '', abi.encodePacked(uint8(1), uint16(100)), salt, address(0), 0);
     vm.expectRevert(IHooksFactoryRevolving.UnsupportedMarketDataVersion.selector);
-    factory.deployMarket(parameters, '', abi.encode(uint8(2), uint16(100)), salt, address(0), 0);
-    vm.expectRevert(IHooksFactoryRevolving.InvalidCommitmentFeeBips.selector);
-    factory.deployMarket(parameters, '', abi.encode(uint8(1), uint16(10_001)), salt, address(0), 0);
+    factory.deployMarket(parameters, '', abi.encode(uint8(1), uint16(100)), salt, address(0), 0);
+    vm.expectRevert(IHooksFactoryRevolving.InvalidCommitmentFeeUnits.selector);
+    factory.deployMarket(parameters, '', abi.encode(uint8(2), uint16(50_005)), salt, address(0), 0);
     assertEq(factory.getMarketsForHooksTemplateCount(fixture.firstTemplate), 0);
 
     uint256 previousNonce = factory.getHooksInstanceDeploymentNonce(address(this));
@@ -1010,7 +1029,7 @@ contract HooksFactoriesTest is TestKernel {
   function test_revolvingCommitmentFeeGetter_RejectsOutsideDeployment() external {
     Fixture memory fixture = _newFixture();
     vm.expectRevert();
-    IHooksFactoryRevolving(address(fixture.revolvingFactory)).getRevolvingMarketCommitmentFeeBips();
+    IHooksFactoryRevolving(address(fixture.revolvingFactory)).getRevolvingMarketCommitmentFeeUnits();
   }
 
   // ┌─ _deployMarket ─────
@@ -1031,7 +1050,7 @@ contract HooksFactoriesTest is TestKernel {
     }
     return IHooksFactoryRevolving(address(factory))
       .deployMarket(
-        parameters, hooksData, abi.encode(uint8(1), uint16(100)), salt, originationFeeAsset, originationFeeAmount
+        parameters, hooksData, abi.encode(uint8(2), uint16(500)), salt, originationFeeAsset, originationFeeAmount
       );
   }
 
@@ -1060,7 +1079,7 @@ contract HooksFactoriesTest is TestKernel {
         '',
         parameters,
         hooksData,
-        abi.encode(uint8(1), uint16(100)),
+        abi.encode(uint8(2), uint16(500)),
         salt,
         originationFeeAsset,
         originationFeeAmount
@@ -1081,7 +1100,7 @@ contract HooksFactoriesTest is TestKernel {
       namePrefix: 'Wildcat ',
       symbolPrefix: 'wc',
       maxTotalSupply: 1_000_000e18,
-      annualInterestBips: 1_000,
+      annualInterestUnits: 5_000,
       delinquencyFeeBips: 100,
       withdrawalBatchDuration: 1 days,
       reserveRatioBips: 1_000,

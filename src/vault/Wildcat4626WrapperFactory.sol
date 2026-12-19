@@ -22,7 +22,6 @@ pragma solidity 0.8.25;
 //
 //  WRAPPER DEPLOYMENT
 //  createWrapper(...)
-//  _validateTransferPolicy(...)
 //
 //  WRAPPER DISCOVERY
 //  wrapperForMarket(...)
@@ -177,31 +176,23 @@ contract Wildcat4626WrapperFactory {
     if (rounding != FloorRounding) revert UnsupportedMarketRounding(market, rounding);
 
     if (!archController.isRegisteredMarket(market)) revert NotRegisteredMarket(market);
-    if (_validateTransferPolicy(market)) revert MarketTransfersDisabled(market);
+    IMarketTransferPolicy transferPolicy = IMarketTransferPolicy(IWrapperAwareMarket(market).hooks().hooksAddress());
+    try transferPolicy.isMarketTransferDisabled(market) returns (bool transfersDisabled) {
+      if (transfersDisabled) revert MarketTransfersDisabled(market);
+    } catch {
+      revert UnsupportedMarketTransferPolicy(market, address(transferPolicy));
+    }
 
     wrapper = address(new Wildcat4626Wrapper(market));
     _wrapperForMarket[market] = wrapper;
     IHooksFactoryBase(INukeProtectionMarket(market).factory()).registerNukeProtectedAccount(market, wrapper);
     IWrapperAwareMarket(market).registerWrapper(wrapper);
 
-    emit WrapperDeployed(market, wrapper);
-  }
-
-  // ┌─ _validateTransferPolicy ─────
-  function _validateTransferPolicy(address market) internal view returns (bool) {
-    HooksConfig marketHooks = IWrapperAwareMarket(market).hooks();
-    address hooksAddress = marketHooks.hooksAddress();
-    IMarketTransferPolicy transferPolicy = IMarketTransferPolicy(hooksAddress);
-    try transferPolicy.isMarketTransferDisabled(market) returns (bool transfersDisabled) {
-      // ask for both methods the wrapper needs. supporting half the policy interface would
-      // move the failure into maxDeposit later.
-      try transferPolicy.isMarketTransferRecipientAllowed(market, address(this)) returns (bool) {
-        return transfersDisabled;
-      } catch {
-        revert UnsupportedMarketTransferPolicy(market, hooksAddress);
-      }
+    // built-in hooks skip credential checks for the registered wrapper. a custom hook can still deny deposits.
+    try transferPolicy.isMarketTransferRecipientAllowed(market, wrapper) returns (bool) {
+      emit WrapperDeployed(market, wrapper);
     } catch {
-      revert UnsupportedMarketTransferPolicy(market, hooksAddress);
+      revert UnsupportedMarketTransferPolicy(market, address(transferPolicy));
     }
   }
 

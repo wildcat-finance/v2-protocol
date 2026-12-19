@@ -119,7 +119,7 @@ interface IWildcatArchController {
   event ControllerFactoryRemoved(address);
 
   /// @notice emitted when a registered factory adds a controller.
-  event ControllerAdded(address, address);
+  event ControllerAdded(address indexed controllerFactory, address controller);
 
   /// @notice emitted when the protocol owner removes a controller.
   event ControllerRemoved(address);
@@ -131,13 +131,13 @@ interface IWildcatArchController {
   event BorrowerRemoved(address);
 
   /// @notice emitted when the protocol owner removes an asset from the blacklist.
-  event AssetPermitted();
+  event AssetPermitted(address asset);
 
   /// @notice emitted when the protocol owner blacklists an asset.
-  event AssetBlacklisted();
+  event AssetBlacklisted(address asset);
 
   /// @notice emitted when a registered controller adds a market.
-  event MarketAdded(address, address);
+  event MarketAdded(address indexed controller, address market);
 
   /// @notice emitted when the protocol owner removes a market.
   event MarketRemoved(address);

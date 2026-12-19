@@ -25,7 +25,7 @@ pragma solidity 0.8.25;
 //
 //  CONFIGURATION CALLBACKS
 //  onSetMaxTotalSupply(...)
-//  setAnnualInterestAndReserveRatioBips(...)
+//  setAnnualInterestUnitsAndReserveRatioBips(...)
 //  onSetAnnualInterestAndReserveRatioBips(...)
 //  onSetProtocolFeeBips(...)
 //  onNukeFromOrbit(...)
@@ -52,7 +52,7 @@ contract HooksConfigTarget is IHooks {
   error ForcedRevert();
 
   bytes32 public lastCalldataHash;
-  uint16 public annualInterestBipsToReturn;
+  uint16 public annualInterestUnitsToReturn;
   uint16 public reserveRatioBipsToReturn;
   bool public shouldRevert;
 
@@ -134,9 +134,9 @@ contract HooksConfigTarget is IHooks {
     _recordCall();
   }
 
-  // ┌─ setAnnualInterestAndReserveRatioBips ─────
-  function setAnnualInterestAndReserveRatioBips(uint16 annualInterestBips, uint16 reserveRatioBips) external {
-    annualInterestBipsToReturn = annualInterestBips;
+  // ┌─ setAnnualInterestUnitsAndReserveRatioBips ─────
+  function setAnnualInterestUnitsAndReserveRatioBips(uint16 annualInterestUnits, uint16 reserveRatioBips) external {
+    annualInterestUnitsToReturn = annualInterestUnits;
     reserveRatioBipsToReturn = reserveRatioBips;
   }
 
@@ -152,7 +152,7 @@ contract HooksConfigTarget is IHooks {
     returns (uint16, uint16)
   {
     _recordCall();
-    return (annualInterestBipsToReturn, reserveRatioBipsToReturn);
+    return (annualInterestUnitsToReturn, reserveRatioBipsToReturn);
   }
 
   // ┌─ onSetProtocolFeeBips ─────

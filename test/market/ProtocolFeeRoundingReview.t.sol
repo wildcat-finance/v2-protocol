@@ -40,8 +40,8 @@ contract ProtocolFeeRoundingReviewTest is MarketFixture {
     o.revolving = kind >= 2;
     // both model types have a 10% base rate. revolving uses only commitment
     // interest here, avoiding changes in utilization as its scale factor grows.
-    o.annualInterestBips = o.revolving ? 0 : 1000;
-    o.commitmentFeeBips = o.revolving ? 1000 : 0;
+    o.annualInterestBips = o.revolving ? 0 : 1_000;
+    o.commitmentFeeBips = o.revolving ? 1_000 : 0;
     o.protocolFeeBips = feeBips;
     o.delinquencyFeeBips = 0;
     o.reserveRatioBips = 0;
@@ -107,7 +107,8 @@ contract ProtocolFeeRoundingReviewTest is MarketFixture {
       MarketState memory beforeState = f.market.previousState();
       // independent rational fee before the two intermediate ray roundings.
       // these small fixtures keep this complete product far below uint256.
-      exactNumerator += uint256(amount) * beforeState.scaleFactor * DayBaseRay * 1000;
+      exactNumerator += uint256(amount) * beforeState.scaleFactor
+      * MathUtils.mulDiv(DayBaseRay, MathUtils.compoundingMultiplier(DayBaseRay), RAY) * 1000;
       vm.warp(start + i * 1 days);
       vm.prank(Checkpointer);
       f.market.updateState();

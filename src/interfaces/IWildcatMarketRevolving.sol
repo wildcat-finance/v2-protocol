@@ -10,7 +10,7 @@ pragma solidity 0.8.25;
 //  drawnAmount()
 //
 //  INTEREST
-//  commitmentFeeBips()
+//  commitmentFeeUnits()
 // ═════
 
 // ┌─ IWildcatMarketRevolving ──────────────────────────────────────────────────
@@ -32,9 +32,9 @@ interface IWildcatMarketRevolving {
 
   // ░░▒▒▓▓██ [ INTEREST ] ─────────────────────────────────────────────────────
 
-  // ┌─ commitmentFeeBips ─────
-  /// @notice fixed annual rate paid on the full market supply, in bips.
+  // ┌─ commitmentFeeUnits ─────
+  /// @notice fixed annual rate paid on the full market supply, in units of 20 ppm.
   ///
-  /// @return commitment fee rate in bips.
-  function commitmentFeeBips() external view returns (uint256);
+  /// @return commitment fee rate in units of 20 ppm.
+  function commitmentFeeUnits() external view returns (uint256);
 }

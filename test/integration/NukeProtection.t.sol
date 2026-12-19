@@ -402,8 +402,8 @@ contract NukeProtectionTest is ProductionMatrixFixture {
       NukeProtectionFactoryMock featureFactory = _featureFactory();
       IHooksFactory factory = _factoryFor(stack, MatrixMarketKind(i / 2));
       MatrixOptions memory options = _defaultMatrixOptions(MatrixHooksKind.OpenTerm, MatrixMarketKind(i / 2));
-      options.annualInterestBips = 0;
-      options.commitmentFeeBips = 0;
+      options.annualInterestUnits = 0;
+      options.commitmentFeeUnits = 0;
       MatrixCell memory cell = _deployMatrixCell(stack, options, MatrixBorrower, MatrixBorrower, uint96(950 + i));
       address instance = featureFactory.createUnregisteredFeature(address(cell.market));
       _authorize(stack, cell, instance);

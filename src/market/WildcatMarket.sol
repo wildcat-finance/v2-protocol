@@ -223,7 +223,7 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
     MarketState memory state = _getUpdatedState();
 
     if (state.isClosed) revertWithSelector(MarketAlreadyClosed_ErrorSelector);
-    uint256 previousAnnualInterestBips = state.annualInterestBips;
+    uint256 previousAnnualInterestUnits = state.annualInterestUnits;
     uint256 previousReserveRatioBips = state.reserveRatioBips;
 
     uint256 currentlyHeld = totalAssets();
@@ -281,8 +281,12 @@ contract WildcatMarket is WildcatMarketBase, WildcatMarketConfig, WildcatMarketT
 
     _onCloseMarket();
     _writeState(state);
-    emit_AnnualInterestAndReserveRatioBipsUpdated(
-      msg.sender, previousAnnualInterestBips, state.annualInterestBips, previousReserveRatioBips, state.reserveRatioBips
+    emit_AnnualInterestUnitsAndReserveRatioBipsUpdated(
+      msg.sender,
+      previousAnnualInterestUnits,
+      state.annualInterestUnits,
+      previousReserveRatioBips,
+      state.reserveRatioBips
     );
     emit_MarketClosed(msg.sender, block.timestamp);
   }

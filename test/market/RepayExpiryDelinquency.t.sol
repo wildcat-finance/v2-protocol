@@ -29,14 +29,14 @@ pragma solidity 0.8.25;
 //  _assertExpectedOutcome(...)
 //
 //  ASSET CHECKPOINTS
-//  test_checkpointedAssetBalanceUsesPaddingSaturatesAndClears()
+//  test_checkpointedAssetBalanceUsesPaddingAndSaturatesAcrossExpiry()
 //  _readCheckpointedTotalAssets(...)
 //  _donate(...)
 // ═════
 
 import { IWildcatMarketRevolving } from 'src/interfaces/IWildcatMarketRevolving.sol';
 import { MarketState } from 'src/libraries/MarketState.sol';
-import { RAY } from 'src/libraries/MathUtils.sol';
+import { RAY, MathUtils } from 'src/libraries/MathUtils.sol';
 import { WithdrawalBatch } from 'src/libraries/Withdrawal.sol';
 import { MarketFixture } from '../shared/MarketFixture.sol';
 
@@ -91,7 +91,7 @@ contract RepayExpiryDelinquencyTest is MarketFixture {
 
     _fundAndApprove(fixture, Payer, Repayment);
     vm.warp(uint256(expiry) + 2 * 365 days);
-    assertEq(fixture.market.totalDebts(), 18e18, 'projected debt before late inflow');
+    vm.assertApproxEqAbs(fixture.market.totalDebts(), 60_256610769563003223, 2e9, 'three years of penalty');
   }
 
   // ┌─ _options ─────
@@ -124,11 +124,17 @@ contract RepayExpiryDelinquencyTest is MarketFixture {
       WithdrawalBatch memory batch = fixture.market.getWithdrawalBatch(expiry);
       assertEq(state.pendingWithdrawalExpiry, expiry, 'current batch');
       assertEq(fixture.market.getUnpaidBatchExpiries().length, 0, 'unpaid batches');
-      assertEq(batch.scaledAmountBurned, InitialSupply, 'batch burn');
-      assertEq(batch.normalizedAmountPaid, Repayment, 'batch payment');
-      assertEq(fixture.market.totalDebts(), Repayment, 'total debt');
+      uint256 price = state.scaleFactor;
+      uint256 affordable = ((Repayment + 1) * RAY - 1) / price;
+      assertEq(batch.scaledAmountBurned, affordable, 'batch burn');
+      assertEq(batch.normalizedAmountPaid, affordable * price / RAY, 'batch payment');
+      vm.assertApproxEqAbs(fixture.market.totalDebts(), 8_154845485377135706, 1e8, 'one year of penalty');
       if (revolving) {
-        assertEq(IWildcatMarketRevolving(address(fixture.market)).drawnAmount(), 0, 'drawn principal');
+        assertEq(
+          IWildcatMarketRevolving(address(fixture.market)).drawnAmount(),
+          fixture.market.totalDebts() - Repayment,
+          'drawn principal'
+        );
       }
     }
   }
@@ -253,21 +259,25 @@ contract RepayExpiryDelinquencyTest is MarketFixture {
 
   // ┌─ _assertExpectedOutcome ─────
   function _assertExpectedOutcome(Outcome memory outcome, bool revolving) private pure {
-    assertEq(outcome.scaleFactor, 6 * RAY, 'scale factor');
+    uint256 f1 = RAY + MathUtils.compoundingMultiplier(RAY);
+    uint256 expected = f1 + MathUtils.mulDiv(f1, 2 * MathUtils.compoundingMultiplier(2 * RAY), RAY);
+    assertEq(outcome.scaleFactor, expected, 'scale factor');
+    uint256 affordable = ((Repayment + 1) * RAY - 1) / expected;
     assertEq(outcome.timeDelinquent, 3 * 365 days, 'delinquency timer');
     assertTrue(outcome.isDelinquent, 'delinquency');
-    assertEq(outcome.scaledTotalSupply, 2e18, 'residual scaled supply');
-    assertEq(outcome.scaledPendingWithdrawals, 2e18, 'residual scaled pending');
-    assertEq(outcome.scaledAmountBurned, 1e18, 'batch burn');
-    assertEq(outcome.normalizedAmountPaid, Repayment, 'batch payment');
-    assertEq(outcome.totalDebts, 18e18, 'total debt');
+    assertEq(outcome.scaledTotalSupply, InitialSupply - affordable, 'residual scaled supply');
+    assertEq(outcome.scaledPendingWithdrawals, InitialSupply - affordable, 'residual scaled pending');
+    assertEq(outcome.scaledAmountBurned, affordable, 'batch burn');
+    uint256 paid = affordable * expected / RAY;
+    assertEq(outcome.normalizedAmountPaid, paid, 'batch payment');
+    assertEq(outcome.totalDebts, MathUtils.rayMul(InitialSupply, expected), 'total debt');
     if (revolving) assertEq(outcome.drawnAmount, InitialSupply, 'drawn principal');
   }
 
   // ░░▒▒▓▓██ [ ASSET CHECKPOINTS ] ────────────────────────────────────────────
 
-  // ┌─ test_checkpointedAssetBalanceUsesPaddingSaturatesAndClears ─────
-  function test_checkpointedAssetBalanceUsesPaddingSaturatesAndClears() external {
+  // ┌─ test_checkpointedAssetBalanceUsesPaddingAndSaturatesAcrossExpiry ─────
+  function test_checkpointedAssetBalanceUsesPaddingAndSaturatesAcrossExpiry() external {
     (Fixture memory fixture, uint32 expiry) = _setUpPendingBatch(false);
     uint256 splitBalance = (uint256(1) << 120) + 123;
 
@@ -289,7 +299,7 @@ contract RepayExpiryDelinquencyTest is MarketFixture {
 
     vm.warp(uint256(expiry) + 1);
     fixture.market.updateState();
-    assertEq(_readCheckpointedTotalAssets(address(fixture.market)), 0, 'cleared balance');
+    assertEq(_readCheckpointedTotalAssets(address(fixture.market)), type(uint152).max, 'saturated balance after expiry');
   }
 
   // ┌─ _readCheckpointedTotalAssets ─────

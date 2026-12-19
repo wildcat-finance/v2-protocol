@@ -7,6 +7,42 @@ in [`deployments/`](../../deployments/).
 Generated [contract inventories](./inventory/README.md) pin each first-party
 source unit and ABI-bearing declaration to a release commit.
 
+## v2.5.11 (unreleased)
+
+This version includes GA-25 through GA-28. New markets compound lender
+interest over idle periods and calculate when reserves first fall short of
+recorded cash. For performing standard markets, the largest one-year quote
+shortfall across the idle and irregular schedules tested was 0.543651 basis points.
+Nominal annual rates use 20 ppm per unit (five units per basis point).
+[Interest and fees](../protocol/accounting.md#interest-and-fees)
+
+Use the v2.5.11 lens for new markets. The v2.5.10 lens accepts their state
+tuple and reports nominal rates five times too high. Both generations report
+`"2.5"`. Direct readers can probe `annualInterestUnits()` to distinguish
+the encodings. [Lens compatibility](../integrations/lenses.md#accounting-tuple-compatibility)
+
+| Deployment call | Standard factory | Revolving factory |
+| --- | --- | --- |
+| `deployMarket` | `0xbe9a259d` | `0x4c9c98dd` |
+| `deployMarketAndHooks` | `0xada40685` | `0x9f5328f1` |
+
+- `DeployMarketInputs` ends with `uint16 annualInterestUnits`. The mandatory
+  `onCreateMarket` hook selector is `0x6c3a6eaa`. Revolving factories take
+  `abi.encode(uint8(2), uint16(commitmentFeeUnits))`. Read the rate from the
+  resulting market with `commitmentFeeUnits()`. [Hooks](../integrations/hooks.md)
+- `acceptBorrowerTransferWithLimits(uint256,uint256,uint256)` (`0x31f504e2`)
+  takes the rate ceiling in exact units. Use `setAnnualInterestUnitsAndReserveRatioBips`
+  to change the rate and `proposeAnnualInterestUnits` for a periodic proposal.
+  The full v2.5.11 lens read exposes `pendingAnnualInterestUnits`.
+  [Borrower handover](../protocol/borrower-identity.md)
+- Subscribe to the new `MarketDeploymentConfig` topic
+  `0x07316a01f219c4674a36afee4644684f0bba73544bb3faef28bfc0265e10f1ef`
+  and `RevolvingMarketDeployed` topic
+  `0xf3baf1a2a3e285840ce0a591efd1cb8801e4272acbb1ef67dd2fb49a6f4ddb95`.
+  Rate changes emit `AnnualInterestUnitsAndReserveRatioBipsUpdated`. Periodic
+  proposals, cancellations and executions use the `AnnualInterestUnitsReduction*`
+  events. Keep the earlier topics for historical markets. [Events](../integrations/events.md#market-creation)
+
 ## v2.5.10
 
 v2.5.10 carries forward the v2.5.9 remediation rounds and adds GA-13 through
