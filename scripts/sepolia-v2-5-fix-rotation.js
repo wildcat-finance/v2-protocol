@@ -2884,6 +2884,7 @@ module.exports = {
   buildInventoryPendingRecords,
   changedSourceFiles,
   config,
+  loadDeployArtifact,
   loadArtifacts,
   assertReusedArtifacts,
   prepareStorage,

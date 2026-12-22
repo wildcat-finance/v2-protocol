@@ -57,7 +57,7 @@ interface StatusMessage {
   detail?: string
 }
 
-const embeddedRelease: { value: LoadedCeremonyPackage | null; error: string } = (() => {
+export const embeddedRelease: { value: LoadedCeremonyPackage | null; error: string } = (() => {
   if (__CEREMONY_PACKAGE__ === null) return { value: null, error: '' }
   try {
     return { value: assertCeremonyPackage(__CEREMONY_PACKAGE__), error: '' }

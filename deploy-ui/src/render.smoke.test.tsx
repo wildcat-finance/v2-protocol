@@ -14,6 +14,7 @@ import App, {
   transactionValueLabel,
 } from './App'
 import { assertCeremonyPackage } from './artifacts'
+import { CeremonyStart } from './CeremonyStart'
 import type { DeploymentPlan } from './engine/types'
 import { wagmiConfig } from './wagmi'
 
@@ -28,6 +29,57 @@ function renderApp(): string {
     </WagmiProvider>,
   ).replaceAll('<!-- -->', '')
 }
+
+describe('Foundation ceremony start', () => {
+  function start(plan?: Pick<DeploymentPlan, 'chainId' | 'release'>, preview = false) {
+    return renderToString(
+      <CeremonyStart plan={plan} preview={preview}>
+        <button>Connect wallet</button>
+      </CeremonyStart>,
+    ).replaceAll('<!-- -->', '')
+  }
+
+  it.each([[1, 'Ethereum'], [9745, 'Plasma']] as const)(
+    'briefs chain %i before mounting wallet controls',
+    (chainId, network) => {
+      const html = start({ chainId, release: 'v2.5.12' })
+      expect(html).toContain(`${network} mainnet`)
+      expect(html).toContain('Continue to review')
+      expect(html).not.toContain('Connect wallet')
+      expect(html).not.toContain('Preview')
+      const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+      expect(text).toContain('3 of 5 Foundation Safe owners needed per round')
+      expect(text).toContain('The Foundation uses its existing Safe twice per network')
+      const steps = text.split(/\b0[1-6] /).slice(1)
+      expect(steps).toEqual([
+        expect.stringContaining('Deploy and verify Labs operator'),
+        expect.stringContaining('Approve KYC access Labs KYC administrator'),
+        expect.stringContaining('Prepare the release Labs engineering'),
+        expect.stringContaining('Activate v2.5 Foundation Safe owners'),
+        expect.stringContaining('Switch production Labs engineering'),
+        expect.stringContaining('Retire the v2 factory Foundation Safe owners'),
+      ])
+      expect(steps[3]).toContain('Execution enables market creation')
+      expect(steps[5]).toContain('Existing markets stay active')
+    },
+  )
+
+  it('identifies the later signing round and its prerequisite', () => {
+    const html = start({ chainId: 1, release: 'v2.5.12-retirement' })
+    expect(html).toContain('second Safe signing round')
+    expect(html).toContain('Wait for Labs to confirm the subgraph, SDK and app are live before signing.')
+    expect(html).not.toContain('Connect wallet')
+  })
+
+  it('only previews on an empty developer start, never in place of an error or an explicit plan', () => {
+    expect(start(undefined, true)).toContain('Open developer console')
+    expect(start()).toContain('Connect wallet')
+    expect(start({ chainId: 1, release: 'v2.5.10' })).toContain('Connect wallet')
+    for (const chainId of [11155111, 31337, 9746]) {
+      expect(start({ chainId, release: 'v2.5.12' })).toContain('Connect wallet')
+    }
+  })
+})
 
 describe('App server-render smoke', () => {
   it('presents EOA and Safe execution as first-class ceremony identities', () => {

@@ -1,0 +1,6 @@
+{
+  "1": { "name": "Ethereum", "block": 26667642, "env": "MAINNET_RPC_URL", "url": "https://rpc.hinterlight.net/1" },
+  "9745": { "name": "Plasma", "block": 40745681, "env": "PLASMA_RPC_URL", "url": "https://rpc.plasma.to" },
+  "11155111": { "name": "Sepolia", "block": 12381385, "env": "SEPOLIA_RPC_URL", "url": "https://rpc.hinterlight.net/11155111" },
+  "9746": { "name": "Plasma testnet", "block": 41998173, "env": "PLASMA_TESTNET_RPC_URL", "url": "https://testnet-rpc.plasma.to" }
+}
