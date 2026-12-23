@@ -225,9 +225,9 @@ contract PeriodicTermHooksTest is TestKernel {
   function test_metadata_IsCanonical() external view {
     assertEq(hooks.version(), 'PeriodicTermHooks', 'version');
     assertEq(hooks.templateVersion(), 2, 'template version');
-    assertEq(hooks.MinimumPeriodDuration(), 6 minutes, 'minimum period');
+    assertEq(hooks.MinimumPeriodDuration(), 1 days, 'minimum period');
     assertEq(hooks.MaximumPeriodDuration(), 365 days, 'maximum period');
-    assertEq(hooks.MinimumWithdrawalWindowDuration(), 1 minutes, 'minimum window');
+    assertEq(hooks.MinimumWithdrawalWindowDuration(), 8 hours, 'minimum window');
     assertEq(hooks.MaximumInitialWithdrawalWindowDelay(), 365 days, 'maximum delay');
     assertEq(hooks.AprReductionProposalValidityPeriods(), 1, 'proposal periods');
     (uint16 pendingApr, uint32 pendingTimestamp) = hooks.pendingAprChanges(MarketA);
@@ -750,18 +750,20 @@ contract PeriodicTermHooksTest is TestKernel {
     address endOverflowMarket = _newAprMarket(5_000);
     address startOverflowMarket = _newAprMarket(5_000);
     uint32 maxTimestamp = type(uint32).max;
-    vm.warp(maxTimestamp - 1 hours);
+    uint32 period = hooks.MinimumPeriodDuration();
+    uint32 window = hooks.MinimumWithdrawalWindowDuration();
+    vm.warp(maxTimestamp - period);
     _createMarket(
       hooks,
       endOverflowMarket,
       _requestedConfig(hooks, false, false, false),
-      abi.encode(maxTimestamp - 30, uint32(1 hours), uint32(1 minutes))
+      abi.encode(maxTimestamp - window + 1, period, window)
     );
     _createMarket(
       hooks,
       startOverflowMarket,
       _requestedConfig(hooks, false, false, false),
-      abi.encode(maxTimestamp - 30 minutes, uint32(1 hours), uint32(1 minutes))
+      abi.encode(maxTimestamp - period + 1, period, window)
     );
 
     // responseWindowEnd overflows before the feature can reject the proposed APR of 800.
@@ -775,8 +777,8 @@ contract PeriodicTermHooksTest is TestKernel {
     hooks.proposeAnnualInterestUnits(startOverflowMarket, 4_000);
     _assertNoPendingAprChange(startOverflowMarket);
 
-    // now proposalTimestamp itself is too large for uint32.
-    vm.warp(uint256(maxTimestamp) + 1 minutes);
+    // the next window opens at maxTimestamp + 1. once it closes, proposalTimestamp itself is too large.
+    vm.warp(uint256(maxTimestamp) + 1 + window);
     vm.expectRevert(abi.encodeWithSelector(PanicSelector, PanicArithmetic));
     hooks.proposeAnnualInterestUnits(startOverflowMarket, 4_000);
     _assertNoPendingAprChange(startOverflowMarket);

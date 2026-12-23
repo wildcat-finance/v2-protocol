@@ -128,16 +128,15 @@ abstract contract PeriodicTermPolicy is BaseHooks {
 
   // ░░▒▒▓▓██ [ STATE ] ────────────────────────────────────────────────────────
 
-  // TODO FOR MAINNET: finalize the minimum period duration with the team.
   /// @notice shortest supported time between withdrawal-window starts.
-  uint32 public constant MinimumPeriodDuration = 6 minutes;
-  // TODO FOR MAINNET: finalize the maximum period duration with the team.
+  uint32 public constant MinimumPeriodDuration = 1 days;
+
   /// @notice longest supported time between withdrawal-window starts.
   uint32 public constant MaximumPeriodDuration = 365 days;
-  // TODO FOR MAINNET: finalize the minimum withdrawal window duration with the team.
+
   /// @notice shortest supported withdrawal window.
-  uint32 public constant MinimumWithdrawalWindowDuration = 1 minutes;
-  // TODO FOR MAINNET: finalize the maximum initial withdrawal window delay with the team.
+  uint32 public constant MinimumWithdrawalWindowDuration = 8 hours;
+
   /// @notice longest delay allowed before the first withdrawal window starts.
   uint32 public constant MaximumInitialWithdrawalWindowDelay = MaximumPeriodDuration;
 
