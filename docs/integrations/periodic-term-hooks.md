@@ -31,14 +31,18 @@ Current bounds:
 
 | Parameter                             |     Value |
 | ------------------------------------- | --------: |
-| `MinimumPeriodDuration`               | 6 minutes |
+| `MinimumPeriodDuration`               |  24 hours |
 | `MaximumPeriodDuration`               |  365 days |
-| `MinimumWithdrawalWindowDuration`     |  1 minute |
+| `MinimumWithdrawalWindowDuration`     |   8 hours |
 | `MaximumInitialWithdrawalWindowDelay` |  365 days |
 
-The window must be shorter than the period. These values are enforced by this
-source revision, but the contract marks all four for finalization before
-mainnet. They are not a mainnet parameter commitment.
+The window must be shorter than the period. At both minimums, the first
+window opens at the configured start time and repeats every 24 hours.
+Each period has eight hours open for queueing and sixteen hours closed.
+
+These limits belong to the compiled template. The original v2.5.12 template
+used on Sepolia has a six-minute minimum period and a one-minute minimum
+window. Read the duration getters on the hooks instance for its bounds.
 
 ### Queueing and execution
 

@@ -25,7 +25,7 @@ import type {
 export const CREATE_CALL = getAddress('0x9b35Af71d77eaf8d7e40252370304687390A1A52')
 export const MULTI_SEND = getAddress('0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526')
 
-const CREATE_CALL_ABI = parseAbi([
+export const CREATE_CALL_ABI = parseAbi([
   'function performCreate2(uint256 value, bytes deploymentData, bytes32 salt) returns (address newContract)',
 ])
 const MULTI_SEND_ABI = parseAbi(['function multiSend(bytes transactions)'])
@@ -145,7 +145,9 @@ export function compileSafePlan(plan: DeploymentPlan): CompiledSafePlan {
   return { entries, expectedAddresses }
 }
 
-function packInnerTransaction(entry: CompiledSafeEntry): Hex {
+type PackedCall = Pick<CompiledSafeEntry, 'operation' | 'to' | 'value' | 'data'>
+
+function packInnerTransaction(entry: PackedCall): Hex {
   return concat([
     toHex(entry.operation, { size: 1 }),
     entry.to,
@@ -155,19 +157,22 @@ function packInnerTransaction(entry: CompiledSafeEntry): Hex {
   ])
 }
 
+export function multiSendData(entries: PackedCall[]): Hex {
+  if (entries.length === 0) throw new Error('A Safe bundle cannot be empty.')
+  return encodeFunctionData({
+    abi: MULTI_SEND_ABI,
+    functionName: 'multiSend',
+    args: [concat(entries.map(packInnerTransaction))],
+  })
+}
+
 export function compileSafeTransaction(
   entries: CompiledSafeEntry[],
 ): CompiledSafeTransaction {
-  if (entries.length === 0) throw new Error('A Safe bundle cannot be empty.')
-  const transactions = concat(entries.map(packInnerTransaction))
   return {
     to: MULTI_SEND,
     value: '0',
-    data: encodeFunctionData({
-      abi: MULTI_SEND_ABI,
-      functionName: 'multiSend',
-      args: [transactions],
-    }),
+    data: multiSendData(entries),
     operation: 1,
   }
 }

@@ -1,6 +1,9 @@
 {
   "compilerOptions": {
     "composite": true,
+    "target": "ES2022",
+    "strict": true,
+    "noEmit": true,
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
@@ -8,5 +11,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "src/engine/__tests__"]
+  "include": ["vite.config.ts", "src/**/*.ts", "src/**/*.json"]
 }

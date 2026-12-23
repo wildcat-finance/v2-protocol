@@ -1,0 +1,53 @@
+.safe-rehearsal .foundation-title { margin-top: 26px; }
+.safe-rehearsal .foundation-info { margin: 18px 0; }
+.fork-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  list-style: none;
+}
+.fork-steps li {
+  padding: 9px 0;
+  border-top: 3px solid var(--line);
+  color: var(--mut);
+  font: 500 14px var(--mono);
+}
+.fork-steps .done { border-color: var(--acc-dim); }
+.fork-steps [aria-current] { color: var(--acc); border-color: var(--acc); }
+.fork-queue { display: flex; align-items: center; gap: 30px; margin: 22px 0; }
+.fork-count { display: grid; gap: 6px; flex: 0 0 168px; color: var(--mut); font-size: 16px; }
+.fork-count strong { font: 500 32px/1 var(--mono); color: var(--acc); }
+.fork-signers { flex: 1; display: grid; gap: 5px; }
+.fork-signers div {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 95px;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--mut);
+}
+.fork-signers div > :last-child { text-align: right; }
+.fork-signers strong { color: var(--acc); font-weight: 500; }
+.fork-calls { border-block: 1px solid var(--line); }
+.fork-calls summary { cursor: pointer; padding: 13px 0; font-size: 16px; font-weight: 500; }
+.fork-calls li { margin-left: 28px; border-top: 1px solid var(--line); }
+.fork-calls li::marker { color: var(--mut); font: 500 13px var(--mono); }
+.fork-calls li summary { font-weight: 400; padding: 10px 0; }
+.fork-calls li .foundation-info { margin: 2px 0 14px; }
+.fork-actor { display: flex; gap: 15px; align-items: center; color: var(--mut); font-size: 16px; }
+.fork-actor select {
+  min-width: 0;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid #47484e;
+  color: var(--ink);
+  font: 500 14px var(--mono);
+  border-radius: 5px;
+}
+@media (max-width: 740px) {
+  .fork-steps li { font-size: clamp(10px, 2.7vw, 14px); }
+  .fork-queue, .fork-actor { flex-direction: column; align-items: stretch; gap: 10px; }
+  .fork-count { display: flex; align-items: center; gap: 16px; flex-basis: auto; }
+  .fork-signers div { grid-template-columns: 1fr auto 1fr; gap: 4px; font-size: 13px; }
+  .fork-actor select { font-size: 13px; max-width: 100%; }
+}

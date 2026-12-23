@@ -23,9 +23,26 @@ for existing markets and escrows. Each sentinel stores its own overrides.
 
 ## Release runbooks
 
+**Use only the updated v2.5.12 mainnet activation files.** Both
+[periodic replacements](../../deploy-ui/README.md#mainnet-periodic-replacement)
+are finalized. Use each network's seven-receipt record, updated indexing
+handoff and `-periodic-activate.json` file.
+
+The v2.5.12 mainnet runbooks include deployed addresses, finalized receipts and
+the Foundation handoff for [Ethereum](./ethereum-v2.5.12.md) and
+[Plasma](./plasma-v2.5.12.md). Both networks use the same Safe address.
+Check the chain ID before importing each batch. Registration and retirement
+execute in separate Safe transactions on each network.
+
+The Plasma testnet [checkpoint](../../deployments/plasma-testnet/ceremony-evidence/v2.5.12-9746-2026-12-23T08-57-26.247Z.zip)
+([SHA-256](../../deployments/plasma-testnet/ceremony-evidence/v2.5.12-9746-2026-12-23T08-57-26.247Z.zip.sha256))
+contains 25 finalized receipts and 11 confirmed source listings. Three SphereX
+calls remain before the full 28-transaction handoff.
+
 Use the [operator checklist](../../script/deploy/CEREMONY_CHECKLIST.md) with the
 runbook and frozen plan for the release being executed. Sepolia runbooks cover:
 
+- [Sepolia v2.5.12](./sepolia-v2.5.12.md) records the live EOA deployment, KYC approvals, registrations, explorer verification and indexing handoff.
 - Sepolia v2.5.10 deployed the remediated market and hooks code, lenses and KYC v2. [Live ceremony evidence, receipts and handoff](./sepolia-v2.5.10.md#live-ceremony-evidence)
 - Sepolia v2.5.9 deployed the shared KYC provider and the v2.5 audit remediations. [Live ceremony evidence, receipts and handoff](./sepolia-v2.5.9.md#live-ceremony-evidence)
 - [v2.5.7](./sepolia-v2.5.7.md): delegated-transfer sanctions patch and
@@ -149,8 +166,10 @@ plans with the current interface.
 
 1. **Prepare.** Freeze the source commit and `deploy` Foundry profile. Build and
    test that source. Finalize network parameters, including the fixed-term
-   maximum, repayment-date and period caps, and the periodic policy's
-   `TODO FOR MAINNET` constants. Validate, lint, and reconcile the inventory
+   maximum, repayment-date and period caps, and the
+   [periodic schedule bounds](../integrations/periodic-term-hooks.md#configuration).
+   Check the periodic template address and creation code hash in each activation
+   batch against the approved build. Validate, lint, and reconcile the inventory
    against the target chain.
 2. **Assemble.** Run the numbered release scripts in plan mode. Assemble them
    with [`plan.js`](../../scripts/plan.js). Validate the plan schema and the

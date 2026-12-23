@@ -108,6 +108,7 @@ export function withCurrentFixtureBytecode(
 export async function startAnvil(
   forkUrl: string,
   port: number,
+  pinned?: { chainId: number; block: number },
 ): Promise<{ process: ChildProcessWithoutNullStreams; url: string }> {
   const child = spawn(
     'anvil',
@@ -119,7 +120,9 @@ export async function startAnvil(
       '--port',
       String(port),
       '--chain-id',
-      '31337',
+      String(pinned?.chainId ?? 31337),
+      ...(pinned ? ['--fork-block-number', String(pinned.block), '--no-fork-node-info',
+        '--no-cors', '--fork-state-by-number'] : []),
       '--silent',
     ],
     { stdio: 'pipe' },
