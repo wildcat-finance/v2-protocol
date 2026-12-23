@@ -1,14 +1,45 @@
-import { describe, expect, it } from 'vitest'
-import { decodeFunctionData, getAddress, parseAbi, toFunctionSelector } from 'viem'
+import { describe, expect, it, vi } from 'vitest'
+import { decodeFunctionData, getAddress, parseAbi, toFunctionSelector, type PublicClient } from 'viem'
 import { completed, kycActions, testnetActions } from './authority'
 import { handoff, readRecord, record, safeFile } from './files'
-import { buildPlan, networkFor, oldExecutor } from './plan'
+import { batcher, buildPlan, networkFor, oldExecutor } from './plan'
+import { deploymentGas, transactionGas } from './runner'
 import { createBatchSigner } from './signing'
 
 const forward = parseAbi(['function executeProtocolAction(address target,bytes data)'])
 const labPlan = (id: number) => buildPlan(id, networkFor(id).kycAdmin)
 
 describe('Labs testnets', () => {
+  it('bounds Sepolia deployment gas by both the current block and 200M, including the margin', async () => {
+    const getBlock = vi.fn().mockResolvedValue({ gasLimit: 200_000_000n })
+    const client = { getBlock } as unknown as PublicClient
+    expect(await transactionGas(client, 11155111, true, 89_828_690n)).toBe(98_811_559n)
+    expect(await transactionGas(client, 11155111, true, 181_818_181n)).toBe(200_000_000n)
+    getBlock.mockResolvedValueOnce({ gasLimit: 199_999_618n })
+    await expect(transactionGas(client, 11155111, true, 181_818_181n)).rejects.toThrow('limit')
+    getBlock.mockResolvedValueOnce({ gasLimit: 250_000_000n })
+    await expect(transactionGas(client, 11155111, true, 181_818_182n)).rejects.toThrow('limit')
+  })
+
+  it('keeps the original cap for setup calls and other networks', async () => {
+    const getBlock = vi.fn()
+    const client = { getBlock } as unknown as PublicClient
+    for (const id of [1, 9745, 9746, 11155111]) {
+      await expect(transactionGas(client, id, false, 16_000_000n)).rejects.toThrow('limit')
+      if (id !== 11155111) await expect(transactionGas(client, id, true, 16_000_000n)).rejects.toThrow('limit')
+    }
+    expect(getBlock).not.toHaveBeenCalled()
+  })
+
+  it('quotes only the two remaining Sepolia deployment groups on resume', async () => {
+    const plan = labPlan(11155111)
+    const estimateGas = vi.fn().mockResolvedValueOnce(95_709_580n).mockResolvedValueOnce(96_896_320n)
+    const client = { estimateGas } as unknown as PublicClient
+    expect(await deploymentGas(client, { plan, hashes: [plan.digest, plan.digest] })).toBe(192_605_900n)
+    expect(estimateGas.mock.calls).toEqual(plan.batches.slice(2).map(({ data }) =>
+      [{ account: plan.deployer, to: batcher, value: 0n, data }]))
+  })
+
   it.each([11155111, 9746])('limits %i to the pinned executor and helper', id => {
     const p = labPlan(id)
     expect(() => buildPlan(id, oldExecutor)).toThrow('Labs')

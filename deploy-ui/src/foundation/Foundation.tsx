@@ -7,7 +7,7 @@ import { checkSafeFile, handoff, record, type Phase } from './files'
 import { evidence, json, readExport } from './evidence'
 import { batcher, buildPlan, maxBatchGas, networkFor, packageHash, release, safe } from './plan'
 import { LocalSigner, publicRpc } from './localSigner'
-import { deploy, inspect, localRun, reproduceBatch, runWalletSteps, storageKey, verifiedFile, type Review, type Run } from './runner'
+import { deploy, deploymentGas, inspect, localRun, reproduceBatch, runWalletSteps, storageKey, verifiedFile, type Review, type Run } from './runner'
 import { LabsSteps } from './Labs'
 import { forkClients, forkControl, withForkAccount } from './rehearsal'
 import { retirementHash } from './retirement'
@@ -86,7 +86,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
   const [forkBlock, setForkBlock] = useState<number>()
   const [connectedAccount, setConnectedAccount] = useState<string>()
   const [run, setRun] = useState<Run | undefined>(resume?.run)
-  const [review, setReview] = useState<Review>()
+  const [review, setReview] = useState<Review & { deploymentGas: bigint }>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -195,6 +195,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
     if (rehearsal) setForkBlock(await forkControl(current.plan.network.id, 'rehearsal_info'))
     const client = reader(current.plan.network.id, publicReview || local)
     const result = await inspect(client, current)
+    const gas = result.state === 'deploy' ? await deploymentGas(client, current) : 0n
     if (retirement && !['activate', 'retire', 'complete'].includes(result.state)) {
       throw new Error('Retirement is blocked. Check factory registration and KYC access with Labs.')
     }
@@ -215,7 +216,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
       bookmark(current)
     }
     setVerified(result.blocks.length)
-    setReview(result)
+    setReview({ ...result, deploymentGas: gas })
     return result
   }
 
@@ -492,7 +493,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
               </>}
               {state === 'deploy' && review && <>
                 <span>Wallet balance</span><strong>{units(review.balance)} {network.symbol}</strong>
-                <span>Deployment gas</span><strong>≈ {units(review.price * 13_500_000n * BigInt(remaining))} {network.symbol} at the current gas price</strong>
+                <span>Deployment gas</span><strong>≈ {units(review.price * review.deploymentGas)} {network.symbol} at the current gas price</strong>
                 {useKey && <><span>Maximum gas cost</span><strong>{formatEther(feeLimit * maxBatchGas * BigInt(remaining))} {network.symbol} in total</strong></>}
               </>}
             </div>

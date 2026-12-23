@@ -1,6 +1,7 @@
 import {
   getAddress, isHash, type Address, type Hex, type PublicClient, type TransactionReceipt, type WalletClient,
 } from 'viem'
+import { sepolia } from 'viem/chains'
 import { batcher, maxBatchGas, type Plan } from './plan'
 import { submitLocal, type LocalApproval } from './localSigner'
 import { readRecord, record, safeFile, type ActionHashes, type Phase } from './files'
@@ -126,6 +127,34 @@ export async function assertOperator(wallet: WalletClient, deployer: Address) {
   if (!current || getAddress(current) !== deployer) throw new Error('Connect the required account ' + deployer + '.')
 }
 
+// On Glamsterdam the 2^24 execution gas cap excludes the state gas for depositing
+// code. Only Sepolia's four deployment groups need a larger total gas budget.
+const sepoliaDeploymentCap = 200_000_000n
+
+export async function transactionGas(client: PublicClient, chainId: number, deployment: boolean, estimate: bigint) {
+  let cap = maxBatchGas
+  if (chainId === sepolia.id && deployment) {
+    const { gasLimit } = await client.getBlock({ blockTag: 'latest' })
+    requireMatch(gasLimit > 0n, 'Missing Sepolia block gas limit.')
+    cap = gasLimit < sepoliaDeploymentCap ? gasLimit : sepoliaDeploymentCap
+  }
+  const gas = (estimate * 110n + 99n) / 100n
+  requireMatch(gas > 0n && gas <= cap, 'Gas estimate with 10% margin exceeds the limit or is invalid.')
+  return gas
+}
+
+// Quote the remaining Sepolia groups for the review screen. Re-estimate each
+// transaction immediately before handing it to the wallet, including on resume.
+export async function deploymentGas(client: PublicClient, { plan, hashes }: Run) {
+  const remaining = plan.batches.slice(hashes.length)
+  if (plan.network.id !== sepolia.id) return 13_500_000n * BigInt(remaining.length)
+  let total = 0n
+  for (const { data } of remaining) {
+    total += await client.estimateGas({ account: plan.deployer, to: batcher, value: 0n, data })
+  }
+  return total
+}
+
 // A submitted hash is recorded before waiting. A missing, replaced or uncertain
 // receipt never authorizes a retry. Only an observed revert removes the pending hash.
 async function submit(
@@ -140,8 +169,7 @@ async function submit(
   if (!('signer' in sender)) await assertOperator(sender, action.account)
   const request = { account: action.account, to: action.to, value: 0n, data: action.data }
   const estimate = await client.estimateGas(request)
-  const gas = (estimate * 110n + 99n) / 100n
-  if (gas > maxBatchGas) throw new Error('This transaction exceeds the reviewed gas limit.')
+  const gas = await transactionGas(client, plan.network.id, batch, estimate)
   const [price, balance] = await Promise.all([client.getGasPrice(), client.getBalance({ address: action.account })])
   const local = 'signer' in sender
   const limit = local ? sender.maxFeePerGas : price

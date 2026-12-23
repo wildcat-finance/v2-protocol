@@ -146,6 +146,15 @@ factory in the existing shared provider factory. Keep earlier generations
 registered and indexed. Use the shared [KYC addresses](../deployments/sepolia/kyc-v2.json),
 including the registry for the new sentinel.
 
+On Sepolia, [Glamsterdam](https://eips.ethereum.org/EIPS/eip-8037) charges
+separately for creating state. The review screen estimates the remaining
+deployment groups through the connected wallet. Before each deployment the
+ceremony adds 10% to a fresh estimate and stops if that exceeds either the
+latest block gas limit or 200 million gas. Setup calls and other networks
+keep the 16,777,216 limit. If the wallet RPC caps large simulations, select
+a Sepolia endpoint that supports the full request, such as
+`https://rpc.hinterlight.net/11155111`, and choose **Recheck network**.
+
 **Plasma testnet** starts with the older helper. Allow for both wallets on
 the first run. The ceremony resumes at the first unfinished step.
 
