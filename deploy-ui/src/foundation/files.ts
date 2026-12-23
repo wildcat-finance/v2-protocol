@@ -1,5 +1,5 @@
 import { getAddress, isHash, keccak256, stringToHex, type Hex } from 'viem'
-import { batcher, buildPlan, packageHash, release, safe, testnetHash, type Plan } from './plan'
+import { batcher, needsPeriodicReplacement, packageHash, planForRecord, release, safe, testnetHash, type Plan } from './plan'
 import { walletActions } from './authority'
 
 // Transaction Builder hashes each object's sorted keys followed by its values, not normal JSON.
@@ -16,6 +16,9 @@ export type Phase = 'activate' | 'retire'
 
 export function safeFile(plan: Plan, phase: Phase, createdAt: number) {
   if (plan.network.labs) throw new Error('Testnets use the authority helper.')
+  if (!__REHEARSAL_SESSION__ && phase === 'activate' && needsPeriodicReplacement(plan)) {
+    throw new Error('This record predates the mainnet periodic replacement. Load the updated record with five deployments and two KYC approvals.')
+  }
   const batch = {
     version: '1.0',
     chainId: String(plan.network.id),
@@ -65,7 +68,7 @@ export function readRecord(raw: string): { plan: Plan; hashes: Hex[]; actions?: 
       !Number.isSafeInteger(input.chainId) || typeof input.deployer !== 'string') {
     throw new Error('Choose a deployment record for this release.')
   }
-  const plan = buildPlan(input.chainId, getAddress(input.deployer))
+  const plan = planForRecord(input.chainId, getAddress(input.deployer), input.digest)
   const hashes: unknown[] = input.hashes
   if (plan.digest !== input.digest || !Array.isArray(hashes) || hashes.length > plan.batches.length ||
       !hashes.every(h => typeof h === 'string' && isHash(h)) || new Set(hashes).size !== hashes.length) {
@@ -74,6 +77,10 @@ export function readRecord(raw: string): { plan: Plan; hashes: Hex[]; actions?: 
   const verifiedHashes = hashes as Hex[]
   const actions: ActionHashes = {}
   const allowed = walletActions(plan)
+  if (plan.replacePeriodic && (hashes.length !== plan.batches.length ||
+      !allowed.every(step => input.actions?.[step.label]))) {
+    throw new Error('Load the completed periodic replacement record with both KYC receipts.')
+  }
   const seen = new Set(verifiedHashes)
   for (const [label, hash] of Object.entries(input.actions ?? {})) {
     if (!allowed.some(step => step.label === label) || typeof hash !== 'string' || !isHash(hash) || seen.has(hash) ||

@@ -4,6 +4,7 @@ import {
 } from 'viem'
 import { CREATE_CALL, CREATE_CALL_ABI, multiSendData } from '../engine/safeCompiler'
 import inputs from './release.json'
+import periodicMainnet from './periodic-mainnet.json'
 import testnets from './testnets.json'
 import { mainnet, plasma, plasmaTestnet, sepolia } from 'viem/chains'
 
@@ -16,6 +17,7 @@ export const safe = getAddress(inputs.safe)
 export const batcher = getAddress('0x9641d764fc13c8B624c04430C7356C1C7C8102e2')
 export const templates = ['OpenTermHooks', 'FixedTermHooks', 'PeriodicTermHooks'] as const
 export const fees = inputs.fees
+export const periodicMainnetHash = '0x5d78b0caeb9b3301e0f83a0e9d9b710f49f71bc4825803c273b3ba660b015950'
 export type Call = { to: Address; data: Hex }
 type Creation = keyof typeof inputs.creation
 type Store = keyof typeof inputs.storage
@@ -55,7 +57,7 @@ interface Contract {
   create: Call
 }
 
-export function buildPlan(chainId: number, sender: Address) {
+export function buildPlan(chainId: number, sender: Address, replacePeriodic = false) {
   if (packageHash !== '0xe39c091649c45b2d599fd26d4e58df50584cc3c4502943bb561b4a52bccdf45e') {
     throw new Error('Release inputs differ from the reviewed package.')
   }
@@ -76,12 +78,12 @@ export function buildPlan(chainId: number, sender: Address) {
 
   // Every outer transaction comes from the operator. The shared CreateCall contract is
   // the CREATE2 deployer, so its address (not the wallet or Safe) belongs in the formula.
-  function create(artifact: Creation, args: unknown[], name: string = artifact, runtime?: Hex) {
+  function create(artifact: Creation, args: unknown[], name: string = artifact, runtime?: Hex, saltLabel = name) {
     const spec = inputs.creation[artifact]
     const encoded = spec.inputs.length
       ? encodeAbiParameters(parseAbiParameters(spec.inputs.join(',')), args) : '0x'
     const bytecode = concat([spec.bytecode as Hex, encoded])
-    const salt = keccak256(stringToHex([packageHash, chainId, deployer, name].join(':')))
+    const salt = keccak256(stringToHex([packageHash, chainId, deployer, saltLabel].join(':')))
     const address = getCreate2Address({ from: CREATE_CALL, salt, bytecode })
     const data = encodeFunctionData({
       abi: CREATE_CALL_ABI, functionName: 'performCreate2', args: [0n, bytecode, salt],
@@ -113,7 +115,7 @@ export function buildPlan(chainId: number, sender: Address) {
 
   const sentinel = create('WildcatSanctionsSentinel', [controller, registry])
   const identity = create('WildcatBorrowerIdentityRegistry', [controller])
-  const periodic = store('PeriodicTermHooks')
+  let periodic = store('PeriodicTermHooks')
   const revolvingStore = store('WildcatMarketRevolving')
   finish('Revolving market code, periodic terms and registries')
 
@@ -132,8 +134,28 @@ export function buildPlan(chainId: number, sender: Address) {
   create('MarketLens', [...pair, core, aggregator, live])
   finish('Market lens and access lists')
 
+  // The first four transactions are historical facts. Give the unused store
+  // its own inventory entry so the canonical name follows the active policy.
+  if (replacePeriodic) {
+    if (network.labs || deployer !== network.kycAdmin || ![1, 9745].includes(chainId)) {
+      throw new Error('The periodic replacement is for the two Labs mainnet deployments only.')
+    }
+    const raw = periodicMainnet.primary as Hex
+    if (!raw.startsWith('0x00') || periodicMainnet.initCodeHash !== periodicMainnetHash ||
+        keccak256(('0x' + raw.slice(4)) as Hex) !== periodicMainnetHash) {
+      throw new Error('Unexpected mainnet periodic template.')
+    }
+    const original = batches.flatMap(b => b.contracts).find(c => c.address === periodic)
+    if (!original) throw new Error('Missing original periodic store.')
+    original.name = 'SupersededPeriodicTermHooks'
+    periodic = create('PreparedInitCodeStorage', [raw], 'PeriodicTermHooks', raw,
+      'PeriodicTermHooks-24h-8h:' + periodicMainnetHash)
+    finish('Mainnet periodic terms · 24-hour period and 8-hour window minimums')
+  }
+
   const policies = templates.map((name, i) => ({
-    name, address: [open, fixed, periodic][i], hash: inputs.storage[name].initCodeHash as Hex,
+    name, address: [open, fixed, periodic][i],
+    hash: replacePeriodic && name === 'PeriodicTermHooks' ? periodicMainnetHash : inputs.storage[name].initCodeHash as Hex,
     ...fees[name], feeRecipient,
   }))
   const factories = [standard, revolving]
@@ -159,9 +181,22 @@ export function buildPlan(chainId: number, sender: Address) {
     packageHash, chainId, deployer, batches: batches.map(b => keccak256(b.data)), activate, approveKyc, retire,
   })))
   return {
-    network, deployer, digest, batches, policies, factories, wrapper, sentinel, identity,
+    network, deployer, digest, batches, policies, factories, wrapper, sentinel, identity, replacePeriodic,
     standardStore, revolvingStore, activate, approveKyc, retire,
   }
 }
 
 export type Plan = ReturnType<typeof buildPlan>
+
+// Only these two pre-activation runs need a fifth receipt. Keep their original
+// records readable even after the replacement has been installed.
+export function needsPeriodicReplacement(plan: Plan) {
+  return plan.digest === '0xdc7ce5978ca83c55f8daec867eacf55b47190e8fce61cfbf874bcd442ed34837' ||
+    plan.digest === '0x51ea13f88a7ee6358d3dae18133c7336e259424394bc2706f652b6508b19245a'
+}
+
+export function planForRecord(chainId: number, deployer: Address, digest: string) {
+  const original = buildPlan(chainId, deployer)
+  return original.digest !== digest && needsPeriodicReplacement(original)
+    ? buildPlan(chainId, deployer, true) : original
+}

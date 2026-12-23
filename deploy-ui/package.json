@@ -12,6 +12,7 @@
     "dev": "vite",
     "dev:foundation": "vite --mode foundation",
     "rehearse": "node scripts/rehearse.mjs",
+    "periodic": "node scripts/periodic-mainnet.mjs",
     "verify:deployment": "node scripts/verify-deployment.mjs",
     "build:foundation": "tsc --noEmit -p tsconfig.foundation.json && vite build --mode foundation",
     "test:foundation:fork": "vitest run src/engine/__tests__/foundation.fork.test.ts",

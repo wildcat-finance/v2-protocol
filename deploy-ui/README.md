@@ -1,5 +1,10 @@
 # Deployment ceremony UI
 
+**Both mainnet [periodic replacements](#mainnet-periodic-replacement) are finalized.**
+Use the updated [Ethereum](../docs/operations/ethereum-v2.5.12.md) and
+[Plasma](../docs/operations/plasma-v2.5.12.md) packages for Foundation activation.
+Discard the original activation JSON and ZIP.
+
 The v2.5.12 release uses one build for all four networks. Labs deploys four
 groups of contracts, checks all 17 runtimes and approves the two new factories for
 shared KYC. On **Mainnets** the Foundation activates v2.5 in its existing Safe.
@@ -220,6 +225,41 @@ Public [RPC endpoints](src/foundation/endpoints.ts) receive the account
 address, chain queries and signed transactions. Record review works without
 entering a private key.
 
+### Mainnet periodic replacement
+
+Labs sent one additional transaction on Ethereum and one on Plasma.
+Each stored the new `PeriodicTermHooks` creation code with a 24-hour minimum
+period and an eight-hour minimum window. Both factories will select that store
+when the Foundation executes activation. Keep the four original transactions
+and both KYC approvals. Leave the original store unused. Both testnets retain
+the six-minute period and one-minute window minimums.
+
+To recheck the completed deployments, use Node 24.21.0 and the
+[deploy build](#review-and-reproduce). Run from `deploy-ui` without a signer.
+
+```sh
+npm run verify:deployment -- ../deployments/mainnet/v2.5.12/wildcat-v2.5.12-ethereum-periodic-record.json
+npm run verify:deployment -- ../deployments/plasma-mainnet/v2.5.12/wildcat-v2.5.12-plasma-periodic-record.json
+```
+
+To rebuild a missing Foundation package before activation, use the replacement
+receipt on the corresponding chain. Do not repeat the deployment with `--send`.
+The script reads the original record from each finalized evidence ZIP in
+`deployments/<network>/ceremony-evidence/` and preserves existing output folders.
+
+```sh
+npm run periodic -- ethereum --receipt 0xb5127bc3772d30e6a034ac97149c6d6423fc29e1b9047333dda5afa2c5a05432
+npm run periodic -- plasma --receipt 0xa61169840aac4eb325e028af35b61ba545d5ef3f90d32ec5bd1ea1221deed4af
+```
+
+The checks validate seven receipts and all 18 runtimes, then simulate
+activation. The script writes a new folder per chain under
+`~/Downloads/Wildcat-v2.5.12-{Ethereum,Plasma}-Periodic/`. Check the files
+with `shasum -a 256 -c SHA256SUMS` from that folder. Use the updated Labs
+handoff for indexing and keep the updated record for post-activation review.
+Only calls 5 and 11 in the 12-call batch change. Check for any prior Safe
+proposal before sharing the new Foundation ZIP. Retirement stays separate.
+
 ### Mainnet handoff per network
 
 1. **Labs pre-deploys.** After all 17 bytecode checks pass, choose
@@ -233,10 +273,10 @@ entering a private key.
    `kycApprovals`. Save updated evidence and [publish the sources](#evidence-and-explorer-verification).
    Existing policies stay in place. Borrower-specific hooks authorizations
    require actual instances.
-3. **Labs stages the release.** Sync a parallel subgraph with existing history
+3. **Labs [replaces the periodic store](#mainnet-periodic-replacement) and stages the release.**
+   Sync a parallel subgraph with existing history
    and the new sources. Stage the SDK and app against it. Keep production on
-   the previous stack. Confirm preparation and choose **Verify and download
-   registration**. Send the record and registration JSON to the Foundation.
+   the previous stack. Confirm preparation and send only the new Foundation ZIP.
    Reviewers can load the record and use **Check a Safe file** to verify the
    exact JSON independently. The ceremony never submits a proposal.
 4. **The Foundation activates v2.5.** An owner or [authorized proposer](https://help.safe.global/articles/1671337645-proposers)
@@ -278,8 +318,8 @@ has already executed, the ceremony shows **Rollout complete**.
 
 ### Evidence and explorer verification
 
-Choose **Save deployment evidence** after the last wallet prompt. Expect six
-wallet receipts per mainnet, 18 on Sepolia and 28 for a full Plasma testnet
+Choose **Save deployment evidence** after the last wallet prompt. Expect seven
+receipts per mainnet including the replacement, 18 on Sepolia and 28 for a full Plasma testnet
 migration. A `-partial-evidence.json` file only has the transactions recorded so far.
 Save the final export separately. It includes the resumable record, addresses,
 start blocks, wallet receipts with logs and actual runtime hashes. The browser
@@ -312,8 +352,9 @@ The CLI rejects rehearsal exports. It reconstructs the plan and checks
 transactions, creation events, bytecode and bindings before submitting
 anything. It uses the deploy profile's Solidity Standard JSON inputs and
 the actual constructor arguments. Ten contracts have ordinary Solidity
-runtimes. The seven [creation-code stores](../docs/operations/deployment.md#stored-creation-code)
-are checked byte for byte. They are recorded separately from source listings.
+runtimes. The verifier checks [creation-code stores](../docs/operations/deployment.md#stored-creation-code)
+byte for byte and records them separately from source listings. Each mainnet
+has eight including the superseded store. Each testnet has seven.
 Plasma testnet also verifies the replacement owner helper.
 
 Run one publisher per deployment. It skips existing exact listings, submits
@@ -398,10 +439,11 @@ npm run test:foundation:fork
 npm run build:foundation
 ```
 
-The fork tests use pinned blocks on all four networks. Running the generator
-without `--check` rewrites the JSON. Review the inputs and their pinned hashes in
-`src/foundation/plan.ts` together. The mainnet package hash contributes to all
-deployment salts. Testnet authority changes leave the mainnet package untouched.
+The fork tests use pinned blocks on all four networks. The generator preserves
+`release.json` because its hash contributes to every deployment salt. It
+checks the original periodic store against the frozen package and rebuilds
+the other images from source. Without `--check` it writes `testnets.json` and
+the separate [mainnet replacement](src/foundation/periodic-mainnet.json).
 
 ## Developer console
 

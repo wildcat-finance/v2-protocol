@@ -39,7 +39,7 @@ export function readExport(raw: string) {
 }
 
 export async function recheckEvidence(client: PublicClient, run: Run) {
-  requireMatch(run.hashes.length === run.plan.batches.length, 'Finish all four deployment transactions first.')
+  requireMatch(run.hashes.length === run.plan.batches.length, 'Finish all deployment transactions first.')
   return evidence(run, await inspect(client, run))
 }
 

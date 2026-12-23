@@ -109,7 +109,27 @@ function packages(check) {
   const helper = loadDeployArtifact(
     "script/mock/MockArchControllerOwner.sol", "MockArchControllerOwner", profile, []
   );
-  for (const [file, pkg] of [[target, build(artifacts)], [path.join(path.dirname(target), "testnets.json"), testnets(helper)]]) {
+  // The original package hash is part of every CREATE2 salt, including Plasma
+  // testnet. Reproduce all unchanged fields and verify the superseded store
+  // against its original commitment. Ship the new mainnet store separately.
+  const original = JSON.parse(fs.readFileSync(target, "utf8"));
+  const pkg = build(artifacts);
+  const replacement = pkg.storage.PeriodicTermHooks;
+  const prior = original.storage.PeriodicTermHooks;
+  const originalHash = keccak256(toUtf8Bytes(JSON.stringify(original)));
+  if (originalHash !== "0xe39c091649c45b2d599fd26d4e58df50584cc3c4502943bb561b4a52bccdf45e" ||
+      !prior.primary.startsWith("0x00") || keccak256("0x" + prior.primary.slice(4)) !== prior.initCodeHash ||
+      replacement.initCodeHash !== "0x5d78b0caeb9b3301e0f83a0e9d9b710f49f71bc4825803c273b3ba660b015950") {
+    throw new Error("Unexpected v2.5.12 package or periodic template. Rebuild with the deploy profile.");
+  }
+  pkg.storage.PeriodicTermHooks = prior;
+  if (JSON.stringify(pkg) !== JSON.stringify(original)) throw new Error("The original v2.5.12 release changed");
+  console.log(path.basename(target), originalHash);
+  const dir = path.dirname(target);
+  for (const [file, pkg] of [
+    [path.join(dir, "periodic-mainnet.json"), replacement],
+    [path.join(dir, "testnets.json"), testnets(helper)],
+  ]) {
     const bytes = JSON.stringify(pkg, null, 2) + "\n";
     if (check) {
       if (fs.readFileSync(file, "utf8") !== bytes) throw new Error("Stale " + path.basename(file));

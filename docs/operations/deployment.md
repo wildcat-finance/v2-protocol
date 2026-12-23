@@ -23,11 +23,21 @@ for existing markets and escrows. Each sentinel stores its own overrides.
 
 ## Release runbooks
 
+**Use only the updated v2.5.12 mainnet activation files.** Both
+[periodic replacements](../../deploy-ui/README.md#mainnet-periodic-replacement)
+are finalized. Use each network's seven-receipt record, updated indexing
+handoff and `-periodic-activate.json` file.
+
 The v2.5.12 mainnet runbooks include deployed addresses, finalized receipts and
 the Foundation handoff for [Ethereum](./ethereum-v2.5.12.md) and
 [Plasma](./plasma-v2.5.12.md). Both networks use the same Safe address.
 Check the chain ID before importing each batch. Registration and retirement
 execute in separate Safe transactions on each network.
+
+The Plasma testnet [checkpoint](../../deployments/plasma-testnet/ceremony-evidence/v2.5.12-9746-2026-12-23T08-57-26.247Z.zip)
+([SHA-256](../../deployments/plasma-testnet/ceremony-evidence/v2.5.12-9746-2026-12-23T08-57-26.247Z.zip.sha256))
+contains 25 finalized receipts and 11 confirmed source listings. Three SphereX
+calls remain before the full 28-transaction handoff.
 
 Use the [operator checklist](../../script/deploy/CEREMONY_CHECKLIST.md) with the
 runbook and frozen plan for the release being executed. Sepolia runbooks cover:

@@ -5,7 +5,7 @@ import {
 import { injectedProvider } from '../walletTransport'
 import { checkSafeFile, handoff, record, type Phase } from './files'
 import { evidence, json, readExport } from './evidence'
-import { batcher, buildPlan, maxBatchGas, networkFor, packageHash, release, safe } from './plan'
+import { batcher, buildPlan, maxBatchGas, needsPeriodicReplacement, networkFor, packageHash, release, safe } from './plan'
 import { LocalSigner, publicRpc } from './localSigner'
 import { deploy, deploymentGas, inspect, localRun, reproduceBatch, runWalletSteps, storageKey, verifiedFile, type Review, type Run } from './runner'
 import { LabsSteps } from './Labs'
@@ -113,7 +113,9 @@ export function Foundation({ resume }: { resume?: Visit }) {
   const labs = network.labs
   const approving = state === 'kyc' || state === 'restoreKyc'
   const requiredAccount = review?.actions[0]?.account ?? plan?.deployer
-  const prefix = (rehearsal ? 'rehearsal-' : '') + 'wildcat-' + release + '-' + network.name.toLowerCase().replace(' ', '-')
+  const superseded = !rehearsal && plan && needsPeriodicReplacement(plan)
+  const prefix = (rehearsal ? 'rehearsal-' : '') + 'wildcat-' + release + '-' + network.name.toLowerCase().replace(' ', '-') +
+    (plan?.replacePeriodic ? '-periodic' : '')
   const partial = approving || state === 'setup' || state === 'waiting' || state === 'finish'
   const evidenceName = prefix + (partial ? '-partial' : '') + '-evidence.json'
   const feeLimit = (review?.price ?? 0n) * 2n
@@ -548,7 +550,11 @@ export function Foundation({ resume }: { resume?: Visit }) {
                 {rehearsal ? 'Simulate KYC approvals' : 'Approve KYC access'}
               </button>
             </>}
-            {state === 'activate' && <>
+            {state === 'activate' && superseded && <p role="alert">This record uses the original periodic template.
+              Load the updated deployment record from Labs before creating or checking a Safe batch.</p>}
+            {state === 'activate' && !superseded && <>
+              {plan.replacePeriodic && <p>Both factories will register the updated periodic template with an
+                eight-hour minimum withdrawal window and a 24-hour minimum period.</p>}
               <p>Both factories have KYC access. Use the exported addresses and start blocks to sync the
                 new subgraph alongside production. Stage the SDK and app before handing off to the Foundation.</p>
               <label className="foundation-check">
@@ -557,7 +563,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
                 {rehearsal && 'Simulate confirmation. '}Labs has synced the subgraph and staged the SDK and app for {network.name}.
               </label>
               <p>{rehearsal ? 'Verify the 12 calls, then rehearse the handoff, proposal, signatures and execution on this fork.' :
-                'Send the verified JSON and deployment record to the Foundation. A Safe owner or authorized proposer imports the 12 calls as one batch in Safe Transaction Builder.'}
+                'Share the verified activation package with the Foundation. A Safe owner or authorized proposer imports the 12 calls as one batch in Safe Transaction Builder.'}
                 {' '}Three owners approve. Execution enables market creation on {network.name}.</p>
               <button className="primary" disabled={busy || confirmed !== 'activate'} onClick={() => prepare(run, 'activate')}>{rehearsal ? 'Verify registration batch' : 'Verify and download registration'}</button>
             </>}
@@ -580,7 +586,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
               <button className="primary" disabled={busy || confirmed !== 'retire'} onClick={() => prepare(run, 'retire')}>{rehearsal ? 'Verify retirement batch' : 'Verify and download retirement'}</button>
             </>}
             {!labs && state === 'complete' && <p>Both new factories are registered and the old v2 factory has been retired.</p>}
-            {!rehearsal && (state === 'activate' || state === 'retire') && <>
+            {!rehearsal && !superseded && (state === 'activate' || state === 'retire') && <>
               <button className="ghost compare-file" disabled={busy || (state === 'retire' && confirmed !== 'retire')}
                 onClick={() => safeInput.current?.click()}>Check a Safe file</button>
               <input ref={safeInput} type="file" hidden accept=".json,application/json" onChange={event => {
@@ -593,7 +599,7 @@ export function Foundation({ resume }: { resume?: Visit }) {
               {compared ? 'The file matches the simulated Safe batch.' : 'Safe simulation passed.'} File hash (Keccak-256)
               <code>{fileHash}</code>
             </div>}
-            {(state === 'activate' || state === 'retire') && <RetirementLink run={run} />}
+            {!superseded && (state === 'activate' || state === 'retire') && <RetirementLink run={run} />}
             {exportHandoff && review && <section className="foundation-evidence">
               <h2>Deployment evidence</h2>
               <p>Save the record, addresses, start blocks, runtime hashes and checked wallet receipts together.

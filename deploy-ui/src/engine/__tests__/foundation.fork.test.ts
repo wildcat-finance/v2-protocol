@@ -3,6 +3,7 @@ import { generatePrivateKey } from 'viem/accounts'
 import { expect, it } from 'vitest'
 import { buildPlan, networkFor, oldExecutor, safe, type Call } from '../../foundation/plan'
 import { forkSafe } from '../../foundation/forkSafe'
+import { checkPeriodic, preparePeriodic } from '../../foundation/periodic'
 import { deploy, inspect, localRun, runWalletSteps, verifiedFile } from '../../foundation/runner'
 import { kycActions } from '../../foundation/authority'
 import { expectRead } from '../../foundation/checks'
@@ -22,7 +23,7 @@ const cases = forks.flatMap(f => ['wallet', 'key'].map(method => ({ ...f, method
 it.each(cases)('rehearses the $method handoff on chain $chainId', async (fork) => {
   const anvil = await startAnvil(fork.url, 19559, fork)
   try {
-    const transport = http(anvil.url, { retryCount: 0 })
+    const transport = http(anvil.url, { retryCount: 0, timeout: 60_000 })
     const client = createPublicClient({ transport, pollingInterval: 200, cacheTime: 0 })
     const test = createTestClient({ transport, mode: 'anvil' })
     const wallet = createWalletClient({ transport })
@@ -76,7 +77,7 @@ it.each(cases)('rehearses the $method handoff on chain $chainId', async (fork) =
     } finally {
       await test.stopImpersonatingAccount({ address: admin })
     }
-    const prepared = localRun(plan, storage)
+    let prepared = localRun(plan, storage)
     expect(Object.keys(prepared.actions!)).toHaveLength(2)
     for (const f of plan.factories) {
       await expectRead(client, plan.network.kycFactory, 'isApprovedHooksFactory(address) view returns (bool)', true, f)
@@ -91,10 +92,30 @@ it.each(cases)('rehearses the $method handoff on chain $chainId', async (fork) =
     expect(readExport(json(snapshot)).plan.digest).toBe(plan.digest)
     expect(() => evidence(prepared, review)).toThrow('Recheck')
     await expect(runWalletSteps(client, adminWallet, prepared, storage, () => {}, 'activate')).rejects.toThrow('Safe')
-    // A reviewer can reproduce the same batch with the pre-approval record.
+    // The Labs deployments require the fifth receipt before Safe export.
+    if (!signing) {
+      await expect(verifiedFile(client, prepared, 'activate', true)).rejects.toThrow('predates')
+      const raw = json(snapshot)
+      const { request, gas } = await preparePeriodic(client, fork.chainId, raw)
+      await test.impersonateAccount({ address: admin })
+      try {
+        const hash = await wallet.sendTransaction({ chain: null, ...request, gas })
+        await client.waitForTransactionReceipt({ hash })
+        await test.mine({ blocks: 96 })
+        await expect(preparePeriodic(client, fork.chainId, raw)).rejects.toThrow('already exists')
+        const result = await checkPeriodic(client, fork.chainId, raw, hash)
+        if (!result.finalized) throw new Error('Missing fork finality')
+        prepared = readExport(json(result.snapshot))
+        expect(prepared.plan.factories).toEqual(plan.factories)
+        expect(prepared.hashes).toEqual([...run.hashes, hash])
+        expect(result.batch).toEqual(await verifiedFile(client, prepared, 'activate', true))
+      } finally {
+        await test.stopImpersonatingAccount({ address: admin })
+      }
+    }
     const activation = await verifiedFile(client, prepared, 'activate', true)
     expect(activation.transactions).toHaveLength(12)
-    expect(await verifiedFile(client, exported, 'activate', true)).toEqual(activation)
+    if (signing) expect(await verifiedFile(client, exported, 'activate', true)).toEqual(activation)
     await expect(verifiedFile(client, prepared, 'retire', true)).rejects.toThrow('rollout has changed')
 
     async function send(account: Address, tx: Call) {
@@ -122,12 +143,12 @@ it.each(cases)('rehearses the $method handoff on chain $chainId', async (fork) =
     expect(quorum.approvals).toEqual([a, c, e])
     expect((await inspect(client, prepared)).state).toBe('activate')
     const activated = await activationSafe.execute(registration.hash, d)
-    expect((await safeExecution(client, plan, 'activate', activated.transactionHash)).safeTxHash).toBe(registration.hash)
-    await expect(safeExecution(client, plan, 'retire', activated.transactionHash)).rejects.toThrow('differs')
+    expect((await safeExecution(client, prepared.plan, 'activate', activated.transactionHash)).safeTxHash).toBe(registration.hash)
+    await expect(safeExecution(client, prepared.plan, 'retire', activated.transactionHash)).rejects.toThrow('differs')
     expect((await inspect(client, prepared)).state).toBe('retire')
     await expectRead(client, plan.network.controller, 'isRegisteredControllerFactory(address) view returns (bool)', true, plan.network.legacy)
-    await expect(verifiedFile(client, run, 'retire', false)).rejects.toThrow('Wait for Labs')
-    const retirement = await verifiedFile(client, run, 'retire', true)
+    await expect(verifiedFile(client, prepared, 'retire', false)).rejects.toThrow('Wait for Labs')
+    const retirement = await verifiedFile(client, prepared, 'retire', true)
     expect(retirement.transactions).toHaveLength(2)
     const retirementSafe = forkSafe(client, prepared, 'retire', true, send)
     const removal = await retirementSafe.review()
@@ -137,8 +158,8 @@ it.each(cases)('rehearses the $method handoff on chain $chainId', async (fork) =
     for (const owner of [d, b, c]) await retirementSafe.approve(removal.hash, owner)
     expect((await inspect(client, prepared)).state).toBe('retire')
     const retired = await retirementSafe.execute(removal.hash, c)
-    expect((await safeExecution(client, plan, 'retire', retired.transactionHash)).safeTxHash).toBe(removal.hash)
-    expect((await inspect(client, run)).state).toBe('complete')
+    expect((await safeExecution(client, prepared.plan, 'retire', retired.transactionHash)).safeTxHash).toBe(removal.hash)
+    expect((await inspect(client, prepared)).state).toBe('complete')
   } finally {
     await stopAnvil(anvil.process)
   }

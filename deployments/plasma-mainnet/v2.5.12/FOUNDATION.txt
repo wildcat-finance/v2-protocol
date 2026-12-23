@@ -1,0 +1,36 @@
+Wildcat v2.5.12  |  Plasma mainnet  |  Chain 9745
+
+Use this updated package only. Discard the earlier registration file.
+Wait for Labs to confirm the rollout. If a previous proposal is pending,
+stop and contact Labs before signing.
+
+1. Open your usual Safe app on Plasma mainnet. Check the Safe address.
+   0xC15bE5214978d1fc509ECdd4f9D5BC067C94D9Ae
+
+2. A Safe owner or authorized proposer opens New transaction, then
+   Transaction Builder. Import the one JSON file in this folder.
+   wildcat-v2.5.12-plasma-periodic-activate.json
+
+3. Review one batch of 12 calls. Each sends zero native currency.
+   Calls 1–6 configure the standard factory. Calls 7–12 configure the
+   revolving factory. Each group registers the factory and controller,
+   adds three templates and approves the wrapper factory.
+
+   Controller   0xdb2e0DE97d6d96aa56754635704a4273E0F348ae
+   Standard     0xC614b543A77437807BDF3aF73694cFa4F8799e2C
+   Revolving    0x724029b71b59530E6114A32E6b295fa1954B8C12
+
+   Calls 5 and 11 must both register PeriodicTermHooks at
+   0x49dF75b83eFe5c15c62B62Fc4493306dBd2428F5
+   with this creation code hash
+   0x5d78b0caeb9b3301e0f83a0e9d9b710f49f71bc4825803c273b3ba660b015950
+   The minimum period is 24 hours and the minimum window is 8 hours.
+   All templates use a 500 bps protocol fee and zero origination fee.
+
+4. If the details match and simulation succeeds, propose once.
+   Three of five owners approve the same proposal. A proposer who signs
+   as an owner counts toward the three. One executor submits it, pays
+   gas and sends the transaction link to Labs. Execution enables both
+   factories. The old factory stays registered.
+
+Stop if Safe reports any mismatch or warning. No private key is needed.

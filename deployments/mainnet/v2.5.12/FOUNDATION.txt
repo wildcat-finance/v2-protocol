@@ -1,0 +1,36 @@
+Wildcat v2.5.12  |  Ethereum mainnet  |  Chain 1
+
+Use this updated package only. Discard the earlier registration file.
+Wait for Labs to confirm the rollout. If a previous proposal is pending,
+stop and contact Labs before signing.
+
+1. Open your usual Safe app on Ethereum mainnet. Check the Safe address.
+   0xC15bE5214978d1fc509ECdd4f9D5BC067C94D9Ae
+
+2. A Safe owner or authorized proposer opens New transaction, then
+   Transaction Builder. Import the one JSON file in this folder.
+   wildcat-v2.5.12-ethereum-periodic-activate.json
+
+3. Review one batch of 12 calls. Each sends zero native currency.
+   Calls 1–6 configure the standard factory. Calls 7–12 configure the
+   revolving factory. Each group registers the factory and controller,
+   adds three templates and approves the wrapper factory.
+
+   Controller   0xfEB516d9D946dD487A9346F6fee11f40C6945eE4
+   Standard     0x1266447cd44AA9645CCd930d380c76606f823644
+   Revolving    0xba1B53A23167645C959C3936Ca45b22a586C25ec
+
+   Calls 5 and 11 must both register PeriodicTermHooks at
+   0xb3f7E7c1Da92b57251326f4FaDBEE5c7aD83ca6F
+   with this creation code hash
+   0x5d78b0caeb9b3301e0f83a0e9d9b710f49f71bc4825803c273b3ba660b015950
+   The minimum period is 24 hours and the minimum window is 8 hours.
+   All templates use a 500 bps protocol fee and zero origination fee.
+
+4. If the details match and simulation succeeds, propose once.
+   Three of five owners approve the same proposal. A proposer who signs
+   as an owner counts toward the three. One executor submits it, pays
+   gas and sends the transaction link to Labs. Execution enables both
+   factories. The old factory stays registered.
+
+Stop if Safe reports any mismatch or warning. No private key is needed.

@@ -1,0 +1,55 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "blockNumber": 12394661,
+  "blockHash": "0x38eaee037e3ee1c674ac29f226fede1309d21c2789bf8770e1c06f174fc36420",
+  "kycRegistry": "0xE17f4C193818aE129D09d0e8Cb939B0d83C0E38A",
+  "kycRoleProviderFactory": "0x47499004DB143bE8f18028446828d3A3526031C6",
+  "providers": [
+    {
+      "policy": "Accredited (US and Non-US)",
+      "name": "Accredited (US and Non-US)",
+      "address": "0xa0DF20133B5E156B7EeC1026C706BAbCbf313519",
+      "block": 12357986,
+      "tx": "0xad87e56cca568b32f10cbce67e158918acfe8c504ea86ef32a87e5863caff3b4",
+      "enabled": true,
+      "policyHash": "0x30b28d7d3f5bbf7c07551feee476c64b2fa96cc5b0a157e8435b6d55ff76a673"
+    },
+    {
+      "policy": "Non-US Institutional",
+      "name": "Non-US Institutional",
+      "address": "0xA2c2BAAFd17f45fF699Bd7f35fDBD2a316096929",
+      "block": 12357989,
+      "tx": "0x004830e257a74b3874c775942e71e2a0af3115c3581f4d7c39d149cfd1d54f5a",
+      "enabled": true,
+      "policyHash": "0xb33e576b7c43e9204d5f47d2bab0a23c473cb9d1508fd4c460294cde2e2b4917"
+    },
+    {
+      "policy": "US Institutional",
+      "name": "US Institutional",
+      "address": "0x18e9Eb47c8403Bb71cEf1d7DD9EE9A65E725B695",
+      "block": 12357992,
+      "tx": "0xe664fa1e07eacef7c6b125e187cb8c700fadda013239e7efb639ad8d4b3fb37a",
+      "enabled": true,
+      "policyHash": "0x537e185003dda95fbc02308f98e4e60dbb63e0842905915e052482ac82425268"
+    },
+    {
+      "policy": "Non-US",
+      "name": "Non-US",
+      "address": "0x2b2B454d7efc050Ece49307c1de749fA3B3633E3",
+      "block": 12357994,
+      "tx": "0x769ea100a1ea2a41ccd6c29643f37ada9773629b9354ab9e5703863bfab85972",
+      "enabled": true,
+      "policyHash": "0xb44c4af9f5f7dbfb17ebfd3d54433c963c7aa3641e4ae8ffa6fbf1e117c474d0"
+    },
+    {
+      "policy": "US",
+      "name": "US",
+      "address": "0x7ac8928a8584AA34FE3376DCfB9DA640c5A15187",
+      "block": 12357996,
+      "tx": "0xefc7a8791d9d9be0309a421114504895003b66ce7f2e0a524eef9dbad367e535",
+      "enabled": true,
+      "policyHash": "0x186f77ec371df9bf57d9ae7ab6bd5f94fb4a798bb5e4ced010718f8d2021847b"
+    }
+  ]
+}

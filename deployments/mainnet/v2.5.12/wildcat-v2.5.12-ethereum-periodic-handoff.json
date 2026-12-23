@@ -1,0 +1,209 @@
+{
+  "release": "v2.5.12",
+  "packageHash": "0xe39c091649c45b2d599fd26d4e58df50584cc3c4502943bb561b4a52bccdf45e",
+  "chainId": 1,
+  "deployer": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+  "digest": "0x766a946b216ede1c8825b4088f79c4bbea87f5eee7d0d3a898500ff21e893895",
+  "hashes": [
+    "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db",
+    "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351",
+    "0x091ceb45eb1b1b2ded4a9c501665656e467abdf50049988291e63b6310a2fbbe",
+    "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4",
+    "0xb5127bc3772d30e6a034ac97149c6d6423fc29e1b9047333dda5afa2c5a05432"
+  ],
+  "safe": "0xC15bE5214978d1fc509ECdd4f9D5BC067C94D9Ae",
+  "actions": {
+    "Approve KYC access · standard": "0xdac5fd23c738b8c793afd5f1da3fc0a8232c21893a3a5747925e941930d9aef7",
+    "Approve KYC access · revolving": "0x84c0686662e6a89f4ea8366acf92af1d2c44b720e37247a5e11adb470a8cdf77"
+  },
+  "batcher": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
+  "batches": [
+    {
+      "txHash": "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db",
+      "inputHash": "0x023465f691c82c8555fc5b4da3e0bf3f486ec5b543bddb78358cdd90fd7eb072",
+      "expectedAddresses": {
+        "Wildcat4626WrapperFactory": "0x114323309ad851b83466860713AB6752969E0A4e",
+        "OpenTermHooks": "0xE0E8107693f9d6b0D17178f16203Ce7A029B4152",
+        "WildcatMarketSecondary": "0x663F7b71A292A1e4a8D5F2D4A5668f48B821c268",
+        "WildcatMarket": "0x21784bC74e110251C9c6C9b928C6DF47175bC699"
+      }
+    },
+    {
+      "txHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351",
+      "inputHash": "0xf6fb4d9a0056dd5e2747c24b5d644f6db992cdf69f01a2ce834dc4e1d07c214d",
+      "expectedAddresses": {
+        "WildcatSanctionsSentinel": "0x7bc69a8E7B4b9564AA5BE9DcAC122aCFC7b40a37",
+        "WildcatBorrowerIdentityRegistry": "0x7e52e2d7394E2e4Ab5f3f5c75C94B4E17B1B19e0",
+        "SupersededPeriodicTermHooks": "0x5f03ccbc67f62FF3Bb6a099571b87E6B91CbAAb6",
+        "WildcatMarketRevolvingSecondary": "0x24B36bd3a1aCC97EAeE355E82958bF3Ec84E6a39",
+        "WildcatMarketRevolving": "0x8aB1163d81eC0e07593eB4F06231747a49EE6Cce"
+      }
+    },
+    {
+      "txHash": "0x091ceb45eb1b1b2ded4a9c501665656e467abdf50049988291e63b6310a2fbbe",
+      "inputHash": "0xfebd93715c2cc5641c9200a1b54d24ebb630ea34f4c047628f5235c73b1d3852",
+      "expectedAddresses": {
+        "FixedTermHooks": "0x1FEFCd68D976FA282a1cF2275c8dceF1AD988AF8",
+        "HooksFactory": "0x1266447cd44AA9645CCd930d380c76606f823644",
+        "HooksFactoryRevolving": "0xba1B53A23167645C959C3936Ca45b22a586C25ec"
+      }
+    },
+    {
+      "txHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4",
+      "inputHash": "0x566fb14c803fbca1f77454d794b05f180ce3daf551e295ef05aea6344338b255",
+      "expectedAddresses": {
+        "AccessListRoleProviderFactory": "0xE08426fee46bC9e35A19667838911d1519a26209",
+        "MarketLensCore": "0xA46cb15085694dA0B48A3C257B769b3e19a2aF65",
+        "MarketLensAggregator": "0xb5f2Ee5Ac6B1b484Ee91f63683aF6df95C10CeF1",
+        "MarketLensLive": "0x3065528e3F124881f3f13cf84eb3FE7B78D76D89",
+        "MarketLens": "0x86b376A79D9598bAABD664C4612F5e7C0a7a4ad8"
+      }
+    },
+    {
+      "txHash": "0xb5127bc3772d30e6a034ac97149c6d6423fc29e1b9047333dda5afa2c5a05432",
+      "inputHash": "0x6969f8ccbd1baa15ed110f1b28a74ed77b8a5ee85c9c29c4159d378cb07c373d",
+      "expectedAddresses": {
+        "PeriodicTermHooks": "0xb3f7E7c1Da92b57251326f4FaDBEE5c7aD83ca6F"
+      }
+    }
+  ],
+  "kycAdministrator": "0xCa7007a75296b532Ce1606d9e130eAa849800Ca7",
+  "kycApprovals": [
+    {
+      "to": "0x2C985cD00C07caFc9Ba47DF872933e89c73E5c5f",
+      "data": "0xa52087b20000000000000000000000001266447cd44aa9645ccd930d380c76606f8236440000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "to": "0x2C985cD00C07caFc9Ba47DF872933e89c73E5c5f",
+      "data": "0xa52087b2000000000000000000000000ba1b53a23167645c959c3936ca45b22a586c25ec0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  ],
+  "archController": "0xfEB516d9D946dD487A9346F6fee11f40C6945eE4",
+  "kycRegistry": "0x7f8C54c7eF1c549582Fd5f616777cE528c30eB34",
+  "kycRoleProviderFactory": "0x2C985cD00C07caFc9Ba47DF872933e89c73E5c5f",
+  "standardFactory": "0x1266447cd44AA9645CCd930d380c76606f823644",
+  "revolvingFactory": "0xba1B53A23167645C959C3936Ca45b22a586C25ec",
+  "templates": [
+    {
+      "name": "OpenTermHooks",
+      "address": "0xE0E8107693f9d6b0D17178f16203Ce7A029B4152",
+      "hash": "0x47591d0bc6c309d769a1300eb623950600285e0cdf422a69c4476a7bf12e1ee6",
+      "originationFeeAsset": "0x0000000000000000000000000000000000000000",
+      "originationFeeAmount": 0,
+      "protocolFeeBips": 500,
+      "feeRecipient": "0x35A5D1bd68F3139971027b92c1eE9384A0708554"
+    },
+    {
+      "name": "FixedTermHooks",
+      "address": "0x1FEFCd68D976FA282a1cF2275c8dceF1AD988AF8",
+      "hash": "0x899ed542d8e92a0624b8bd96c733141c616ce8a3652b75b91bf0eff10e010f9c",
+      "originationFeeAsset": "0x0000000000000000000000000000000000000000",
+      "originationFeeAmount": 0,
+      "protocolFeeBips": 500,
+      "comment": "Sepolia currently uses 1000 bips; mainnet's 500 bips is authoritative.",
+      "feeRecipient": "0x35A5D1bd68F3139971027b92c1eE9384A0708554"
+    },
+    {
+      "name": "PeriodicTermHooks",
+      "address": "0xb3f7E7c1Da92b57251326f4FaDBEE5c7aD83ca6F",
+      "hash": "0x5d78b0caeb9b3301e0f83a0e9d9b710f49f71bc4825803c273b3ba660b015950",
+      "originationFeeAsset": "0x0000000000000000000000000000000000000000",
+      "originationFeeAmount": 0,
+      "protocolFeeBips": 500,
+      "comment": "No mainnet template exists; copied from the enabled Sepolia PeriodicTermHooks template.",
+      "feeRecipient": "0x35A5D1bd68F3139971027b92c1eE9384A0708554"
+    }
+  ],
+  "contracts": {
+    "Wildcat4626WrapperFactory": {
+      "address": "0x114323309ad851b83466860713AB6752969E0A4e",
+      "startBlock": 26688994,
+      "transactionHash": "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db"
+    },
+    "OpenTermHooks": {
+      "address": "0xE0E8107693f9d6b0D17178f16203Ce7A029B4152",
+      "startBlock": 26688994,
+      "transactionHash": "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db"
+    },
+    "WildcatMarketSecondary": {
+      "address": "0x663F7b71A292A1e4a8D5F2D4A5668f48B821c268",
+      "startBlock": 26688994,
+      "transactionHash": "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db"
+    },
+    "WildcatMarket": {
+      "address": "0x21784bC74e110251C9c6C9b928C6DF47175bC699",
+      "startBlock": 26688994,
+      "transactionHash": "0xc6ef05518c98ab720ce2c64e2abcbf97b2932d1aaf86a1599ee9bb0c936521db"
+    },
+    "WildcatSanctionsSentinel": {
+      "address": "0x7bc69a8E7B4b9564AA5BE9DcAC122aCFC7b40a37",
+      "startBlock": 26688996,
+      "transactionHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351"
+    },
+    "WildcatBorrowerIdentityRegistry": {
+      "address": "0x7e52e2d7394E2e4Ab5f3f5c75C94B4E17B1B19e0",
+      "startBlock": 26688996,
+      "transactionHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351"
+    },
+    "SupersededPeriodicTermHooks": {
+      "address": "0x5f03ccbc67f62FF3Bb6a099571b87E6B91CbAAb6",
+      "startBlock": 26688996,
+      "transactionHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351"
+    },
+    "WildcatMarketRevolvingSecondary": {
+      "address": "0x24B36bd3a1aCC97EAeE355E82958bF3Ec84E6a39",
+      "startBlock": 26688996,
+      "transactionHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351"
+    },
+    "WildcatMarketRevolving": {
+      "address": "0x8aB1163d81eC0e07593eB4F06231747a49EE6Cce",
+      "startBlock": 26688996,
+      "transactionHash": "0xcf11bf190733de3564e944969b0f8e21cf93e65297f4f6fd3b3e797e75a47351"
+    },
+    "FixedTermHooks": {
+      "address": "0x1FEFCd68D976FA282a1cF2275c8dceF1AD988AF8",
+      "startBlock": 26689000,
+      "transactionHash": "0x091ceb45eb1b1b2ded4a9c501665656e467abdf50049988291e63b6310a2fbbe"
+    },
+    "HooksFactory": {
+      "address": "0x1266447cd44AA9645CCd930d380c76606f823644",
+      "startBlock": 26689000,
+      "transactionHash": "0x091ceb45eb1b1b2ded4a9c501665656e467abdf50049988291e63b6310a2fbbe"
+    },
+    "HooksFactoryRevolving": {
+      "address": "0xba1B53A23167645C959C3936Ca45b22a586C25ec",
+      "startBlock": 26689000,
+      "transactionHash": "0x091ceb45eb1b1b2ded4a9c501665656e467abdf50049988291e63b6310a2fbbe"
+    },
+    "AccessListRoleProviderFactory": {
+      "address": "0xE08426fee46bC9e35A19667838911d1519a26209",
+      "startBlock": 26689004,
+      "transactionHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4"
+    },
+    "MarketLensCore": {
+      "address": "0xA46cb15085694dA0B48A3C257B769b3e19a2aF65",
+      "startBlock": 26689004,
+      "transactionHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4"
+    },
+    "MarketLensAggregator": {
+      "address": "0xb5f2Ee5Ac6B1b484Ee91f63683aF6df95C10CeF1",
+      "startBlock": 26689004,
+      "transactionHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4"
+    },
+    "MarketLensLive": {
+      "address": "0x3065528e3F124881f3f13cf84eb3FE7B78D76D89",
+      "startBlock": 26689004,
+      "transactionHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4"
+    },
+    "MarketLens": {
+      "address": "0x86b376A79D9598bAABD664C4612F5e7C0a7a4ad8",
+      "startBlock": 26689004,
+      "transactionHash": "0xc02c94bca19ff9f572c0be0accea35d44af50e84f608947a18651217dea42bb4"
+    },
+    "PeriodicTermHooks": {
+      "address": "0xb3f7E7c1Da92b57251326f4FaDBEE5c7aD83ca6F",
+      "startBlock": 26691845,
+      "transactionHash": "0xb5127bc3772d30e6a034ac97149c6d6423fc29e1b9047333dda5afa2c5a05432"
+    }
+  }
+}

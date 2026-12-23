@@ -1,0 +1,433 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "release": "v2.5.12",
+  "digest": "0x79475deb8e286dc9be483639b0a8216a0728e20e02e520883675f21629e19751",
+  "archController": "0xC003f20F2642c76B81e5e1620c6D8cdEE826408f",
+  "kycRoleProviderFactory": "0x47499004DB143bE8f18028446828d3A3526031C6",
+  "before": {
+    "blockNumber": 12394631,
+    "blockHash": "0xe6f3f963d421f94b5b2fc1324f1532ef6eb641aa1661c828927d5624798b6eb9",
+    "at": "2026-12-23T06:34:00.000Z"
+  },
+  "after": {
+    "blockNumber": 12394661,
+    "blockHash": "0x38eaee037e3ee1c674ac29f226fede1309d21c2789bf8770e1c06f174fc36420",
+    "at": "2026-12-23T06:40:00.000Z"
+  },
+  "delta": {
+    "controllerFactories": {
+      "before": 25,
+      "after": 27,
+      "added": [
+        "0x390a76B321cC037762f2767D5596CB0967243D42",
+        "0xcd51758B17B37ec667dc204E4Ad572AA47a97100"
+      ],
+      "removed": []
+    },
+    "controllers": {
+      "before": 89,
+      "after": 91,
+      "added": [
+        "0x390a76B321cC037762f2767D5596CB0967243D42",
+        "0xcd51758B17B37ec667dc204E4Ad572AA47a97100"
+      ],
+      "removed": []
+    },
+    "markets": {
+      "before": 520,
+      "after": 520,
+      "added": [],
+      "removed": []
+    },
+    "approved": {
+      "before": 1,
+      "after": 3,
+      "added": [
+        "0x390a76B321cC037762f2767D5596CB0967243D42",
+        "0xcd51758B17B37ec667dc204E4Ad572AA47a97100"
+      ],
+      "removed": []
+    }
+  },
+  "controllerFactories": [
+    {
+      "address": "0xEb97C8E52d7Fdf978a64a538F28271Fd8499b864",
+      "label": "WildcatMarketControllerFactory",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x2B7E815C4796c54B716F211D584D7c9DE6163Af7",
+      "label": null,
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x6Cb3512b541733d340Aa520b63105586588BD600",
+      "label": "legacy-test-2024-08-05",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xE1d14E8176d27415c204A4F9Ef58E107964CA12C",
+      "label": "legacy-test-2024-09-23",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xE3e4B7C9E0Ab4ccbC70e0583Dca7B4Db9B4CFD88",
+      "label": "legacy-v2",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xCf872Ac862d2ba97F99804ed25f0dB5F2352933a",
+      "label": "legacy-test-2024-11-21",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x10A64ABa0159720F8a23E1A552800CA4eb21576C",
+      "label": "standard-v2-1",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": true
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": true
+      }
+    },
+    {
+      "address": "0xF4564015E524cf5629828E61F45ed339D998D85f",
+      "label": "revolving-sepolia-20260419-233246",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xb899ba2a5F5b609898A2bABe445Aa31dDf0277e5",
+      "label": "revolving-sepolia-20260424-140119",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xAa9BbaE0D519e85B6aBEA81aD3C2cBeBfA57696C",
+      "label": "standard-v2-5-preview-20260727",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x76Fe050d91940a72133e1819BF34c1042d8DBe73",
+      "label": "revolving-v2-5-preview-20260727",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xbFbDaFc91977eE599a61B30D9e75788565Ad6d18",
+      "label": "HooksFactory_v2-5",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x190B42942fe9492df9CeA441dA5c43309840E93A",
+      "label": "HooksFactoryRevolving_v2-5",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x89797b782cA5b4BBFC975146B98ba3941Fe26C56",
+      "label": "HooksFactory_v2-5-sepolia-fix-1",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xb3FBD4FBeb1EE4BEE7afdbC4A75C7c4E97CF105C",
+      "label": "HooksFactoryRevolving_v2-5-sepolia-fix-1",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x5ae696F4F1A771799e8d03Dc232C8F843f44417f",
+      "label": "HooksFactory_v2-5-4",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x01c3E16434eCd4c76e2ff3a88D1e6Bf82BBda07e",
+      "label": "HooksFactoryRevolving_v2-5-4",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x0E12301A4F4b81A2B9965E4959e21faDf1754Ead",
+      "label": "HooksFactory_v2.5.5",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x130E07D24e2aF6ea4554032d4F53fcBAe000d1b1",
+      "label": "HooksFactoryRevolving_v2.5.5",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xae525051d16912D13b63eCa01f52ADF576FC4380",
+      "label": "HooksFactory_v2.5.7",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x2f0E18ae9134cD16b7Ec0C63cC4B11B38eAdB2aF",
+      "label": "HooksFactoryRevolving_v2.5.7",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xE967A79399C3C4dE66F0d66B3B2656e1C63C8B47",
+      "label": "HooksFactory_v2.5.9",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x9d3E40508f9c9148e8529fbd81fCA75Ed4dCf13e",
+      "label": "HooksFactoryRevolving_v2.5.9",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xdE957747C5B2a6831C947ec0fB33031b09f9c1EA",
+      "label": "HooksFactory_v2.5.10",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0xbb18598f0dF5b1f039b236A6203aF640ca807893",
+      "label": "HooksFactoryRevolving_v2.5.10",
+      "before": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": false
+      }
+    },
+    {
+      "address": "0x390a76B321cC037762f2767D5596CB0967243D42",
+      "label": "HooksFactory_v2.5.12",
+      "before": {
+        "isRegisteredControllerFactory": false,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": true
+      }
+    },
+    {
+      "address": "0xcd51758B17B37ec667dc204E4Ad572AA47a97100",
+      "label": "HooksFactoryRevolving_v2.5.12",
+      "before": {
+        "isRegisteredControllerFactory": false,
+        "isRegisteredController": false,
+        "approvedBySharedKycFactory": false
+      },
+      "after": {
+        "isRegisteredControllerFactory": true,
+        "isRegisteredController": true,
+        "approvedBySharedKycFactory": true
+      }
+    }
+  ]
+}
