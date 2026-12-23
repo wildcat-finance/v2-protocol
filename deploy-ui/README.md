@@ -307,11 +307,19 @@ runtimes. The seven [creation-code stores](../docs/operations/deployment.md#stor
 are checked byte for byte. They are recorded separately from source listings.
 Plasma testnet also verifies the replacement owner helper.
 
-Wait for the [verification result](https://docs.etherscan.io/api-reference/endpoint/checkverifystatus)
-and [source listing](https://docs.etherscan.io/api-reference/endpoint/getsourcecode).
-The command checks the contract name, compiler and arguments, rejects
-similar matches, and skips matching listings on retry. If indexing lags,
-rerun with the same export. Never redeploy to retry source verification.
+Run one publisher per deployment. It skips existing exact listings, submits
+missing contracts one at a time and saves each job ID in `explorer.json`.
+It checks the [queued jobs](https://docs.etherscan.io/api-reference/endpoint/checkverifystatus)
+in rounds, waiting 10, 20 and then 30 seconds between rounds. A slow job
+can stay queued while other contracts finish. Only a direct
+[source listing](https://docs.etherscan.io/api-reference/endpoint/getsourcecode)
+with matching contract name, compiler and constructor arguments counts.
+
+If interrupted or still pending after 60 rounds, rerun the same `--publish`
+command with the same export and output directory. Keep the unpacked run
+directories until verification finishes. The verifier reads matching job IDs
+from those directories and rechecks the live listings. Never redeploy to
+retry source verification.
 
 Each run creates a timestamped directory, ZIP and SHA-256 file in
 `deployments/<network>/ceremony-evidence/`. Use `--out DIRECTORY` for another

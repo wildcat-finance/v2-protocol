@@ -7,7 +7,7 @@ import { createPublicClient, http } from 'viem'
 import { runnerImport } from 'vite'
 import networks from '../src/foundation/forks.json' with { type: 'json' }
 import { verificationInputs, verificationTargets } from './verification-inputs.mjs'
-import { etherscan } from './etherscan.mjs'
+import { etherscan, resumeJobs } from './etherscan.mjs'
 
 const folders = { 1: 'mainnet', 11155111: 'sepolia', 9745: 'plasma-mainnet', 9746: 'plasma-testnet' }
 const root = resolve(import.meta.dirname, '../..')
@@ -94,13 +94,13 @@ async function main() {
     'runtime hashes to', dir)
 
   try {
-    await checkSources(run, snapshot, write, values.publish)
+    await checkSources(run, snapshot, write, values.publish, base)
   } finally {
     archive(dir, files)
   }
 }
 
-async function checkSources(run, snapshot, write, publish) {
+async function checkSources(run, snapshot, write, publish, base) {
   const { network } = run.plan
   const targets = verificationTargets(verificationInputs(), run.plan, snapshot)
   const report = {
@@ -110,24 +110,14 @@ async function checkSources(run, snapshot, write, publish) {
       ({ name, address, path, compiler, inputHash, constructorArgs, status: 'not-submitted' })),
   }
   const save = () => write('explorer.json', report)
+  if (publish) resumeJobs(base, snapshot.record.release, report)
   save()
   if (!publish) {
     console.log('Prepared', targets.length, 'source verification requests. No explorer calls made.')
     return
   }
   const verify = etherscan(network.id, process.env.ETHERSCAN_API_KEY)
-  for (const [i, target] of targets.entries()) {
-    const entry = report.contracts[i]
-    console.log('Checking explorer', entry.name, entry.address)
-    entry.status = await verify(target, guid => {
-      entry.guid = guid
-      entry.status = 'submitted'
-      save()
-    })
-    entry.checkedAt = new Date().toISOString()
-    save()
-    console.log(entry.name, entry.status)
-  }
+  await verify(targets, report.contracts, save)
   console.log('Confirmed', targets.length, 'source listings. Storage images are documented in evidence.json.')
 }
 
